@@ -307,3 +307,97 @@ def test_hash_storage_roundtrip_exclusive_and_duplicate_json_rejection(parent, t
         mixed.load_checkpoint(duplicate, expected_sha256=hashlib.sha256(raw.encode()).hexdigest())
     with pytest.raises(ValueError, match="hash differs"):
         mixed.load_checkpoint(path, expected_sha256="0" * 64)
+
+
+def _replay_aliases(kind, domains):
+    prefix = "Straße" if kind == "unicode" else "Local"
+    first = examples((1, 0), prefix)[0]
+    second = examples((1, 0), prefix.upper() if kind != "spacing" else prefix)[0]
+    second["id"] = "correction"
+    if kind == "spacing":
+        second["source_text"] = second["source_text"].replace(" must ", "\tmust ")
+    for row, domain in zip((first, second), domains):
+        if domain == "new":
+            start = row["source_text"].index("must")
+            row.update(domain=domain, trigger_supervised=True, trigger_span=[start, start + 4])
+    return first, second
+
+
+def _check_same_replay_input(first, second):
+    assert first["id"] != second["id"] and first["source_text"] != second["source_text"]
+    # Parse each on its own, then compare all four actual encoder inputs.
+    records = [mixed._splits(examples(), [row])[1][0] for row in (first, second)]
+    ids, sizes, lengths, latent = span._batch(torch, records)
+    assert latent.shape == (2, 0)
+    assert all(torch.equal(tensor[0], tensor[1]) for tensor in (ids, sizes, lengths, latent))
+
+
+@pytest.mark.parametrize("kind", ["case", "spacing", "unicode"])
+@pytest.mark.parametrize("training_domain", mixed.DOMAINS)
+@pytest.mark.parametrize("tuning_domain", mixed.DOMAINS)
+def test_replay_split_separates_identical_encoder_inputs(kind, training_domain, tuning_domain):
+    first, second = _replay_aliases(kind, (training_domain, tuning_domain))
+    _check_same_replay_input(first, second)
+    with pytest.raises(ValueError, match="training/tuning overlap"):
+        mixed._splits([*examples(), first], [second])
+
+
+@pytest.mark.parametrize("change", ["modality", "span", "presence", "trigger"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_replay_split_refuses_conflicting_targets_until_replaced(change, reverse):
+    earlier, corrected = _replay_aliases("case", ("new" if change == "trigger" else "earlier", "new"))
+    rule = corrected["canonical_ir"]["rules"][0]
+    if change == "modality":
+        rule["modality"] = "P"
+    elif change == "presence":
+        rule["object"] = ""
+        corrected["facet_spans"]["object"] = None
+    else:
+        for row in (earlier, corrected):
+            row["source_text"] = row["source_text"][:-1] + " and must retain books."
+        text = corrected["source_text"]
+        if change == "span":
+            start = text.rindex("retain")
+            corrected["facet_spans"]["action"] = [start, start + 6]
+        else:
+            start = text.rindex("must")
+            corrected["trigger_span"] = [start, start + 4]
+    _check_same_replay_input(earlier, corrected)
+    pair = [corrected, earlier] if reverse else [earlier, corrected]
+    retained, _ = mixed._splits([*examples(), corrected], [])
+    assert retained[-1]["id"] == corrected["id"]
+    with pytest.raises(ValueError, match="conflicting.*decoder input"):
+        mixed._splits([*examples(), *pair], [])
+
+
+@pytest.mark.parametrize("domains", [
+    ("earlier", "earlier"), ("new", "new"), ("earlier", "new"), ("new", "earlier"),
+])
+def test_replay_split_preserves_compatible_repeat_exposures(domains):
+    first, second = _replay_aliases("unicode", domains)
+    _check_same_replay_input(first, second)
+    training = [*examples(), first, second]
+    before = mixed.checkpoint_digest(training)
+    records, _ = mixed._splits(training, [])
+    assert [row["id"] for row in records] == [row["id"] for row in training]
+    assert [row["trigger_span"] is not None for row in records[-2:]] == [d == "new" for d in domains]
+    assert mixed.checkpoint_digest(training) == before
+    counts = mixed._counts(records)
+    progress = mixed._initial_progress(counts, 17)
+    seen = {domain: [] for domain in mixed.DOMAINS}
+    for _ in range(3):
+        indices, progress = mixed.next_batch_indices(progress, counts, 17)
+        for domain in mixed.DOMAINS:
+            seen[domain].extend(indices[domain])
+    for domain in mixed.DOMAINS:
+        assert sorted(seen[domain][:counts[domain]]) == list(range(counts[domain]))
+
+
+def test_replay_split_preserves_token_boundaries():
+    first = examples((1, 0), "A BC")[0]
+    second = examples((1, 0), "AB C")[0]
+    records, tuning = mixed._splits([*examples(), first], [second])
+    ids, sizes, lengths, _ = span._batch(torch, [records[-1], tuning[0]])
+    assert torch.equal(lengths[0], lengths[1])
+    assert torch.equal(ids[0][ids[0] != 0], ids[1][ids[1] != 0])
+    assert not torch.equal(sizes[0], sizes[1])

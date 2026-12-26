@@ -588,6 +588,14 @@ def _prose_typed_projection(expression, *, capacity_profile=None, alpha_binders=
     return result
 
 
+def _render_relational_prose(expression, roles, profile, capacity_options):
+    """Keep the renderer's mutable role rows separate from the scored snapshot."""
+    from ..legal_ir.extended_decompiler import decompile_relational
+
+    return decompile_relational(expression, profile=profile,
+        argument_roles=_copy(roles, MAX_REQUEST_BYTES, **capacity_options), **capacity_options)
+
+
 def compare_relational_prose_structure_v1(reference, candidate, *,
         reference_argument_roles, candidate_argument_roles, profile, capacity_profile=None):
     """Compare two complete supported typed structures, without legal authority.
@@ -596,16 +604,24 @@ def compare_relational_prose_structure_v1(reference, candidate, *,
     typed syntax comparison, not an independent interpretation/denotation proof.
     Declaration order is canonicalized; ordered argument roles are never sorted.
     """
-    from ..legal_ir.extended_decompiler import (
-        ALPHA_RELATIONAL_PROSE_PROFILE, decompile_relational, _prose_capacity_options,
-    )
+    from ..legal_ir.extended_decompiler import _prose_capacity_options
 
     capacity_options = _prose_capacity_options(profile, capacity_profile)
+    # Both nested lists belong to the caller. Capture the pair before either
+    # rendering so the displayed roles and the structural comparison agree.
+    reference_argument_roles = _copy(reference_argument_roles, MAX_REQUEST_BYTES, **capacity_options)
+    candidate_argument_roles = _copy(candidate_argument_roles, MAX_REQUEST_BYTES, **capacity_options)
+    reference_prose = _render_relational_prose(reference, reference_argument_roles, profile, capacity_options)
+    return _compare_to_rendered_prose(reference, candidate, reference_prose,
+        reference_argument_roles, candidate_argument_roles, profile, capacity_options)
 
-    reference_prose = decompile_relational(reference,
-        argument_roles=reference_argument_roles, profile=profile, **capacity_options)
-    candidate_prose = decompile_relational(candidate,
-        argument_roles=candidate_argument_roles, profile=profile, **capacity_options)
+
+def _compare_to_rendered_prose(reference, candidate, reference_prose,
+        reference_argument_roles, candidate_argument_roles, profile, capacity_options):
+    """Use the actual rendered reference, including the text sent to an inverse."""
+    from ..legal_ir.extended_decompiler import ALPHA_RELATIONAL_PROSE_PROFILE
+
+    candidate_prose = _render_relational_prose(candidate, candidate_argument_roles, profile, capacity_options)
     reference_roles = _roles({"argument_roles": reference_argument_roles}, **capacity_options)
     candidate_roles = _roles({"argument_roles": candidate_argument_roles}, **capacity_options)
     result = {
@@ -634,17 +650,19 @@ def prepare_relational_prose_reconstruction_v1(expression, *, argument_roles, pr
     """
     from ..legal_ir.extended_decompiler import (
         ALPHA_RELATIONAL_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE, POSITIVE_QUANTITY_PROSE_PROFILE,
-        _prose_capacity_options, decompile_relational,
+        _prose_capacity_options,
     )
     from ..legal_ir.extended_compiler import compile_relational
 
     capacity_options = _prose_capacity_options(profile, capacity_profile)
-    prose = decompile_relational(expression, argument_roles=argument_roles, profile=profile, **capacity_options)
+    argument_roles = _copy(argument_roles, MAX_REQUEST_BYTES, **capacity_options)
+    prose = _render_relational_prose(expression, argument_roles, profile, capacity_options)
     reconstructed = compile_relational(prose, profile=profile, **capacity_options)
     _need(reconstructed is not None, "complete emitted controlled prose did not reconstruct")
     candidate, candidate_roles = reconstructed
-    comparison = compare_relational_prose_structure_v1(expression, candidate,
-        reference_argument_roles=argument_roles, candidate_argument_roles=candidate_roles, profile=profile, **capacity_options)
+    candidate_roles = _copy(candidate_roles, MAX_REQUEST_BYTES, **capacity_options)
+    comparison = _compare_to_rendered_prose(expression, candidate, prose,
+        argument_roles, candidate_roles, profile, capacity_options)
     structure_key = ("alpha_typed_structure_equal" if profile == ALPHA_RELATIONAL_PROSE_PROFILE
                      else "typed_structure_equal")
     _need(comparison[structure_key], "complete emitted typed structure differs")

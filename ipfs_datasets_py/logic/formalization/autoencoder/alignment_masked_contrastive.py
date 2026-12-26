@@ -185,7 +185,7 @@ def _masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings
 
         roundoff = 8 * torch.finfo(logits.dtype).eps
 
-        def centered_mass(axis):
+        def centered_mass(axis, *, scale=1):
             # Unknowns never choose a shift; weights enter only AFTER the
             # large common logit has been removed. Center each LSE separately
             # so its backward normalized masses do not lose their increments.
@@ -200,7 +200,14 @@ def _masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings
             centered_numerator = numerator - positive_shift
             den_mass = torch.logsumexp(centered_denominator, dim=axis, keepdim=True)
             pos_mass = torch.logsumexp(centered_numerator, dim=axis, keepdim=True)
-            value = (logit_shift - positive_shift + weight_shift) + (den_mass - pos_mass)
+            if scale == 1:
+                value = (logit_shift - positive_shift + weight_shift) + (den_mass - pos_mass)
+            else:
+                # Opposite finite logits can differ by more than the dtype
+                # maximum. Scale the shifts before taking their difference,
+                # never the logits that determine relative pair probabilities.
+                value = ((logit_shift / scale - positive_shift / scale)
+                         + (weight_shift + (den_mass - pos_mass)) / scale)
             has_negatives = permitted_negative_mask.any(dim=axis, keepdim=True)
             # An anchor with positives alone contributes exactly zero. Avoid
             # adding two opposing gradients that could erase another anchor's
@@ -210,7 +217,7 @@ def _masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings
             # negative contribution, including its balancing positive gradient.
             # At small losses compute log(1 + negative_mass / positive_mass)
             # directly, centering the negative and positive masses separately.
-            small = (value <= math.sqrt(roundoff)) & has_negatives
+            small = (value <= math.sqrt(roundoff) / scale) & has_negatives
             if bool(small.any()):
                 negative_logits = logits.masked_fill(~permitted_negative_mask, -torch.inf)
                 # Inactive anchors use finite placeholders so logsumexp never
@@ -223,7 +230,11 @@ def _masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings
                 neg_mass = torch.logsumexp(centered_negatives, dim=axis, keepdim=True)
                 log_ratio = (negative_shift - positive_shift) + (neg_mass - pos_mass)
                 stable = torch.nn.functional.softplus(log_ratio)
+                if scale != 1:
+                    stable = stable / scale
                 return torch.where(small, stable, value).squeeze(axis), False
+            if scale != 1:
+                return value.squeeze(axis), False
             old_den_mass = torch.logsumexp(denominator, dim=axis, keepdim=True)
             old_pos_mass = torch.logsumexp(numerator, dim=axis, keepdim=True)
             compatible = (torch.allclose((denominator - old_den_mass).exp(),
@@ -241,11 +252,12 @@ def _masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings
                 and bool(torch.isclose(loss, centered_loss, rtol=roundoff, atol=roundoff))):
             loss = centered_loss
         if not bool(torch.isfinite(loss)):
-            # Each directional sum and their midpoint can overflow even
-            # when every anchor penalty and the final mean are representable.
-            # Scale by a power of two above both anchor counts before summing.
-            scale = 1 << max(centered_rows.numel(), centered_columns.numel()).bit_length()
-            loss = ((centered_rows / scale).mean() + (centered_columns / scale).mean()) * (scale // 2)
+            # Reserve headroom for a two-logit gap at every anchor and
+            # scale by a power of two before the directional reductions.
+            scale = 2 << max(centered_rows.numel(), centered_columns.numel()).bit_length()
+            scaled_rows, _ = centered_mass(1, scale=scale)
+            scaled_columns, _ = centered_mass(0, scale=scale)
+            loss = (scaled_rows.mean() + scaled_columns.mean()) * (scale // 2)
             _require(bool(torch.isfinite(loss)), "masked contrastive loss must remain finite")
         return loss
 

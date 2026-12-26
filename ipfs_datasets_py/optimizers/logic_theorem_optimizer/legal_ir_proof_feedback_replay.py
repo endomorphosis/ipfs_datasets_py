@@ -8,7 +8,7 @@ proof-feedback training only when a fresh receipt is bound to the obligation
 and replay policy and records all of the following:
 
 * a current compiler/schema and toolchain fingerprint;
-* a proved, proof-checked, non-draft backend result;
+* a successful translation for the proving backend and a checked, non-draft result;
 * a trusted proof checker/trust root;
 * successful native reconstruction and its receipt.
 
@@ -45,7 +45,13 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Protocol, Sequence
 
 from ipfs_datasets_py.logic.common.proof_cache import decode_proof_cache_json
-from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerGoal, HammerPremise, _strict_proof_bool
+from ipfs_datasets_py.logic.integration.reasoning.hammer import (
+    HammerBackendStatus,
+    HammerGoal,
+    HammerPremise,
+    HammerResult,
+    _strict_proof_bool,
+)
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
     reconstruction_receipt_from_hammer_result,
 )
@@ -92,7 +98,7 @@ LEGAL_IR_HISTORICAL_HAMMER_EXECUTION_RESULT_SCHEMA_VERSION = (
 
 # This fixed profile versions the authority-validation contract, independently
 # of preserved transport schemas and historical receipt/source identities.
-LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v10"
+LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v11"
 
 
 CANONICAL_HISTORICAL_CYCLE_FILE_COUNT = 115
@@ -477,6 +483,10 @@ def _walk_mappings(
             )
 
 
+def _replay_obligation_id(content_address: str) -> str:
+    return f"historical-hammer-{content_address.rsplit('-', 1)[-1][:32]}"
+
+
 @dataclass(frozen=True, slots=True)
 class HistoricalHammerObligation:
     """One deduplicated historical obligation.
@@ -503,7 +513,7 @@ class HistoricalHammerObligation:
 
     @property
     def replay_obligation_id(self) -> str:
-        return f"historical-hammer-{self.digest[:32]}"
+        return _replay_obligation_id(self.content_address)
 
     def _computed_address(self) -> str:
         return _digest_identifier(
@@ -978,6 +988,35 @@ def _require_bound_route(
         raise _HistoricalHammerRouteBindingError(str(exc)) from exc
 
 
+def _require_winning_translation(result: HammerResult) -> None:
+    # The Hammer receipt records whether *any* translation succeeded. Bind
+    # the first proving result selected by Hammer to its own solver input.
+    winner = next((item for item in result.backend_results if item.proved), None)
+    if winner is None or not isinstance(winner.translation_format, str) or not winner.translation_format.strip():
+        raise _HistoricalHammerRouteBindingError("missing proving backend or translation format")
+    translation = result.translations.get(winner.translation_format)
+    if (
+        not winner.backend
+        or winner.status is not HammerBackendStatus.PROVED
+        or winner.timed_out is not False
+        or result.metadata.get("winner_backend", winner.backend) != winner.backend
+        or result.reconstruction is None
+        or result.reconstruction.backend != winner.backend
+        or translation is None
+        or translation.target_format != winner.translation_format
+        or translation.success is not True
+        or not isinstance(translation.problem, str)
+        or not translation.problem.strip()
+    ):
+        raise _HistoricalHammerRouteBindingError("proof does not match the winning backend and translation")
+    # A detached route can bypass the router's check of its translated
+    # assumptions against the recorded premise selection.
+    try:
+        _require_matching_premises(result, _selected_proof_premises(result.premise_selection.selected))
+    except ValueError as exc:
+        raise _HistoricalHammerRouteBindingError(str(exc)) from exc
+
+
 @dataclass(frozen=True, slots=True)
 class ReplayExecutorResult:
     """Bounded current-execution receipt accepted by the replay trust gate."""
@@ -1105,10 +1144,10 @@ class ReplayExecutorResult:
 
         def text_claim(
             field: str, *groups, default: str = "", accepted: frozenset[str] | None = None,
+            corroborate: tuple = (),
         ) -> str:
-            claims = claims_for(field, groups)
-            if not claims:
-                return default
+            claims = claims_for(field, groups) or [default]
+            claims.extend(section[field] for section in corroborate if field in section)
             texts = []
             for claim in claims:
                 text = claim.value if isinstance(claim, Enum) else claim
@@ -1123,6 +1162,14 @@ class ReplayExecutorResult:
                 raise ValueError(f"conflicting executor claims for {field}")
             return texts[0]
 
+        def replay_claim(field: str, *, default: str = "", accepted: frozenset[str] | None = None) -> str:
+            # Secondary proof and reconstruction fields may contradict a
+            # binding but cannot supply an absent replay attestation.
+            return text_claim(
+                field, (receipts, (field,)), default=default, accepted=accepted,
+                corroborate=proofs + reconstruction,
+            )
+
         def agreed_boolean(field: str, *groups, default: bool = False) -> bool:
             claims = [_strict_proof_bool(item, field) for item in claims_for(field, groups)]
             if not claims:
@@ -1136,27 +1183,49 @@ class ReplayExecutorResult:
             "reconstruction_status", (receipts, ("reconstruction_status", "outcome")),
             (reconstruction, ("status",)), default="not_attempted", accepted=_ACCEPTED_RECONSTRUCTION_STATUSES,
         )
-        checker = text_claim("checker", (receipts + proofs, ("checker",)))
+        checker = text_claim("checker", (receipts + proofs, ("checker",)), corroborate=reconstruction)
+        address = replay_claim("obligation_content_address")
+        obligation_id = _replay_obligation_id(address)
+        trusted = agreed_boolean("trusted", (receipts, ("trusted",)))
+        trust_status = "trusted" if trusted else "untrusted"
+        backend = replay_claim("backend", default="unknown")
+        backend_proved = agreed_boolean(
+            "backend_proved", (receipts, ("backend_proved",)), (proofs, ("proved",)),
+        )
+        # Hammer's aggregate translation flags can veto a claim. They cannot
+        # establish translation of the proving backend's input on their own.
+        translation_status = replay_claim(
+            "translation_status", default="unknown",
+            accepted=_SUPPORTED_TRANSLATION_STATUSES,
+        )
+        for section in (value, *receipts, *proofs, *reconstruction):
+            if section.get("obligation_id", obligation_id) != obligation_id:
+                raise _HistoricalHammerRouteBindingError("receipt belongs to another replay obligation")
+            if (
+                section.get("trusted", trusted) is not trusted
+                or section.get("trust_status", trust_status) != trust_status
+            ):
+                raise ValueError("conflicting executor trust decision")
+            if backend_proved and "backend_statuses" in section:
+                statuses = section["backend_statuses"]
+                if not isinstance(statuses, Mapping) or statuses.get(backend) != HammerBackendStatus.PROVED.value:
+                    raise ValueError("receipt does not confirm a proof by the selected backend")
+            if translation_status in _SUPPORTED_TRANSLATION_STATUSES and (
+                section.get("translation_succeeded", True) is not True
+                or section.get("translation_failed", False) is not False
+            ):
+                raise ValueError("conflicting executor translation decision")
         return cls(
             status=status,
-            obligation_content_address=text_claim(
-                "obligation_content_address", (receipts, ("obligation_content_address",)),
-            ),
-            execution_fingerprint=text_claim("execution_fingerprint", (receipts, ("execution_fingerprint",))),
-            compiler_schema_version=text_claim(
-                "compiler_schema_version", (receipts, ("compiler_schema_version",)), default="unknown",
-            ),
-            versions_fingerprint=text_claim("versions_fingerprint", (receipts, ("versions_fingerprint",))),
-            translation_status=text_claim(
-                "translation_status", (receipts, ("translation_status",)),
-                default="success", accepted=_SUPPORTED_TRANSLATION_STATUSES,
-            ),
-            backend=text_claim("backend", (receipts, ("backend",)), default="unknown"),
-            backend_proved=agreed_boolean(
-                "backend_proved", (receipts, ("backend_proved",)), (proofs, ("proved",)),
-            ),
+            obligation_content_address=address,
+            execution_fingerprint=replay_claim("execution_fingerprint"),
+            compiler_schema_version=replay_claim("compiler_schema_version", default="unknown"),
+            versions_fingerprint=replay_claim("versions_fingerprint"),
+            translation_status=translation_status,
+            backend=backend,
+            backend_proved=backend_proved,
             proof_checked=agreed_boolean("proof_checked", (proofs, ("proof_checked", "verified"))),
-            trusted=agreed_boolean("trusted", (receipts, ("trusted",))),
+            trusted=trusted,
             draft=agreed_boolean("draft", (proofs, ("draft",)), default=status in _DRAFT_STATUSES),
             proof_receipt_id=text_claim("proof_receipt_id", (proofs, ("receipt_id",))),
             reconstruction_receipt_id=text_claim("reconstruction_receipt_id", (receipts, ("receipt_id",))),
@@ -1170,7 +1239,7 @@ class ReplayExecutorResult:
             ),
             reconstruction_status=reconstruction_status,
             checker=checker,
-            trust_root_id=text_claim("trust_root_id", (receipts, ("trust_root_id",)), default=checker),
+            trust_root_id=replay_claim("trust_root_id", default=checker),
             selected_premise_families=tuple(
                 sorted(
                     {
@@ -1197,6 +1266,8 @@ class ReplayExecutorResult:
             obligation_id=candidate.replay_obligation_id,
             trusted_requires_reconstruction=True,
         )
+        if route_result.trust_satisfied and receipt.trusted and receipt.translation_succeeded:
+            _require_winning_translation(route_result.hammer_result)
         status = str(getattr(route_result.status, "value", route_result.status)).lower()
         backend = receipt.backend or "unknown"
         checker = _safe_identifier(receipt.checker, fallback="")
@@ -1477,7 +1548,7 @@ def _classify_result(
             return ReplayFailureClass.CANCELLED
         if reconstruction_status in _TIMEOUT_STATUSES:
             return ReplayFailureClass.TIMEOUT
-    if status not in _PROVED_STATUSES or not result.backend_proved:
+    if status not in _PROVED_STATUSES or not result.backend_proved or result.backend.lower() in ("", "unknown"):
         return ReplayFailureClass.PROOF_NOT_PROVED
     if not result.proof_checked:
         return ReplayFailureClass.PROOF_NOT_CHECKED

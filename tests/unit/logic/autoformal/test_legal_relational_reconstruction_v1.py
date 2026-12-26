@@ -842,6 +842,91 @@ def _compare_prose_inputs(reference, candidate, roles, candidate_roles):
         profile=RELATIONAL_PROSE_PROFILE)
 
 
+def _swap_notify_roles(ledger):
+    next(row for row in ledger if row["symbol"] == "Notify")["roles"].reverse()
+
+
+@pytest.mark.parametrize("changed", ["reference", "candidate", "rendered_reference", "rendered_candidate"])
+def test_prose_comparison_freezes_both_role_ledgers_before_rendering(monkeypatch, changed):
+    from ipfs_datasets_py.logic.legal_ir import extended_decompiler
+
+    reference, roles = _prose_expression_request()
+    candidate, candidate_roles = _prose_expression_request(reverse_roles=True)
+    render = extended_decompiler.decompile_relational
+
+    def render_then_change_roles(expression, **kwargs):
+        text = render(expression, **kwargs)
+        if changed in ("reference", "candidate") and expression is reference:
+            _swap_notify_roles(roles if changed == "reference" else candidate_roles)
+        if ((changed == "rendered_reference" and expression is reference) or
+                (changed == "rendered_candidate" and expression is candidate)):
+            _swap_notify_roles(kwargs["argument_roles"])
+        return text
+
+    monkeypatch.setattr(extended_decompiler, "decompile_relational", render_then_change_roles)
+    result = _compare_prose_inputs(reference, candidate, roles, candidate_roles)
+    assert (roles == candidate_roles) is (changed in ("reference", "candidate"))
+    assert result == {
+        "exact_typed_expression_equal": True, "typed_structure_equal": False,
+        "canonical_prose_equal": False, "argument_roles_equal": False,
+    }
+
+
+@pytest.mark.parametrize("swap_inverse_roles", [False, True])
+def test_prose_reconstruction_keeps_roles_supplied_before_inverse(monkeypatch, swap_inverse_roles):
+    from ipfs_datasets_py.logic.legal_ir import extended_compiler
+
+    expression, roles = _prose_expression_request()
+    original = deepcopy(roles)
+    compile_prose = extended_compiler.compile_relational
+
+    def compile_then_change_roles(text, *, profile):
+        candidate, reconstructed_roles = compile_prose(text, profile=profile)
+        _swap_notify_roles(roles)
+        if swap_inverse_roles:
+            _swap_notify_roles(reconstructed_roles)
+        return candidate, reconstructed_roles
+
+    monkeypatch.setattr(extended_compiler, "compile_relational", compile_then_change_roles)
+    if swap_inverse_roles:
+        with pytest.raises(owner.RelationalReconstructionError, match="typed structure differs"):
+            owner.prepare_relational_prose_reconstruction_v1(
+                expression, argument_roles=roles, profile=RELATIONAL_PROSE_PROFILE)
+    else:
+        report = owner.prepare_relational_prose_reconstruction_v1(
+            expression, argument_roles=roles, profile=RELATIONAL_PROSE_PROFILE)
+        assert report["reconstructed_argument_roles"] == original
+        assert report["measurements"]["canonical_prose_fixed_point"] is True
+    assert roles != original
+
+
+def test_prose_fixed_point_compares_the_actual_text_supplied_to_the_inverse(monkeypatch):
+    from ipfs_datasets_py.logic.legal_ir import extended_compiler, extended_decompiler
+
+    expression, roles = _prose_expression_request()
+    compile_prose = extended_compiler.compile_relational
+    render = extended_decompiler.decompile_relational
+    observed = []
+
+    def render_swapped(expression, *, argument_roles, profile):
+        changed = deepcopy(argument_roles)
+        _swap_notify_roles(changed)
+        return render(expression, argument_roles=changed, profile=profile)
+
+    def compile_then_change_renderer(text, *, profile):
+        observed.append(text)
+        inverse = compile_prose(text, profile=profile)
+        monkeypatch.setattr(extended_decompiler, "decompile_relational", render_swapped)
+        return inverse
+
+    monkeypatch.setattr(extended_compiler, "compile_relational", compile_then_change_renderer)
+    report = owner.prepare_relational_prose_reconstruction_v1(
+        expression, argument_roles=roles, profile=RELATIONAL_PROSE_PROFILE)
+    assert observed == [report["normalized_prose"]]
+    assert report["measurements"]["typed_structure_equal"] is True
+    assert report["measurements"]["canonical_prose_fixed_point"] is False
+
+
 def test_prose_reconstruction_reports_complete_typed_structure_and_prose_separately():
     expression, roles = _prose_expression_request()
     before = deepcopy(expression.to_dict()), deepcopy(roles)

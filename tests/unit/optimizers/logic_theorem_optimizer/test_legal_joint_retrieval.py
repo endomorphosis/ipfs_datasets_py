@@ -1355,8 +1355,10 @@ def test_reviewed_v4_array_layout_reuses_canonical_context_guard_without_authori
     scope = {"governing_context": {"jurisdiction": "fixture:jurisdiction"},
              "interpretation_id": "fixture:interpretation", "assumptions": []}
     context_set = [{"context_sha256": retrieval.checkpoint_digest(scope), "scope": scope}]
+    vectors = [[1.0] + [0.0] * 383]
     endpoints = {name: [{"id": "fixture:" + name, "context_sha256": context_set[0]["context_sha256"],
-                        "scope": scope}] for name in ("source", "formal")}
+                        "scope": scope, "vector_sha256": retrieval.checkpoint_digest(vectors[0])}]
+                 for name in ("source", "formal")}
 
     def context_guard(offered, population):
         assert offered == context_set and population == endpoints
@@ -1367,13 +1369,17 @@ def test_reviewed_v4_array_layout_reuses_canonical_context_guard_without_authori
         REVIEWED_V4_PROFILE="fixture:relation-v4", _reviewed_context_set_sha256=context_guard)
     masks = SimpleNamespace(REVIEWED_SCHEMA="fixture:mask-v2", REVIEWED_V3_SCHEMA="fixture:mask-v3",
         REVIEWED_V4_SCHEMA="fixture:mask-v4")
-    admission = SimpleNamespace(norm_content_adjudication_sha256=retrieval.checkpoint_digest)
+    admission = retrieval._reviewed_owners("v4")[-1]
     monkeypatch.setattr(retrieval, "_reviewed_owners", lambda version: (None, masks, declarations, admission))
     handoff = dict(schema=masks.REVIEWED_V4_SCHEMA, profile=declarations.REVIEWED_V4_PROFILE,
         status="reviewed_objective_mask_ready", endpoint_admission_version="v3", reviewed_objective_mask_ready=True,
         reviewed_pair_labels_authenticated=True, representation_dimension=384,
-        source_row_count=1, formal_row_count=1, source_vectors=[[1.0] + [0.0] * 383],
-        formal_vectors=[[1.0] + [0.0] * 383], objective_positive_mask=[[True]],
+        source_row_count=1, formal_row_count=1, source_vectors=vectors, formal_vectors=vectors,
+        source_vector_sha256=retrieval.checkpoint_digest(vectors), formal_vector_sha256=retrieval.checkpoint_digest(vectors),
+        ordered_endpoint_sha256=admission.norm_content_adjudication_sha256(endpoints),
+        review_authority={"evidence_artifact_sha256s": {"fixture:pair": "a" * 64}},
+        objective_blockers=[], missing_positive_row_ids=[], missing_positive_column_ids=[],
+        objective_positive_mask=[[True]],
         objective_permitted_negative_mask=[[False]], context_set=context_set,
         context_set_sha256=retrieval.checkpoint_digest(context_set),
         legal_applicability_verified=False, controlling_authority=False,
@@ -1381,13 +1387,16 @@ def test_reviewed_v4_array_layout_reuses_canonical_context_guard_without_authori
         objective_positive_mask_sha256=retrieval.checkpoint_digest([[True]]),
         objective_permitted_negative_mask_sha256=retrieval.checkpoint_digest([[False]]),
         pair_rows=[{"left_id": "fixture:source", "right_id": "fixture:formal", "relation": "corresponding",
+                    "disposition": "reviewed_objective_label",
+                    "evidence_refs": [{"artifact_id": "fixture:pair", "sha256": "a" * 64}],
                     "objective_positive": True, "objective_permitted_negative": False}],
         pair_count=1, objective_positive_pair_count=1, objective_permitted_negative_pair_count=0,
         unknown_pair_count=0, analogy_retrieval_only_pair_count=0,
         row_positive_counts=[1], column_positive_counts=[1])
 
     def seal(value):
-        value["content_sha256"] = retrieval.checkpoint_digest({k: v for k, v in value.items() if k != "content_sha256"})
+        value["content_sha256"] = admission.norm_content_adjudication_sha256(
+            {k: v for k, v in value.items() if k != "content_sha256"})
 
     seal(handoff)
     assert retrieval._reviewed_arrays(handoff, _admission_version="v4")[2:] == ([[True]], [[False]])
@@ -4112,3 +4121,87 @@ def test_reviewed_v4_checkpoint_accepts_exact_previous_owner_pins(config):
         invalid = copy.deepcopy(predecessor)
         invalid["legacy_numerical_owner"]["files"][path] = "0" * 64
         assert not retrieval._reviewed_implementation_compatible({"implementation": invalid, "config": config}, current)
+
+
+@pytest.fixture(scope="module")
+def reviewed_v4_objective_grid(reviewed_fixture_owner):
+    """Current signed fictional V4 grid. No model construction or updates."""
+    owner = reviewed_fixture_owner
+    args, inputs = owner.reviewed_mask_arguments_v2(owner.fixtures.reviewed_pair_fixture_v4())
+    return owner.subject.compile_reviewed_train_relation_masks_v4(*args, **inputs)
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ("unknown", "pair disposition"), ("analogy", "pair disposition"),
+    ("missing_evidence", "process evidence references"), ("changed_evidence", "pair evidence differs"),
+    ("context_swap", "endpoint order or context"), ("objective_blocker", "objective blockers"),
+    ("source_vector", "lane or endpoint pins"), ("formal_vector", "lane or endpoint pins"),
+    ("source_lane", "lane or endpoint pins"), ("formal_lane", "lane or endpoint pins"),
+])
+def test_reviewed_v4_saved_grid_checks_pair_disposition_and_endpoint_bindings(
+        reviewed_v4_objective_grid, damage, message):
+    _, _, declarations, admission = retrieval._reviewed_owners("v4")
+    saved = copy.deepcopy(reviewed_v4_objective_grid)
+    current = retrieval._reviewed_arrays(saved, _admission_version="v4")
+    assert any(sum(row) > 1 for row in current[2])
+    if damage in ("unknown", "analogy"):
+        # Relabel a previously excluded cell and reseal the mask and counts.
+        # Even unrelated valid evidence cannot override the saved disposition.
+        pairs = saved["pair_rows"]
+        index = next(i for i, pair in enumerate(pairs) if pair["relation"] == damage)
+        example = next(pair for pair in pairs if pair["relation"] == "incompatible")
+        pairs[index].update(relation="incompatible", objective_permitted_negative=True,
+                            evidence_refs=copy.deepcopy(example["evidence_refs"]))
+        negative = saved["objective_permitted_negative_mask"]
+        i, j = divmod(index, saved["formal_row_count"])
+        negative[i][j] = True
+        saved["objective_permitted_negative_mask_sha256"] = retrieval.checkpoint_digest(negative)
+        saved["objective_permitted_negative_pair_count"] += 1
+        saved["unknown_pair_count" if damage == "unknown" else "analogy_retrieval_only_pair_count"] -= 1
+    elif damage == "missing_evidence":
+        next(pair for pair in saved["pair_rows"] if pair["relation"] == "incompatible")["evidence_refs"] = []
+    elif damage == "changed_evidence":
+        refs = next(pair for pair in saved["pair_rows"] if pair["relation"] == "equivalent")["evidence_refs"]
+        refs[0]["sha256"] = "f" * 64
+    elif damage == "objective_blocker":
+        saved["objective_blockers"] = ["endpoint_vector_declarations_unavailable"]
+    elif damage == "context_swap":
+        first = saved["formal_endpoints"][0]
+        other = next(row for row in saved["formal_endpoints"] if row["context_sha256"] != first["context_sha256"])
+        for field in ("context_sha256", "scope", "jurisdiction"):
+            first[field], other[field] = other[field], first[field]
+        endpoints = {side: saved[side + "_endpoints"] for side in ("source", "formal")}
+        assert declarations._reviewed_context_set_sha256(saved["context_set"], endpoints) == saved["context_set_sha256"]
+    elif damage.endswith("_lane"):
+        saved[damage.removesuffix("_lane") + "_vector_sha256"] = "0" * 64
+    else:
+        saved[damage + "s"][0][0] += 0.125
+        saved[damage + "_sha256"] = retrieval.checkpoint_digest(saved[damage + "s"])
+    saved.pop("content_sha256")
+    saved["content_sha256"] = admission.norm_content_adjudication_sha256(saved)
+    with pytest.raises(ValueError, match=message):
+        retrieval._reviewed_arrays(saved, _admission_version="v4")
+
+
+@pytest.mark.parametrize("config", [{}, {"fit_execution_profile": retrieval.REVIEWED_V4_CUDA_FIT_PROFILE}],
+                         ids=["cpu", "cuda"])
+def test_reviewed_grid_reader_preserves_previous_objective_and_retriever_pins(config):
+    current = retrieval._reviewed_implementation("v4")
+    previous = copy.deepcopy(current)
+    legacy = previous["legacy_numerical_owner"]
+    legacy["files"]["legal_joint_retrieval.py"] = "a8b474a39d765461d15a86268cae519a226b1a9b855d61ad625aed5bbd2a104d"
+    owners = previous["reviewed_owners"]
+    objective = next(path for path in owners if Path(path).name == "alignment_masked_contrastive.py")
+    owners[objective] = "545853fabf97ab98182e02917fc24a6b9a96428836de289b422f362497fb7c26"
+    offered = {"implementation": previous, "config": config}
+    assert retrieval._reviewed_implementation_compatible(offered, current)
+    assert retrieval._legacy_implementation_compatible({"implementation": legacy}, None)
+    assert retrieval._random_ranking_implementation_compatible(legacy)
+    mixed = copy.deepcopy(offered)
+    mixed["implementation"]["reviewed_owners"][objective] = current["reviewed_owners"][objective]
+    assert not retrieval._reviewed_implementation_compatible(mixed, current)
+    for pins, name in ((owners, objective), (legacy["files"], "legal_joint_retrieval.py")):
+        old = pins[name]
+        pins[name] = "0" * 64
+        assert not retrieval._reviewed_implementation_compatible(offered, current)
+        pins[name] = old

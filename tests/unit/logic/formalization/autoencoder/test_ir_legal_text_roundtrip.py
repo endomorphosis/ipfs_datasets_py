@@ -3207,3 +3207,64 @@ def test_source_withheld_quoted_rendering_refuses_source_split_across_core_slots
     assert result["counts"]["rendering_refused"] == 1
     assert result["prose_recompilation"]["callback_calls"] == 1
     assert result["valid_evaluation"] and not result["operational_complete"]
+
+
+@pytest.mark.parametrize("separator", [" ", "_"], ids=["literal", "atom-separators"])
+@pytest.mark.parametrize("split", ["action-object", "object-temporal"])
+def test_source_withheld_canonical_rendering_refuses_source_split_across_predicate(
+        bundle, actual_roundtrip_owner, monkeypatch, separator, split):
+    rows = bundle["corpus"]["rows"]
+    original = rows[0]["source_text"]
+    # Genuine permission prose is reconstructed from the typed modality.
+    rows[1]["source_text"] = "The registrar may approve the notice."
+    rows[1]["source_sha256"] = hashlib.sha256(rows[1]["source_text"].encode()).hexdigest()
+    rows[1]["target"]["rules"][0].update(
+        actor="the_registrar", modality="P", object="the_notice")
+    bundle["repin"]()
+
+    copied = clone(rows[0]["target"])
+    first = '"The registrar'.replace(" ", separator)
+    last = 'must approve the notice."'.replace(" ", separator)
+    if split == "action-object":
+        copied["rules"][0].update(action="display" + separator + first, object=last)
+    else:
+        copied["rules"][0].update(action="display", object=first, temporal=[last])
+    replace_candidate(bundle["report"]["rows"][0], copied)
+    render = actual_roundtrip_owner._render_predicted_ir
+    preview = render(copied, "fictional-canonical-predicate")
+    assert preview["status"] == "rendered", preview
+    assert f'"{original}"' in preview["text"]
+    calls = []
+
+    def observe_rendering(predicted, request):
+        calls.append(clone(predicted))
+        return render(predicted, request)
+
+    monkeypatch.setattr(actual_roundtrip_owner, "_render_predicted_ir", observe_rendering)
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True)
+    refused, ordinary = result["rows"]
+    assert refused["outcome"] == "decoded" and refused["candidate_ir_sha256"] == digest(copied)
+    assert refused["rendering"]["status"] == "refused", refused["rendering"]
+    assert refused["rendering"]["reason"] == "complete_original_source_across_predicted_slots"
+    assert refused["rendering"]["text"] is None
+    assert calls == [rows[1]["target"]]
+    assert ordinary["rendering"]["text"] == rows[1]["source_text"]
+    assert ordinary["joint_ir_original_utf8_exact"] is True
+    assert result["counts"]["attempted"] == result["counts"]["decoded"] == 2
+    assert result["counts"]["rendering_refused"] == 1
+    assert not result["semantic_correctness_qualified"] and not result["proof_authority"]
+
+
+def test_source_withheld_canonical_predicate_preserves_spelled_quoted_label(bundle, actual_roundtrip_owner):
+    row = bundle["corpus"]["rows"][0]
+    row["source_text"] = '"The registrar" approves the notice'
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    bundle["repin"]()
+    candidate = clone(row["target"])
+    candidate["rules"][0].update(action='display "The_registrar"', object="approves the notice")
+    replace_candidate(bundle["report"]["rows"][0], candidate)
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True)
+    rendering = result["rows"][0]["rendering"]
+    assert rendering["status"] == "rendered", rendering
+    assert '"The_registrar" approves the notice' in rendering["text"]
+    assert row["source_text"] not in rendering["text"]
