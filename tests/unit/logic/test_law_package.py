@@ -1116,3 +1116,24 @@ def test_multi_rule_package_keeps_unsupported_rule_gap_in_generated_section(law)
                    and json.loads(row["term_id"]) == [label] for row in package["manifest"])
         assert f'def gap_span_theft_rule_{ordinal} : String := "{label}"' in section
         assert f"def clause_span_theft_rule_{ordinal} " not in section
+
+
+def test_law_zero_exit_without_objects_does_not_credit_modules(tmp_path, monkeypatch):
+    _standalone_law(tmp_path, "def kept : Nat := 0")
+    events = _fixture_lake(monkeypatch)
+    result = lake_build_law(tmp_path)
+    assert events == ["probe", "build"]
+    assert not result["lake_ok"] and result["built"] == []
+
+
+def test_law_declared_module_roster_alone_cannot_credit_manifest(law, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal.law_package import apply_lake_result
+
+    project, manifest, receipt = _law_receipt(law, tmp_path, monkeypatch)
+    declared = {key: receipt[key] for key in (
+        "admitted", "formalized", "lake_ok", "lake_error", "inputs_sha256", "manifest_sha256", "built"
+    )}
+    before = manifest.read_bytes()
+    with pytest.raises(LawPackageError):
+        apply_lake_result(project, declared)
+    assert manifest.read_bytes() == before
