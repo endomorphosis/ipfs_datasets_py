@@ -1455,6 +1455,13 @@ non-finite numbers fail decoding. Proof flags require boolean values.
 Migrating a legal record requires replay of its bound evidence before
 it can supply independent proof authority.
 
+The [legal cache](../../legal_ir/proof_cache.py) checks every proof
+file listed by the acknowledged compatibility index after syncing the
+containing directory. A restored, missing, or changed proof leaves the
+committed index and the observed files in place. The writer refuses that
+acknowledgment, and the next selector lookup reloads the disk state before
+returning evidence.
+
 The [store](../../common/duckdb_proof_store.py) evaluates each caller's
 trust and evidence limits against the serialized observation, including
 results produced or received while waiting. A refusal preserves the
