@@ -53,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             apply_lake_result(args.out, built)
             report["lake_error"] = str(built.get("lake_error") or "")
             report["lake_ok"] = bool(built.get("lake_ok"))
+            report["lake_receipt"] = built
             report["formalized"] = False
         if args.upload:
             published = upload_law_package(args.out)

@@ -11,15 +11,16 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
-import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Mapping, NamedTuple, Sequence
 
-from .lake_probe import MAX_SOURCE, pattern_from_rule, render_norm, source_refusal
+from .lake_probe import (
+    MAX_SOURCE, LakeProbeError, _build_evidence_digest, _check_lake_evidence,
+    _run_lake_project, lake_executable, pattern_from_rule, render_norm, source_refusal,
+)
 from .lean_units import KIND_CODE, statute_fingerprint, term_fingerprint
 from .span_agreement import rule_members, rule_occurrence_label, span_rule_occurrences
 from .meta_ontology import contains_lookup_phrase, normalize_lookup
@@ -1472,25 +1473,7 @@ def upload_law_package(out_dir: str | Path, *, repo_id: str = REPO_ID) -> dict[s
 
 
 def _installed_lake() -> str:
-    toolchain = Path.home() / ".elan/toolchains/leanprover--lean4---v4.26.0/bin/lake"
-    if toolchain.is_file():
-        return str(toolchain)
-    found = shutil.which("lake")
-    if not found:
-        return ""
-    try:
-        proc = subprocess.run(
-            [found, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    if "4.26.0" in (proc.stdout or "") + (proc.stderr or ""):
-        return found
-    return ""
+    return lake_executable(toolchain=TOOLCHAIN.strip()) or ""
 
 
 def _law_body(source: str) -> str:
@@ -1574,6 +1557,7 @@ class _BuildInputs(NamedTuple):
     inputs_sha256: str
     manifest_sha256: str
     rows: list[dict[str, Any]]
+    files: dict[str, str]
 
 
 def _manifest_module_matches(row: dict[str, Any], sources: dict[str, str]) -> bool:
@@ -1675,7 +1659,13 @@ def _build_inputs(out: Path) -> _BuildInputs:
     # application can be read again. The byte pin also protects pending writes.
     identities = [{k: v for k, v in r.items() if k not in {"lake_ok", "lake_error"}} for r in rows]
     binding = json.dumps(["law-build/v1", digests, identities], sort_keys=True, separators=(",", ":"))
-    return _BuildInputs([_module_of(path) for path in sources], _sha(binding), manifest_sha, rows)
+    return _BuildInputs([_module_of(path) for path in sources], _sha(binding), manifest_sha, rows,
+                        {**sources, "lakefile.lean": _lakefile(), "lean-toolchain": TOOLCHAIN})
+
+
+def _law_evidence_digest(receipt: Mapping[str, Any]) -> str:
+    return _build_evidence_digest(["law-compile/v1", receipt["inputs_sha256"],
+                                   receipt["manifest_sha256"], receipt["evidence"]])
 
 
 def lake_build_law(out_dir: str | Path) -> dict[str, Any]:
@@ -1695,33 +1685,26 @@ def lake_build_law(out_dir: str | Path) -> dict[str, Any]:
             return failed("toolchain_unavailable")
         if initial != _build_inputs(out):
             return failed("source_changed")
-        env = os.environ.copy()
-        env["PATH"] = str(Path(binary).parent) + os.pathsep + env.get("PATH", "")
-        try:
-            proc = subprocess.run(
-                [binary, "build"], cwd=str(out), env=env, capture_output=True,
-                text=True, timeout=180, check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return failed("lake_failed", detail=str(exc))
-        log = (proc.stdout or "") + "\n" + (proc.stderr or "")
-        if proc.returncode != 0 or "error:" in log or "declaration uses 'sorry'" in log:
-            return failed("lake_failed")
+        observation = _run_lake_project(binary, initial.files, initial.modules, target="Law", timeout=180)
+        if observation["error"]:
+            return failed("lake_failed", detail=observation["error"])
         if initial != _build_inputs(out):
             return failed("source_changed")
-    except LawPackageError as exc:
+    except (LakeProbeError, LawPackageError) as exc:
         return failed(str(exc))
     except (OSError, UnicodeError):
         return failed("source_unreadable")
 
-    return {
+    receipt = {
         "admitted": False,
         **pins,
+        "evidence": observation["evidence"],
         "built": initial.modules,
         "formalized": False,
         "lake_error": "",
         "lake_ok": True,
     }
+    return {**receipt, "evidence_sha256": _law_evidence_digest(receipt)}
 
 
 def apply_lake_result(out_dir: str | Path, result: Mapping[str, Any]) -> None:
@@ -1741,6 +1724,13 @@ def apply_lake_result(out_dir: str | Path, result: Mapping[str, Any]) -> None:
             raise LawPackageError("Lake result belongs to different inputs")
         if receipt.get("built") != (current.modules if ok else []):
             raise LawPackageError("Lake module roster mismatch")
+        if ok:
+            try:
+                _check_lake_evidence(receipt.get("evidence"), current.files, current.modules, target="Law")
+                if receipt.get("evidence_sha256") != _law_evidence_digest(receipt):
+                    raise LakeProbeError("Lake evidence digest mismatch")
+            except (LakeProbeError, TypeError, ValueError) as exc:
+                raise LawPackageError("invalid Lake compilation evidence") from exc
         rows = []
         for row in current.rows:
             built = ok and row["record_kind"] not in {"gap", "package", "toolchain"}

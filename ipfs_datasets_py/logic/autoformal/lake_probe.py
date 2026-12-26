@@ -11,8 +11,8 @@ import hashlib
 import os
 import re
 import shutil
-import subprocess
-import tempfile
+import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -218,31 +218,183 @@ def render_norm_batch(rules: Sequence[Mapping[str, Any]]) -> tuple[str, int]:
     return "".join(pieces), count
 
 
-def _lean_toolchain() -> str:
-    lean = shutil.which("lean") or lake_executable()
-    if lean:
-        try:
-            proc = subprocess.run(
-                [lean, "--version"],
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            match = re.search(r"(\d+\.\d+\.\d+)", proc.stdout or proc.stderr or "")
-            if match:
-                return f"leanprover/lean4:v{match.group(1)}\n"
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    return "leanprover/lean4:v4.26.0\n"
+_DEFAULT_TOOLCHAIN = "leanprover/lean4:v4.26.0"
+_MAX_MODULES = 64
 
 
-def lake_executable() -> str | None:
-    extra = str(Path.home() / ".elan" / "bin")
-    path = os.environ.get("PATH", "")
-    if extra not in path.split(os.pathsep):
-        os.environ["PATH"] = extra + os.pathsep + path
+def _binary_pins(lake: Path) -> dict[str, str]:
+    """Use a direct, installed pair. In particular never start the elan multiplexer."""
+    lean = lake.with_name("lean")
+    if (lake.name != "lake" or not lake.is_absolute() or lake.samefile(lean)
+            or any(not p.is_file() or p.is_symlink() or not os.access(p, os.X_OK) for p in (lake, lean))):
+        raise LakeProbeError("toolchain_unavailable")
+    pins = {}
+    for binary in (lake, lean):
+        with binary.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                raise LakeProbeError("toolchain_unavailable")
+            stream.seek(0)
+            pins[str(binary)] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return pins
+
+
+def lake_executable(*, toolchain: str | None = None) -> str | None:
+    """Locate native tools without changing PATH or allowing an installer to run."""
+    installed = Path.home() / ".elan/toolchains" / (toolchain or _DEFAULT_TOOLCHAIN).replace(
+        "/", "--").replace(":", "---") / "bin/lake"
     found = shutil.which("lake")
-    return found
+    candidates = [installed, found] if toolchain else [found, installed]
+    for name in candidates:
+        if name:
+            try:
+                lake = Path(name).absolute()
+                _binary_pins(lake)
+            except (LakeProbeError, OSError):
+                continue
+            return str(lake)
+    return None
+
+
+def _file_record(raw: bytes) -> dict[str, Any]:
+    return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def _objects(modules: Sequence[str]) -> dict[str, str]:
+    return {module: ".lake/build/lib/lean/" + module.replace(".", "/") + ".olean"
+            for module in modules}
+
+
+def _observation(result) -> dict[str, Any]:
+    # Binary .oleans must never undergo the tool runner's lossy UTF-8 JSON conversion.
+    observation = replace(result, output_files={}).to_dict()
+    sizes = result.native_output_observation
+    observation["capture"] = sizes.to_dict() if sizes else None
+    return observation
+
+
+def _check_process(observed, command, file_bytes: int) -> None:
+    from .uscode_definitions import _require_clean_native_observation
+
+    try:
+        _require_clean_native_observation(observed, command, "lake_failed")
+    except ValueError as exc:
+        raise LakeProbeError("lake_failed") from exc
+    resources = observed.get("resource_observation")
+    sizes = observed.get("capture")
+    expected = {"stdout_bytes": len(observed["stdout"].encode()),
+                "stderr_bytes": len(observed["stderr"].encode()), "output_file_bytes": file_bytes}
+    if (type(resources) is not dict or resources.get("dispatched") is not True
+            or resources.get("observed_trigger") != "completed"
+            or type(resources.get("admission")) is not dict
+            or type(sizes) is not dict or sizes != expected
+            or any(type(v) is not int for v in sizes.values())):
+        raise LakeProbeError("lake_failed")
+
+
+def _check_probes(lake: Path, probes, toolchain: str) -> None:
+    from .legal_pilot_lake import _installed_version_matches
+
+    if type(probes) is not dict or set(probes) != {"lean", "lake"}:
+        raise LakeProbeError("toolchain_unavailable")
+    for name in ("lean", "lake"):
+        probe = probes[name]
+        _check_process(probe, [str(lake.with_name(name)), "--version"], 0)
+        if not _installed_version_matches(probe["stdout"], probe["stderr"],
+                                          toolchain.removeprefix("leanprover/lean4:v"), tool=name):
+            raise LakeProbeError("toolchain_unavailable")
+
+
+def _build_evidence_digest(evidence) -> str:
+    encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _check_lake_evidence(evidence, files, modules, *, target: str) -> None:
+    """Check consistency of a local observation. This is neither authentication nor a proof."""
+    if type(evidence) is not dict or evidence.get("schema") != "lake-compiled-modules/v1":
+        raise LakeProbeError("missing Lake compilation evidence")
+    paths = _objects(modules)
+    binaries, objects = evidence.get("binaries"), evidence.get("objects")
+    lake = evidence.get("lake")
+    if (type(lake) is not str or not Path(lake).is_absolute() or Path(lake).name != "lake"
+            or type(binaries) is not dict or set(binaries) != {lake, str(Path(lake).with_name("lean"))}
+            or any(type(h) is not str or not re.fullmatch("[a-f0-9]{64}", h) for h in binaries.values())
+            or type(objects) is not dict or set(objects) != set(paths.values())
+            or evidence.get("sources") != {k: _file_record(v.encode()) for k, v in files.items()}):
+        raise LakeProbeError("Lake evidence mismatch")
+    _check_probes(Path(lake), evidence.get("probes"), files["lean-toolchain"].strip())
+    size = sum(len(v.encode()) for v in files.values())
+    for item in objects.values():
+        if (type(item) is not dict or set(item) != {"bytes", "sha256"}
+                or type(item["bytes"]) is not int or not 5 < item["bytes"] <= 8 << 20
+                or type(item["sha256"]) is not str or not re.fullmatch("[a-f0-9]{64}", item["sha256"])):
+            raise LakeProbeError("invalid compiled object")
+        size += item["bytes"]
+    build = evidence.get("build")
+    _check_process(build, [lake, "build", target], size)
+    output = build["stdout"] + "\n" + build["stderr"]
+    if "error:" in output or re.search(r"\b(?:sorry|sorryAx)\b", output):
+        raise LakeProbeError("lake_failed")
+
+
+def _run_lake_project(lake: str, files: Mapping[str, str], modules: Sequence[str], *,
+                      target: str, timeout: int) -> dict[str, Any]:
+    """Compile a fresh copy. Only expected source inputs and objects can earn credit."""
+    from ..backends import process
+    from ..backends.resource_admission import ResourceAdmittedToolRunner
+    from .legal_pilot_lake import _check_build_observation, _LEAN_VERSION_BANNER
+
+    paths = _objects(modules)
+    if (not 1 <= len(modules) <= _MAX_MODULES or len(paths) != len(modules)
+            or type(timeout) is not int or not 0 < timeout <= 180):
+        raise LakeProbeError("invalid_build_bounds")
+    binary = Path(lake)
+    pins = _binary_pins(binary)
+    runner = ResourceAdmittedToolRunner(cpu_slots=1, child_process_slots=4,
+        base_environment={"PATH": str(binary.parent) + os.pathsep + os.defpath, "LANG": "C.UTF-8"})
+    probes = {}
+    for name in ("lean", "lake"):
+        command = (str(binary.with_name(name)), "--version")
+        measured = runner.run(process.ToolRunRequest(argv=command, owned_process_observation=True,
+            limits=process.ToolRunLimits(timeout_seconds=15, max_output_bytes=16_384,
+                                         resident_memory_bytes=512 << 20)))
+        probes[name] = _observation(measured)
+        _check_process(probes[name], list(command), 0)
+    # Single-file fixtures can use a different installed Lean. Law always supplies its own pin.
+    inputs = dict(files)
+    if "lean-toolchain" not in inputs:
+        banner = _LEAN_VERSION_BANNER.fullmatch(probes["lean"]["stdout"].strip())
+        if banner is None:
+            raise LakeProbeError("toolchain_unavailable")
+        inputs["lean-toolchain"] = "leanprover/lean4:v" + banner.group(1) + "\n"
+    toolchain = inputs["lean-toolchain"].strip()
+    _check_probes(binary, probes, toolchain)
+    if pins != _binary_pins(binary):
+        raise LakeProbeError("toolchain_changed")
+    command = (lake, "build", target)
+    outputs = (*inputs, *paths.values())
+    result = runner.run(process.ToolRunRequest(
+        argv=command, input_files=inputs, output_paths=outputs, owned_process_observation=True,
+        environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(timeout_seconds=timeout, cpu_seconds=timeout,
+            resident_memory_bytes=1536 << 20, max_output_bytes=8 << 20, max_input_bytes=2 << 20,
+            max_workspace_bytes=256 << 20, max_output_files=2 * _MAX_MODULES + 2)))
+    log = result.stdout + "\n" + result.stderr
+    _, passed = _check_build_observation(result, command, outputs)
+    response = {"returncode": result.returncode, "log": log[-8000:], "error": "lake_failed"}
+    if (not passed or "error:" in log or pins != _binary_pins(binary)
+            or any(result.output_files.get(k) != v.encode() for k, v in inputs.items())
+            or any(not result.output_files[k].startswith(b"olean") for k in paths.values())):
+        response["error"] = "\n".join(line for line in log.splitlines() if "error:" in line)[:2000] or "lake_failed"
+        return response
+    evidence = {
+        "schema": "lake-compiled-modules/v1", "lake": lake, "binaries": pins, "probes": probes,
+        "sources": {k: _file_record(result.output_files[k]) for k in inputs},
+        "objects": {k: _file_record(result.output_files[k]) for k in paths.values()},
+        "build": _observation(result),
+    }
+    _check_lake_evidence(evidence, inputs, modules, target=target)
+    return {**response, "error": "", "evidence": evidence}
 
 
 def source_refusal(source: str) -> str:
@@ -276,43 +428,27 @@ def lake_check(source: str, *, timeout: int = 180) -> dict[str, Any]:
     lake = lake_executable()
     if not lake:
         return {"lake_ok": False, "error": "lake_not_on_path", "log": "", "admitted": False, "formalized": False}
-    body = raw.strip()
-    pkg = Path(tempfile.mkdtemp(prefix="autoformal-lake-"))
-    (pkg / "lean-toolchain").write_text(_lean_toolchain(), encoding="utf-8")
-    (pkg / "lakefile.lean").write_text(
-        "import Lake\nopen Lake DSL\n\npackage «legal»\n\n@[default_target]\nlean_lib Legal\n",
-        encoding="utf-8",
-    )
-    (pkg / "Legal.lean").write_text(body + "\n", encoding="utf-8")
-    try:
-        proc = subprocess.run(
-            [lake, "build", "Legal"],
-            cwd=pkg,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=dict(os.environ),
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {
-            "lake_ok": False,
-            "error": type(exc).__name__,
-            "log": str(exc)[:2000],
-            "admitted": False,
-            "formalized": False,
-        }
-    output = (proc.stdout or "") + "\n" + (proc.stderr or "")
-    errors = "\n".join(line for line in output.splitlines() if "error:" in line)[:2000]
-    built = re.search(r"(?m)^[ \t]*(?:[✔✓][ \t]*)?(?:\[\d+/\d+\][ \t]*)?Built Legal(?: \([^\n]*\))?[ \t]*$", output)
-    ok = proc.returncode == 0 and not errors and built is not None
-    return {
-        "lake_ok": ok,
-        "error": "" if ok else (errors or "build_failed"),
-        "log": output[-8000:],
-        "returncode": proc.returncode,
-        "admitted": False,
-        "formalized": False,
+    files = {
+        "lakefile.lean": "import Lake\nopen Lake DSL\n\npackage «legal»\n\n@[default_target]\nlean_lib Legal\n",
+        "Legal.lean": raw.strip() + "\n",
     }
+    try:
+        receipt = _run_lake_project(lake, files, ["Legal"], target="Legal", timeout=timeout)
+    except (LakeProbeError, OSError) as exc:
+        return {"lake_ok": False, "error": str(exc)[:2000], "log": "", "admitted": False, "formalized": False}
+    evidence = receipt.pop("evidence", None)
+    if evidence:
+        build = evidence["build"]
+        output = build["stdout"] + "\n" + build["stderr"]
+        built = re.search(r"(?m)^[ \t]*(?:[✔✓][ \t]*)?(?:\[\d+/\d+\][ \t]*)?Built Legal(?: \([^\n]*\))?[ \t]*$", output)
+        if built:
+            # Supervisor status remains bounded even for large compiler transcripts.
+            receipt["evidence_sha256"] = _build_evidence_digest(evidence)
+            receipt["object"] = evidence["objects"][_objects(["Legal"])["Legal"]]
+        else:
+            receipt["error"] = "build_failed"
+    return {**receipt, "lake_ok": bool(evidence) and not receipt["error"],
+            "admitted": False, "formalized": False}
 
 
 def check_rendered_source(
