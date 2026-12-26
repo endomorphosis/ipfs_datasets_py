@@ -724,7 +724,7 @@ def test_multi_rule_evidence_reopens_exact_ast_without_inventing_components(tmp_
     assert replay["compiler_result"]["rules"] == original["rules"]
     assert "components" not in replay["compiler_result"]
     result = exchange_from_compiled([replay], agent_id="authored")
-    census, = result["census"]
+    census, = result["census_rows"]
     assert json.loads(census["compiler_rules_json"]) == original["rules"]
     assert census["compilation_complete"] is None
     assert json.loads(census["compiler_components_json"]) == []
