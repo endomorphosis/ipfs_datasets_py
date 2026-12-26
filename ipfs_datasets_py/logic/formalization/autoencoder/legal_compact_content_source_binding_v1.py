@@ -48,7 +48,7 @@ _SOURCE_SPECS = (
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_corpus_manifest.py",
      "b067f05b3cfc28cb213a83519530f7148b2a5fa7d5b25809e87e1f7c286f9a5d"),
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_training_worker.py",
-     "480401203ab8ce496736145959e79e415dc04d0dcedbaf029452a540ce0b5396"),
+     "4d79d338eca9ceb6b17d3a0498911c427e892aefb2a3858f2ef4c5b4a35c7df8"),
 )
 _AUTHORITY = dict.fromkeys(("source_semantics_verified", "source_encoder_authenticated",
     "runtime_computation_proven", "runtime_cryptographically_attested", "source_authority_authenticated",

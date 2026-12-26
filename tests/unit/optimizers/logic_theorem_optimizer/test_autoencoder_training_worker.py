@@ -2119,6 +2119,61 @@ def test_reviewed_torch_checkpoint_restores_adam_and_dropout_rng_for_next_update
     assert resumed.restored_checkpoint_matches(expected["model_state"], expected["optimizer_state"])
 
 
+@pytest.mark.parametrize("malformed_step", [2, -1, 0.5, True, [0, 1]])
+def test_reviewed_torch_checkpoint_refuses_invalid_adam_updates_before_restore(malformed_step):
+    import io
+
+    torch, source, records = _torch_reviewed_backend_fixture()
+    source.train_batch(records)
+    checkpoint = source.snapshot_checkpoint()
+    state = torch.load(io.BytesIO(checkpoint["optimizer_state"]), weights_only=True)
+    assert state["optimizer_steps"] == 1
+    parameter_state = next(iter(state["state"]["state"].values()))
+    parameter_state["step"] = torch.tensor(malformed_step)
+    stream = io.BytesIO()
+    torch.save(state, stream)
+    model, damaged_optimizer = checkpoint["model_state"], stream.getvalue()
+
+    _, recipient, _ = _torch_reviewed_backend_fixture()
+    initial = recipient.snapshot_checkpoint()
+    with pytest.raises(worker.TrainingJobValidationError, match="Adam parameter update count"):
+        recipient.inspect_checkpoint(model, damaged_optimizer)
+    with pytest.raises(worker.TrainingJobValidationError, match="Adam parameter update count"):
+        recipient.restore_checkpoint(model, damaged_optimizer)
+    assert recipient.restored_checkpoint_matches(initial["model_state"], initial["optimizer_state"])
+
+
+def test_reviewed_torch_checkpoint_preserves_parameters_with_fewer_adam_updates():
+    import io
+
+    torch, backend, records = _torch_reviewed_backend_fixture()
+    missing, delayed = list(backend.model.parameters())[:2]
+
+    def skip_two_parameters(optimizer, args, kwargs):
+        missing.grad = None
+        delayed.grad = None
+
+    hook = backend.optimizer.register_step_pre_hook(skip_two_parameters)
+    backend.train_batch(records)
+    hook.remove()
+    with backend.optimizer.register_step_pre_hook(
+        lambda optimizer, args, kwargs: setattr(missing, "grad", None)
+    ):
+        backend.train_batch(records)
+    checkpoint = backend.snapshot_checkpoint()
+    state = torch.load(io.BytesIO(checkpoint["optimizer_state"]), weights_only=True)
+    missing_id, delayed_id = state["state"]["param_groups"][0]["params"][:2]
+    assert missing_id not in state["state"]["state"]
+    assert state["state"]["state"][delayed_id]["step"].item() == 1
+    assert state["optimizer_steps"] == 2
+
+    _, recipient, _ = _torch_reviewed_backend_fixture()
+    pair = checkpoint["model_state"], checkpoint["optimizer_state"]
+    assert recipient.inspect_checkpoint(*pair) == {"optimizer_steps": 2}
+    recipient.restore_checkpoint(*pair)
+    assert recipient.restored_checkpoint_matches(*pair)
+
+
 def test_reviewed_torch_joint_causal_budget_refuses_before_forward_or_optimizer_update():
     _, probe, records = _torch_reviewed_backend_fixture("causal_lm")
     individual = max(len(records[0]["source_token_ids"]), len(records[0]["target_token_ids"]))

@@ -1,5 +1,21 @@
 # Architecture and owner map
 
+## Continuity across source and optimizer changes
+
+The reviewed training input owner links readmission to each prior
+component with the same source version and occurrence. This protects
+the trust history when a row ID changes after withdrawal. The inference
+owner binds the model and optimizer as a pair with the saved backend.
+The training worker bounds every initialized Adam counter by completed
+optimizer updates. A parameter with no gradients can remain uninitialized.
+
+The compact generation and source-cache owners pin the new producer
+bytes. The catalog tests keep each historical and current trainer
+together with its own CPU receipt and checkpoint. Mixing the two
+cohorts must fail. Historical evidence stays on its original producer.
+See [training continuity](HANDOFF.md#training-continuity-after-a-withdrawal-or-checkpoint-restore)
+for the replay scope.
+
 ## Binding an OLRC XML occurrence to a release
 
 The physical V4 release validator accepts a reviewed USLM archive alongside

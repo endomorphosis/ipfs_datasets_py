@@ -1,5 +1,31 @@
 # Current handoff
 
+## Training continuity after a withdrawal or checkpoint restore
+
+When the same physical occurrence returns under a new row name, carry
+forward the prior review and trust checks. Both source version and
+occurrence must match. Staging and decoder replay use the same rule.
+For saved nonshared V12 evaluation, check the original backend and both
+checkpoint references against the parent V5 request. For Adam and AdamW,
+a parameter may have fewer updates than the optimizer. Refuse negative,
+fractional or future counts, and keep unused parameters lazy.
+
+Eight failing controls exposed the three gaps. The completed local
+selections cover 642 distinct cases, including 33 CPU encoder cases
+and 37 compact training cases. This count combines separate runs.
+A missing input count, obsolete encoder callback, mismatched historical
+fixture pairs and an interrupted prepared-source run are preserved in
+the recovery logs. Fresh paired fixtures and the independently recovered
+cache inputs covered the earlier setup errors and skips. The complete
+prepared-source run supersedes the timed attempt.
+
+The [compact replay](https://github.com/endomorphosis/lift_coding/tree/9475758ec169cc7008e05848270aaa5f21548e1f/docs/reconciliation/usc-structured-drafts/compact-legalir-replay-v2)
+uses two fictional rows. Two uninterrupted Adam steps matched one
+step followed by a resumed step for both final weights and optimizer
+state. The intermediate parent reference differs by construction.
+These engineering checks supply no statutory target, reviewed score
+or reason to scale the model.
+
 ## Replay a reviewed USLM source without the working Parquet files
 
 Keep the original OLRC ZIP at the path in the V4 request. The signed

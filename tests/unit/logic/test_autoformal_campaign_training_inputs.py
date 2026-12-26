@@ -3299,6 +3299,36 @@ def test_reviewed_mixed_successor_preserves_current_trust_lineage(tmp_path, monk
     assert assessment["semantic_use_eligible"] is True and assessment["training_mask"] == 0
 
 
+def test_readmission_follows_all_prior_components_only_for_the_same_version_and_occurrence():
+    def row(key, version, occurrence):
+        binding = {"source_version_cid": version, "occurrence_cid": occurrence}
+        return {"id": key, "canonical_ir": {"source_binding": binding}}
+
+    prior = [row("a", "v1", "first"), row("b", "v1", "first"), row("c", "v1", "second"),
+             row("d", "v2", "first"), row("e", "v1", "first")]
+    before = {"a": "old-a", "b": "old-b", "c": "other", "d": "new-edition", "e": "same"}
+    fresh = [row("p", "v1", "first"), row("q", "v1", "first"), row("r", "v3", "first"),
+             row("s", "v1", "third")]
+    current = {"p": "same", "q": "renamed", "r": "fresh", "s": "different"}
+    links = {"renamed": {"explicit"}}
+    inputs._reviewed_link_readmitted_occurrences(links, (prior, before), fresh, current, inputs._reviewed_need)
+    assert links == {"same": {"old-a", "old-b"}, "renamed": {"explicit", "old-a", "old-b", "same"}}
+
+
+@pytest.mark.parametrize("side", ["previous", "current"])
+@pytest.mark.parametrize("binding", [None, {"occurrence_cid": "o"}, {"source_version_cid": "v"},
+                                     {"source_version_cid": "v", "occurrence_cid": False}])
+def test_readmission_refuses_missing_local_identity_at_staging_and_decoder(side, binding):
+    good = {"id": "a", "canonical_ir": {"source_binding": {"source_version_cid": "v", "occurrence_cid": "o"}}}
+    bad = {"id": "a", "canonical_ir": {"source_binding": binding}}
+    prior, current = (bad, good) if side == "previous" else (good, bad)
+    for require, error in ((inputs._reviewed_need, ValueError),
+                           (inputs._reviewed_decoder_need, inputs.ReviewedDecoderInputValidationError)):
+        with pytest.raises(error, match="requires exact occurrence identities"):
+            inputs._reviewed_link_readmitted_occurrences(
+                {}, ([prior], {"a": "prior"}), [current], {"a": "current"}, require)
+
+
 def test_corrected_component_inherits_all_linked_trust_predecessors():
     transition = {
         "corrected": [{"parent_id": "old-a", "successor_id": "new-a"}],
@@ -5747,6 +5777,98 @@ def test_reviewed_v5_ancestry_replays_bootstrap_enrollment(_source_bound_retaine
         inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5(
             data.registry, **options, expected_source_sha256=pins)
     assert data.registry.stage_calls == writes
+
+
+@pytest.mark.parametrize("boundary", ("staging", "decoder", "fresh"))
+def test_source_bound_readmission_preserves_trust_for_renamed_same_occurrences(
+        tmp_path, monkeypatch, boundary):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings, legal_norm_interpretation_review_v1 as norms,
+    )
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_repin
+
+    data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path, stage=False)
+    consumer = data.fixtures.owner
+    pin = consumer.reviewed_admission_inputs_sha256
+    digest = data.fixtures.digest
+    previous_key = data.key
+    original = data.bound_component_inputs[previous_key]
+    replay = original["preparation_inputs"]["binding_replay_inputs"]
+
+    def trust(advance):
+        registry = data.deepcopy(replay["binding_registry"])
+        registry["generation"] += advance
+        return _mixed_cycle_trust_pins(registry, data.deepcopy(replay["binding_policy"]))
+
+    retained = dict(original, current_source_binding_trust=trust(2))
+    bindings = {previous_key: retained}
+    data.options["successor_binding"][previous_key] = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+        data.rows, **data.consumer_options, bound_component_inputs=retained)
+    parent = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+        data.registry, **data.options, bound_component_inputs=bindings,
+        expected_bound_component_inputs_sha256=pin(bindings))
+    withdrawal = _reviewed_withdrawal_options(
+        data, dict(data.options, transition=data.deepcopy(data.options["transition"])),
+        data.registry, parent, tmp_path / "retired")
+    provenance = dict(withdrawal["withdrawal_provenance"], declared_at_utc="2026-10-15T12:04:00Z")
+    withdrawal.update(withdrawal_provenance=provenance,
+                      expected_withdrawal_provenance_sha256=digest(provenance),
+                      successor_components=None, expected_successor_components_sha256=None)
+    retired = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+        data.registry, **withdrawal, bound_component_inputs=None, expected_bound_component_inputs_sha256=None)
+
+    case = data.helper.cloned(data.case)
+    data.key = previous_key + ":readmitted"
+    case["declaration"]["component_id"] = data.key
+    case["evidence"].pop(previous_key)
+    case["preparation"] = data.helper.prepare(data.admission, case)
+    data.helper.refresh_signed_reviews(case, data.admission)
+    assert [(unit["unit_id"], unit["canonical_ir"]["source_binding"]) for unit in case["preparation"]["units"]] == [
+        (row["unit_id"], row["canonical_ir"]["source_binding"]) for row in data.rows]
+    admitted = _mixed_reviewed_readmission_replay(data, case,
+        issued_at="2026-10-15T12:05:00Z", expires_at="2026-10-15T13:30:00Z",
+        evaluated_at="2026-10-15T12:06:00Z")
+    arguments = data.deepcopy(original["preparation_inputs"])
+    arguments["norm_preparation_inputs"] = admitted["preparation_inputs"]
+    _lir02_repin(arguments)
+    report = corpus_source_bindings.prepare_bound_norm_component_v2(**arguments)
+    assert report["norm_preparation"] == admitted["preparation"]
+    data.bound_component_inputs = {data.key: {
+        "report": report, "expected_report_sha256": norms.norm_review_sha256(report),
+        "preparation_inputs": arguments, "current_source_binding_trust": trust(3 if boundary == "fresh" else 1),
+    }}
+    data.bound_component_inputs_sha256 = pin(data.bound_component_inputs)
+    data.options.update(admission_inputs={data.key: admitted}, successor_components=[{
+        **data.options["successor_components"][0], "component_id": data.key,
+        "admission_inputs_sha256": pin(admitted),
+    }])
+    contexts = data.kwargs["source_contexts"]["component_selection_contexts"]
+    contexts[data.key] = contexts.pop(previous_key)
+    data.kwargs.update(current_admission_inputs=data.options["admission_inputs"],
+                       expected_admission_inputs_sha256=pin(data.options["admission_inputs"]))
+    output = tmp_path / "readmitted"
+
+    def stage():
+        return _source_bound_ancestry_successor(data, retired, output, readmission=True)
+
+    if boundary == "staging":
+        before = data.registry.stage_calls
+        with pytest.raises(ValueError, match="not a comparable generation"):
+            stage()
+        assert data.registry.stage_calls == before and not output.exists()
+        return
+    if boundary == "decoder":
+        # Preserve the legacy stage shape so the downstream replay checks it independently.
+        with monkeypatch.context() as archive:
+            archive.setattr(inputs, "_reviewed_check_trust_successor", lambda *args: None)
+            reference, exposures = stage()
+        with pytest.raises(ValueError, match="not a comparable generation"):
+            _source_bound_ancestry_prepare(data, reference, exposures=exposures)
+    else:
+        reference, exposures = stage()
+        prepared = _source_bound_ancestry_prepare(data, reference, exposures=exposures)
+        assert prepared["training_mask"] == 0 and prepared["training_executed"] is False
+        assert all(row_id.endswith(":readmitted") for row_id in prepared["training_record_ids"])
 
 
 @pytest.fixture(scope="module")

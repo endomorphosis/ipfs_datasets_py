@@ -657,6 +657,28 @@ def _reviewed_replacement_trust_predecessors(replacements, parent_memberships, m
     return predecessors
 
 
+def _reviewed_link_readmitted_occurrences(predecessors, previous, rows, memberships, require):
+    """After a withdrawal, link added rows to their exact previous source occurrences."""
+    prior_rows, prior_memberships = previous
+
+    def occurrence(row):
+        target = row.get("canonical_ir") if type(row) is dict else None
+        source = target.get("source_binding") if type(target) is dict else None
+        fields = ("source_version_cid", "occurrence_cid")
+        require(type(source) is dict and all(type(source.get(k)) is str and source[k] for k in fields),
+                "source-bound readmission requires exact occurrence identities")
+        return source["source_version_cid"], source["occurrence_cid"]
+
+    by_occurrence = {}
+    for row in prior_rows:
+        by_occurrence.setdefault(occurrence(row), set()).add(prior_memberships[row["id"]])
+    for row in rows:
+        current = memberships[row["id"]]
+        for previous_id in by_occurrence.get(occurrence(row), ()):
+            if previous_id != current:
+                predecessors.setdefault(current, set()).add(previous_id)
+
+
 def _reviewed_withdrawal(value, expected_sha256, parent_ref, transition, history_sha, lineage, *, transition_sha=None, lineage_sha=None):
     import hashlib
     _reviewed_need(value is not None and expected_sha256 is not None,
@@ -1191,6 +1213,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
         return raw
 
     parent, parent_rows, previous_history, parent_records = None, [], None, {}
+    prewithdrawal = None
     parent_components = None
     parent_is_v3 = False
     withdrawn_at = None
@@ -1273,12 +1296,13 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                            and parent_manifest == _reviewed_json(read_historical_artifact(prior["split_manifest_artifact"])),
                            "withdrawal predecessor content or lineage differs")
             if parent_is_v3:
-                _reviewed_component_parent_memberships(prior["consumer_receipt"], prior_rows, consumer,
+                prior_memberships = _reviewed_component_parent_memberships(prior["consumer_receipt"], prior_rows, consumer,
                     admission_version=_admission_version,
                     expected_split_sha256=prior["split_manifest_artifact"]["sha256"])
             if prior_bound:
                 _, _, parent_source_trust = _reviewed_staged_bound_components(
                     prior, read_historical_artifact, consumer)
+                prewithdrawal = prior_rows, prior_memberships
             _reviewed_need(not any(parent["transition"][key] for key in ("retained", "added", "corrected")),
                            "historical withdrawal cannot contain positive transitions")
             _reviewed_transition(parent["transition"], prior_rows, [], {}, {}, registry,
@@ -1345,6 +1369,9 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
         _reviewed_replacement_trust_predecessors(
             _reviewed_replacement_pairs(changes), parent_components, memberships)
         if parent_components is not None else {})
+    if prewithdrawal is not None and not withdrawal:
+        _reviewed_link_readmitted_occurrences(
+            replacement_predecessors, prewithdrawal, rows, memberships, _reviewed_need)
     if parent_components is not None and changes["retained"]:
         _reviewed_need(all(parent_components[key] == memberships[key] for key in changes["retained"]),
                        "retained rows must keep their independently reviewed component identity")
@@ -2321,6 +2348,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     parent_rows, parent_records, previous_history = [], {}, None
     withdrawn_at = None
     withdrawal_reasons = ()
+    prewithdrawal = None
     trust_predecessor = None
     previous_source_trust = {}
     replay_history = history
@@ -2367,12 +2395,13 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                                        == read_current_artifact(prior["split_manifest_artifact"]),
                                    "historical withdrawal must retain its positive predecessor and frozen split")
             if prior_source_bound or prior["schema"] in {REVIEWED_COMPONENT_CYCLE_SCHEMA, REVIEWED_MIXED_CYCLE_SCHEMA}:
-                _reviewed_component_parent_memberships(prior["consumer_receipt"], prior_rows, consumer,
+                prior_memberships = _reviewed_component_parent_memberships(prior["consumer_receipt"], prior_rows, consumer,
                     admission_version=_admission_version,
                     expected_split_sha256=prior["split_manifest_artifact"]["sha256"])
             if prior_source_bound:
                 _, _, previous_source_trust = _reviewed_staged_bound_components(
                     prior, read_current_artifact, consumer, require=_reviewed_decoder_need)
+                prewithdrawal = prior_rows, prior_memberships
             _reviewed_decoder_need(not any(parent["transition"][key] for key in ("retained", "added", "corrected")),
                                    "historical withdrawal must contain retirement-only transitions")
             _reviewed_transition(parent["transition"], prior_rows, [], {}, {}, registry)
@@ -2464,6 +2493,9 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         ) if previous_trust or previous_source_trust else {}
         replacement_predecessors = _reviewed_replacement_trust_predecessors(
             replacements, parent_memberships, memberships)
+        if prewithdrawal is not None:
+            _reviewed_link_readmitted_occurrences(
+                replacement_predecessors, prewithdrawal, rows, memberships, _reviewed_decoder_need)
         default_assessment_floor = min(previous_assessment_times.values()) if withdrawn_at is None else None
         for component_id, staged_at in staged_assessment_times.items():
             predecessors = (component_id, *sorted(replacement_predecessors.get(component_id, ())))
@@ -3659,6 +3691,7 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
     lineage, implementation = chain[-1][1]["checkpoint_lineage"], chain[-1][1]["implementation"]
     replayed = []
     parent_entry = None
+    previous_rows = ()
     previous_evidence = None
     withdrawn_at = None
     for reference, stage, rows, history, manifest in reversed(chain):
@@ -3722,6 +3755,10 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
             if previous_evidence is not None:
                 replacements = _reviewed_replacement_trust_predecessors(_reviewed_replacement_pairs(stage["transition"]),
                     previous_evidence["memberships"], evidence["memberships"])
+                if withdrawn_at is not None:
+                    _reviewed_link_readmitted_occurrences(
+                        replacements, (previous_rows, previous_evidence["memberships"]),
+                        rows, evidence["memberships"], need)
                 previous_assessment_times = previous_evidence["assessment_times"]
                 fallback = min(previous_assessment_times.values(), default=None) if withdrawn_at is None else None
                 for component_id, assessed_at in evidence["assessment_times"].items():
@@ -3735,6 +3772,7 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                         for domain in ("review_trust", "source_trust"):
                             _reviewed_check_trust_successor(previous_evidence[domain].get(predecessor),
                                                             evidence[domain].get(component_id), need)
+            previous_rows = rows
             previous_evidence = evidence
             withdrawn_at = None
         need(guarded == history and guard == stage["history_guard"],

@@ -4150,6 +4150,21 @@ class TorchReviewedDecoderBackend:
             raise TrainingJobValidationError("Torch checkpoint configuration or paired state schema differs")
         self._finite_state(model)
         self._finite_state(optimizer, optimizer=True)
+        if type(self.optimizer) in (torch.optim.Adam, torch.optim.AdamW):
+            state_dict = optimizer["state"]
+            if type(state_dict) is not dict or type(state_dict.get("state")) is not dict:
+                raise TrainingJobValidationError("invalid Adam checkpoint state")
+            for parameter_state in state_dict["state"].values():
+                if type(parameter_state) is not dict:
+                    raise TrainingJobValidationError("invalid Adam checkpoint state")
+                if not parameter_state:
+                    continue  # Adam creates state lazily after a parameter receives a gradient.
+                step = parameter_state.get("step")
+                if torch.is_tensor(step) and step.numel() == 1:
+                    step = step.item()
+                if (type(step) not in (int, float) or not 0 <= step <= optimizer["optimizer_steps"]
+                        or step != int(step)):
+                    raise TrainingJobValidationError("Adam parameter update count disagrees with checkpoint progress")
         def rng_state(value):
             return (torch.is_tensor(value) and value.dtype == torch.uint8 and value.ndim == 1
                     and 0 < value.numel() <= 1024 * 1024)

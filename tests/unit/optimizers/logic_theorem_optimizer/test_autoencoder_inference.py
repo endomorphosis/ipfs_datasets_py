@@ -5516,10 +5516,9 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
     stage = put("stage.json", inputs._reviewed_wire(stage_document))
     parent_value = {"schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
         "training_binding": None,
-        "progress": {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0}}
-    if identity["target_codec"] == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
-        parent_value.update(backend_identity=identity, model_state=assets["model_checkpoint"],
-                            optimizer_state=assets["optimizer_checkpoint"])
+        "progress": {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0},
+        "backend_identity": identity, "model_state": assets["model_checkpoint"],
+        "optimizer_state": assets["optimizer_checkpoint"]}
     parent = put("checkpoint-lineage.json", worker._json_bytes(parent_value))
     exposure = put("checkpoint-exposure.json", b"[]")
     contexts = put("checkpoint-context.json", b"{}")
@@ -5582,6 +5581,9 @@ def test_reviewed_inference_v12_saved_continuation_requires_trained_stage(tmp_pa
     checkpoint = {"schema": (worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA if plain
                              else worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CONTINUATION_CHECKPOINT_SCHEMA),
         "training_binding": binding,
+        "backend_identity": request["backend_identity"],
+        "model_state": request["assets"]["model_checkpoint"],
+        "optimizer_state": request["assets"]["optimizer_checkpoint"],
         "progress": {"epochs_completed": 1 if damage == "wrong-epoch" else 0, "row_cursor": 1,
                      "optimizer_steps": True if damage == "typed-parent-step" else steps}}
     if not plain:
@@ -6144,7 +6146,8 @@ def test_reviewed_v12_saved_compact_cuda_replays_runtime_profile(tmp_path, monke
     load, producer = _compact_v12_cuda_policies(fixture)
     spec = fixture.spec
     source = inference._source_bound_evaluation_commitment(request)
-    cycle = {"source_bound_evaluation_inputs": source, "current_admission_sha256": source["query_admission"]}
+    cycle = {"input_count": 0, "source_bound_evaluation_inputs": source,
+             "current_admission_sha256": source["query_admission"]}
     loader = dict(schema="reviewed-local-source-bound-decoder-runtime-load/v1",
         runtime_profile=_V12_CUDA_PROFILE, device="cuda:0", dtype="float32",
         max_model_bytes=request["max_model_bytes"], job_spec_sha256=spec.canonical_sha256,
@@ -6692,6 +6695,9 @@ def test_reviewed_inference_v12_saved_exact_resume_binds_checkpoint(
         "schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
         "training_binding": binding,
         "progress": progress,
+        "backend_identity": request["backend_identity"],
+        "model_state": request["assets"]["model_checkpoint"],
+        "optimizer_state": request["assets"]["optimizer_checkpoint"],
     }))
     spec = replace(fixture.spec, parent_checkpoint_artifact=worker.CheckpointArtifact.from_dict(parent))
     request["source_bound_replay"]["checkpoint_job_artifact"] = fixture.put(
@@ -7367,6 +7373,33 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
 
     saved = {role: worker._parse_json(Path(reference["path"]).read_bytes())
              for role, reference in cycle["output_artifacts"].items()}
+    if checkpoint_custody is False:
+        # Recommit the manifest, job and loader together. The actual output
+        # and the selected checkpoint roles must still belong to each other.
+        parent = worker._parse_json(Path(fixture.spec.parent_checkpoint_artifact.path).read_bytes())
+        substitutions = {
+            "backend_identity": dict(parent["backend_identity"], backend_id="fictional:other-backend"),
+            "model_state": fixture.put("unselected-model", b"fictional different model state"),
+            "optimizer_state": fixture.put("unselected-optimizer", b"fictional different optimizer state"),
+        }
+        accepted_parent_roles = []
+        for role, replacement in substitutions.items():
+            other_parent = fixture.put(f"unselected-{role}.json", worker._json_bytes(dict(parent, **{role: replacement})))
+            spec = replace(fixture.spec, parent_checkpoint_artifact=worker.CheckpointArtifact.from_dict(other_parent))
+            job = fixture.put(f"unselected-{role}-job.json", worker._json_bytes(spec.to_dict()))
+            offered = dict(request, source_bound_replay=dict(replay, checkpoint_job_artifact=job))
+            altered = deepcopy(cycle)
+            change_saved_output("loader", lambda receipt: receipt.update(
+                job_spec_sha256=spec.canonical_sha256, parent_checkpoint_sha256=other_parent["sha256"]), altered)
+            try:
+                inference._check_reviewed_evaluation_outputs(altered, offered)
+            except ValueError as error:
+                assert "saved V5 checkpoint backend or state pair differs from the original request" in str(error)
+            else:
+                accepted_parent_roles.append(role)
+            finally:
+                change_saved_output("loader", lambda receipt: receipt.update(saved["loader"]), deepcopy(cycle))
+        assert not accepted_parent_roles, f"saved evaluation accepted different parent roles: {accepted_parent_roles}"
     # Reissue the outer descriptor as well as internally consistent keys and
     # seals. The original request and observed generation remain untouched.
     accepted = []

@@ -32,7 +32,35 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_embe
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import modal_latent_formula as numerical
 
 MAX_FILE_BYTES = 4 * 1024 * 1024
-CHECKPOINT_SHA = "0ba5bb1d941c83e4695b6ec7e971c042d6e0419f1dc8c24bfb5cc509b0c6bac0"
+# Each frozen test cohort has its own trainer, CPU encoder receipt and resumed state.
+# The runtime independently enforces the installed model implementation.
+TRAINER_FIXTURES = {
+    "3ff34b8094a8bb19315741a03873c95f7d809654b35717fd4cee97e074fd2b59": (
+        "3eacce9a3448559ccec90e24c731a5052b02fd611fe005427ceb60b30111b36a",
+        "0ba5bb1d941c83e4695b6ec7e971c042d6e0419f1dc8c24bfb5cc509b0c6bac0",
+    ),
+    "b0668230e43bbb7a5997d9527cefc93b1a690dbb2418fa67bb962eef7a8279b5": (
+        "c55db258e8e35a9cee4a7019fe844f65584f52d0625e5724ac66dc5eccbf46d1",
+        "6fdde829fc8a2a7608bf8cda1328c0399e748430213182ebb354bd3fefbe7bff",
+    ),
+}
+
+
+def require_fixture_pins(trainer_sha, receipt_sha, checkpoint_sha):
+    if TRAINER_FIXTURES.get(trainer_sha) != (receipt_sha, checkpoint_sha):
+        raise ValueError("unrecognized receipt and checkpoint pairing")
+
+
+@pytest.mark.parametrize("trainer_sha", tuple(TRAINER_FIXTURES))
+def test_retained_fixture_refuses_crossed_producers(trainer_sha):
+    receipt, checkpoint = TRAINER_FIXTURES[trainer_sha]
+    other = next(key for key in TRAINER_FIXTURES if key != trainer_sha)
+    other_receipt, other_checkpoint = TRAINER_FIXTURES[other]
+    require_fixture_pins(trainer_sha, receipt, checkpoint)
+    for pins in ((trainer_sha, other_receipt, checkpoint), (trainer_sha, receipt, other_checkpoint),
+                 (other, receipt, checkpoint), ("0" * 64, receipt, checkpoint)):
+        with pytest.raises(ValueError, match="unrecognized receipt and checkpoint pairing"):
+            require_fixture_pins(*pins)
 
 
 def wire(value):
@@ -148,7 +176,9 @@ def retained(no_encoder_optimizer_or_training):
     assert requests[1]["input"]["text"] == requests[2]["input"]["text"]
     assert requests[1]["input"]["source"] != requests[2]["input"]["source"]
     assert len({row["occurrence_id"] for row in requests}) == len({row["input"]["input_id"] for row in requests}) == 4
-    assert sha(consume(packet["checkpoint"])) == digest(checkpoint) == packet["checkpoint_sha256"] == CHECKPOINT_SHA
+    assert sha(consume(packet["checkpoint"])) == digest(checkpoint) == packet["checkpoint_sha256"]
+    require_fixture_pins(checkpoint["implementation"]["training_sha256"],
+                         sha(consume(packet["native_receipt"])), packet["checkpoint_sha256"])
     assert checkpoint["progress"]["optimizer_steps"] == 2
     index = {row["sha256"]: row for row in fixture["source_artifacts"]}
     assert fixture["source_artifacts"] == packet["source_artifacts"]
@@ -259,7 +289,7 @@ def retain_case(directory, retained, case, report, validation, events, kind, zer
         write_new(path, raw)
         descriptors[name] = reference(path)
     manifest = {"schema": "legal-receipt-bound-catalog-fixture-evidence/v1", "artifacts": descriptors,
-        "consumed_fixture": retained["packet_ref"], "checkpoint_sha256": CHECKPOINT_SHA,
+        "consumed_fixture": retained["packet_ref"], "checkpoint_sha256": retained["packet"]["checkpoint_sha256"],
         "native_receipt": retained["receipt_ref"], "summary": scope}
     path = directory / "manifest.json"
     write_new(path, wire(manifest))
@@ -368,7 +398,7 @@ def test_genuine_native_receipt_full_population_and_exact_vector_bits(inference,
     record_property("receipt_bound_catalog_fixture_manifest", json.dumps(inference["manifest"], sort_keys=True))
     report, case = inference["report"], inference["case"]
     assert report["population"] == case["population"] and report["population_sha256"] == sha(case["population_raw"])
-    assert report["checkpoint_sha256"] == CHECKPOINT_SHA
+    assert report["checkpoint_sha256"] == retained["packet"]["checkpoint_sha256"]
     source = report["source_inventory"]
     assert source["population"] == case["population"]
     assert len(source["receipt_inventory"]) == 1

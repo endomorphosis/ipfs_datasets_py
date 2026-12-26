@@ -121,7 +121,9 @@ def native(tmp_path_factory):
             "token_count": len(tokens["input_ids"])})
         return tokens
 
-    def observe_results(selected, model, torch_module, *, batch_size, token_input_digest):
+    def observe_results(selected, model, torch_module, *, batch_size, token_input_digest,
+                        cuda_device=None, guard=None):
+        assert cuda_device is None and guard is None
         # Observe the actual admitted SentenceTransformer without substituting
         # weights, tokenization, outputs or numerical execution.
         def observed_forward(actual_model, arguments, output):
@@ -139,7 +141,7 @@ def native(tmp_path_factory):
         handle = model.register_forward_hook(observed_forward)
         try:
             return original_produce_results(selected, model, torch_module,
-                batch_size=batch_size, token_input_digest=token_input_digest)
+                batch_size=batch_size, token_input_digest=token_input_digest, cuda_device=cuda_device, guard=guard)
         finally:
             handle.remove()
 

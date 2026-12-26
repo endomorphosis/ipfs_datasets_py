@@ -2228,6 +2228,14 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     progress = parent.get("progress") if type(parent) is dict else None
     schema = parent.get("schema") if type(parent) is dict else None
     shared_target = spec.backend_identity["target_codec"] == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    if request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA and not shared_target:
+        selected_parent = {"backend_identity": request["backend_identity"],
+            "model_state": asdict(spec.base_model_checkpoint),
+            "optimizer_state": asdict(spec.base_optimizer_checkpoint)}
+        if type(parent) is not dict or any(
+                worker._json_bytes(parent.get(role)) != worker._json_bytes(selected)
+                for role, selected in selected_parent.items()):
+            raise ValueError("saved V5 checkpoint backend or state pair differs from the original request")
     if shared_target and (type(parent) is not dict or parent.get("backend_identity") != request["backend_identity"]
             or parent.get("model_state") != asdict(spec.base_model_checkpoint)
             or parent.get("optimizer_state") != asdict(spec.base_optimizer_checkpoint)
