@@ -16,6 +16,26 @@ from ipfs_datasets_py.logic.backends.process import BoundedToolRunner, ToolRunLi
 TOOLCHAIN = "leanprover/lean4:v4.34.1"
 
 
+_FAILED_TERMINALS = {
+    "terminated-tree": {"process_tree_terminated": True},
+    "numeric-tree-flag": {"process_tree_terminated": 0},
+    "workspace-not-cleaned": {"workspace_cleaned": False},
+    "numeric-cleanup": {"workspace_cleaned": 1},
+    "workspace-over-limit": {"workspace_limit_exceeded": True},
+    "contradictory-reason": {"termination_reason": "cancelled"},
+    "cleanup-error": {"error": "pipe EOF was not observed"},
+    "numeric-timeout": {"timed_out": 0},
+    "numeric-cancelled": {"cancelled": 0},
+    "numeric-unavailable": {"unavailable": 0},
+    "numeric-exhausted": {"resource_exhausted": 0},
+    "numeric-truncated": {"output_truncated": 0},
+    "numeric-workspace-limit": {"workspace_limit_exceeded": 0},
+    "wrong-runtime": {"runtime": pilot.process.ToolRuntime.JVM},
+    "boolean-pid": {"pid": True},
+    "zero-pid": {"pid": 0},
+}
+
+
 @pytest.mark.parametrize("surface", ["live", "reviewed-replay", "corpus-replay"])
 @pytest.mark.parametrize("observation", [
     "genuine-shape", "reordered-rows", "swapped-banners", "two-lake-banners", "two-lean-banners",
@@ -66,7 +86,7 @@ def test_native_toolchain_observation_requires_one_complete_version_banner(tmp_p
         result = probes[Path(request.argv[0]).name]
         assert list(request.argv) == result["command"]
         return pilot.process.ToolRunResult("test", request.runtime, request.argv, 0,
-                                           result["stdout"], result["stderr"], 0.0, {})
+                                           result["stdout"], result["stderr"], 0.0, {}, pid=123)
 
     monkeypatch.setattr(BoundedToolRunner, "run", run_probe)
 
@@ -87,6 +107,35 @@ def test_native_toolchain_observation_requires_one_complete_version_banner(tmp_p
     else:
         with pytest.raises(ValueError, match="version.*(?:differ|does not match)"):
             observe()
+
+
+@pytest.mark.parametrize("tool", ["lake", "lean"])
+@pytest.mark.parametrize("damage", ["other-command", "missing-pid", *_FAILED_TERMINALS])
+def test_live_banner_needs_the_complete_selected_process(tmp_path, monkeypatch, tool, damage):
+    for name in ("lake", "lean"):
+        (tmp_path / name).write_bytes(b"\x7fELF" + name.encode())
+    banners = {"lake": "Lake version 5.0.0-src+5045d00 (Lean version 4.34.1)\n",
+               "lean": "Lean (version 4.34.1, aarch64-unknown-linux-gnu, Release)\n"}
+    calls = []
+
+    def probe(_runner, request):
+        binary = Path(request.argv[0]).name
+        calls.append(binary)
+        result = pilot.process.ToolRunResult("test", request.runtime, request.argv, 0,
+                                             banners[binary], "", 0.0, {}, pid=123,
+                                             termination_reason="completed")
+        if binary != tool:
+            return result
+        if damage == "other-command":
+            return replace(result, command=(request.argv[0], "--help"))
+        if damage == "missing-pid":
+            return replace(result, pid=None)
+        return replace(result, **_FAILED_TERMINALS[damage])
+
+    monkeypatch.setattr(BoundedToolRunner, "run", probe)
+    with pytest.raises(ValueError, match=tool + " version"):
+        pilot._installed_toolchain(str(tmp_path / "lake"), TOOLCHAIN)
+    assert calls == (["lake"] if tool == "lake" else ["lake", "lean"])
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned lifecycle requires Linux")
@@ -157,7 +206,9 @@ def candidate(identity="clerk", modality="O"):
 
 
 @pytest.mark.parametrize("profile", ["unqualified", "qualified", "calendar"])
-@pytest.mark.parametrize("observation", ["complete", "empty-module", "missing-process", "different-command"])
+@pytest.mark.parametrize("observation", [
+    "complete", "empty-module", "missing-process", "different-command", *_FAILED_TERMINALS,
+])
 def test_build_receipt_requires_nonempty_modules_from_the_selected_process(tmp_path, monkeypatch, profile, observation):
     from ipfs_datasets_py.logic.autoformal import legal_calendar_lake, legal_canonical_calendar
     from ipfs_datasets_py.logic.autoformal import legal_canonical_qualified, legal_qualified_lake
@@ -188,11 +239,12 @@ def test_build_receipt_requires_nonempty_modules_from_the_selected_process(tmp_p
             outputs[request.output_paths[0]] = b""
         command = (str(binary), "build", "other") if observation == "different-command" else request.argv
         observed.append((command, outputs))
-        return pilot.process.ToolRunResult(
+        result = pilot.process.ToolRunResult(
             interface_version=pilot.process.BOUNDED_TOOL_RUNNER_VERSION, runtime=request.runtime,
             command=command, returncode=0, stdout="", stderr="", elapsed_seconds=0.1,
             output_files=outputs, pid=None if observation == "missing-process" else 123,
         )
+        return replace(result, **_FAILED_TERMINALS.get(observation, {}))
 
     monkeypatch.setattr(BoundedToolRunner, "run", run)
     output = tmp_path / "build"
@@ -201,7 +253,8 @@ def test_build_receipt_requires_nonempty_modules_from_the_selected_process(tmp_p
     assert receipt["build_passed"] is (observation == "complete")
     assert receipt["status"] == ("passed" if observation == "complete" else "failed")
     assert receipt["manifest_coverage_passed"] is (observation != "empty-module")
-    assert receipt["backend_executed"] is (observation != "missing-process")
+    if observation not in _FAILED_TERMINALS:
+        assert receipt["backend_executed"] is (observation != "missing-process")
     assert receipt["command"] == list(command)
     assert set(receipt["compiled_modules"]) == {
         path.removeprefix(".lake/build/lib/lean/").removesuffix(".olean").replace("/", ".")

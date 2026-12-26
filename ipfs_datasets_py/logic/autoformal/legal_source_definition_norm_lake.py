@@ -92,10 +92,8 @@ def build(requests, *, toolchain, lake_executable, output_directory, timeout_sec
             max_workspace_bytes=128 * 1024**2, max_output_files=66)))
     validate(preparation)
     unchanged = all(shared._sha(Path(name).read_bytes()) == digest for name, digest in binaries.items())
-    coverage = set(result.output_files) == set(paths) and all(result.output_files.values())
-    passed = bool(result.ok and result.pid is not None and tuple(result.command) == command and coverage and unchanged
-                  and not result.output_truncated and not result.workspace_limit_exceeded
-                  and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
+    coverage, complete_build = shared._check_build_observation(result, command, paths)
+    passed = complete_build and unchanged
     receipt = manifest | {"build_passed": passed, "backend_executed": result.pid is not None,
         "expected_modules": modules, "compiled_modules": [m for m, p in zip(modules, paths) if p in result.output_files],
         "manifest_coverage_passed": bool(coverage), "command": list(command), "returncode": result.returncode,

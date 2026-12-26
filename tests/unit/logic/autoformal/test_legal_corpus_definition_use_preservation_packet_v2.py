@@ -416,6 +416,15 @@ def test_retained_packet_requires_successful_native_termination(base, no_executi
             read(base, files, repin=True)
 
 
+@pytest.mark.parametrize("terminated", [True, 0])
+def test_retained_packet_rejects_forced_or_untyped_tree_termination(base, no_execution, terminated):
+    def edit(receipt):
+        receipt["native_observations"]["process_tree_terminated"] = terminated
+
+    with pytest.raises(ValueError, match="termination intervention"):
+        read(base, changed_receipt(base, edit), repin=True)
+
+
 def test_resealed_packet_rejects_conflicting_version_banner(base, no_execution):
     def edit(receipt):
         receipt["native_observations"]["version_probes"]["lean"]["stdout"] += authored_version_banner("lean", "4.34.2")
@@ -856,6 +865,16 @@ def test_retained_parent_norm_packet_requires_successful_native_termination(
     else:
         with pytest.raises(ValueError, match="historical native termination"):
             _parent_norm_packet_read(base, files, repin=True)
+
+
+@pytest.mark.parametrize("terminated", [True, 0])
+def test_retained_parent_norm_packet_rejects_forced_or_untyped_tree_termination(
+        parent_norm_packet_base, parent_norm_packet_no_execution, terminated):
+    base = parent_norm_packet_base
+    files = _parent_norm_packet_edit_receipt(
+        base, lambda receipt: receipt.update(process_tree_terminated=terminated))
+    with pytest.raises(ValueError, match="termination intervention"):
+        _parent_norm_packet_read(base, files, repin=True)
 
 
 def test_resealed_parent_norm_packet_rejects_conflicting_version_banner(

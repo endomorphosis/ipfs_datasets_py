@@ -495,6 +495,7 @@ def test_complete_cached_artifact_population_has_an_aggregate_bound(
         "imports",
         "dependency_output",
         "artifact_size",
+        "artifact_size_float",
         "kernel_checked",
         "theorem_evidence",
         "artifact_root",
@@ -522,6 +523,8 @@ def test_resealed_cached_facts_cannot_bypass_source_dependency_or_qualification_
         dependent["output"]["import_artifact_sha256"][imported] = "0" * 64
     elif damage == "artifact_size":
         dependent["output"]["artifact_bytes"] += 1
+    elif damage == "artifact_size_float":
+        dependent["output"]["artifact_bytes"] = float(dependent["output"]["artifact_bytes"])
     elif damage == "kernel_checked":
         dependent["output"]["kernel_checked"] = False
     elif damage == "theorem_evidence":
@@ -1064,7 +1067,10 @@ def test_authored_parent_incremental_toolchain_closure_change_rebuilds_every_mod
     assert second[0]["reused_theorems"] == [] and len(second[0]["fresh_theorems"]) == 9
 
 
-@pytest.mark.parametrize("damage", ["cross_profile", "wrong_pin", "missing_artifact", "resealed_imports", "claimed_authority"])
+@pytest.mark.parametrize("damage", [
+    "cross_profile", "wrong_pin", "missing_artifact", "resealed_imports", "claimed_authority",
+    "artifact_size_float",
+])
 def test_authored_parent_incremental_prior_cache_refuses_profile_pin_and_fact_forgery(
     authored_parent_incremental_runtime, damage,
 ):
@@ -1079,6 +1085,9 @@ def test_authored_parent_incremental_prior_cache_refuses_profile_pin_and_fact_fo
         offered_artifacts.pop(next(iter(offered_artifacts)))
     elif damage == "resealed_imports":
         next(row for row in saved["module_facts"] if row["imports"])["imports"] = []
+    elif damage == "artifact_size_float":
+        output = saved["module_facts"][0]["output"]
+        output["artifact_bytes"] = float(output["artifact_bytes"])
     elif damage == "claimed_authority":
         saved["admitted"] = True
     raw = canonical_dag_json_bytes(reseal(saved))
@@ -3899,6 +3908,11 @@ def test_source_bound_multi_use_incremental_preserves_both_signed_donors_and_reu
     pytest.param({"termination_reason": "completed"}, True, id="explicit-completion"),
     pytest.param({"termination_reason": "timeout"}, False, id="contradictory-timeout"),
     pytest.param({"termination_reason": "nonzero_exit"}, False, id="contradictory-nonzero-exit"),
+    pytest.param({"process_tree_terminated": True}, False, id="terminated-tree"),
+    pytest.param({"process_tree_terminated": 0}, False, id="nonboolean-tree-flag"),
+    pytest.param({"runtime": native.process.ToolRuntime.JVM}, False, id="wrong-runtime"),
+    pytest.param({"pid": True}, False, id="boolean-pid"),
+    pytest.param({"pid": 0}, False, id="zero-pid"),
     pytest.param({"returncode": False}, False, id="boolean-exit-code"),
     pytest.param({"returncode": 0.0}, False, id="float-exit-code"),
     pytest.param({"timed_out": 0}, False, id="nonboolean-timed-out"),
@@ -3951,6 +3965,8 @@ def test_incremental_compiler_requires_consistent_terminal_result(
     }
     for module in compiler_outputs:
         for field, value in terminal_fields.items():
+            if field == "runtime":
+                value = value.value
             assert type(observed[module][field]) is type(value)
             assert observed[module][field] == value
 

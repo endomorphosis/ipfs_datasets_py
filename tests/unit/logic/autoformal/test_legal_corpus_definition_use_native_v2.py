@@ -456,6 +456,9 @@ def test_exact_module_position_prefixed_lean_diagnostics_are_accepted(
     ("resource_exhausted", True), ("output_truncated", True),
     ("workspace_limit_exceeded", True), ("workspace_cleaned", False),
     ("error", "synthetic runner failure"),
+    ("termination_reason", "timeout"), ("termination_reason", "nonzero_exit"),
+    ("process_tree_terminated", True), ("process_tree_terminated", 0),
+    ("workspace_cleaned", 1), ("resource_exhausted", 0),
     ("command", ("foreign-lake", "--offline", "--no-cache", "build", "legal")),
 ])
 def test_native_process_success_cannot_be_inferred_from_outputs_and_zero_exit(
@@ -466,6 +469,9 @@ def test_native_process_success_cannot_be_inferred_from_outputs_and_zero_exit(
     receipt = build(data, preparation, executable, tmp_path / "process-refusal")
     assert receipt["build_passed"] is False
     assert receipt["conditional_proofs_verified"] is False
+    if field in ("termination_reason", "process_tree_terminated"):
+        assert type(receipt[field]) is type(value) and receipt[field] == value
+        assert receipt["cleanup_confirmed"] is True
     assert_no_authority(receipt)
 
 
@@ -520,6 +526,27 @@ def test_typed_owned_cleanup_and_observed_process_scope_are_required(
         assert receipt["observed_process_scope_passed"] is False
     else:
         assert receipt["cleanup_confirmed"] is False
+    assert_no_authority(receipt)
+
+
+def test_runner_cannot_replace_the_completion_check_after_launch(
+        base, synthetic_compiler, tmp_path, monkeypatch):
+    data, preparation = base
+    lake = native._owners()[2]
+    unexpected = []
+
+    def replacement(*args):
+        unexpected.append("substitute called")
+        return True
+
+    executable, calls = synthetic_compiler(
+        preparation, result_changes={"termination_reason": "timeout"},
+        after=lambda: monkeypatch.setattr(lake, "_completed_native_command", replacement),
+    )
+    receipt = build(data, preparation, executable, tmp_path / "changed-completion-check")
+    assert len(calls) == 1 and unexpected == []
+    assert receipt["build_passed"] is False
+    assert receipt["conditional_proofs_verified"] is False
     assert_no_authority(receipt)
 
 
@@ -2606,6 +2633,36 @@ def test_reviewed_retained_replay_reopens_all_binary_sidecars_with_zero_authorit
     assert result["missing_prerequisites"] and all(v is False for v in result["authority"].values())
     assert result["training_mask"] == result["evaluation_gold_mask"] == 0
     assert (control["graph"], control["admission"], receipt, packet) == before
+
+
+@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("field,value", [
+    ("termination_reason", "completed"),
+    ("termination_reason", "timeout"),
+    ("termination_reason", "nonzero_exit"),
+    ("process_tree_terminated", True),
+])
+def test_reviewed_retained_resealed_termination_must_describe_clean_exit(
+        request, monkeypatch, version, field, value):
+    fixture = "reviewed_retained_packet_fixture_v2" if version == 2 else "reviewed_retained_control_v3"
+    control, receipt, packet, _ = request.getfixturevalue(fixture)
+    reopen = reviewed_retained_reopen_v2 if version == 2 else reviewed_native_reopen_v3
+    changed = deepcopy(receipt)
+    # Keep the archived result and the receipt in agreement, then recompute both pins.
+    changed[field] = value
+    changed["reviewed_execution_evidence"]["result"][field] = value
+    changed = contracts.seal_record({k: v for k, v in changed.items() if k not in {"record_cid", "cid_scope"}})
+    contents = dict(packet)
+    contents["build-receipt.json"] = canonical(changed)
+    updated = tuple(sorted(contents.items()))
+    reviewed_retained_no_tools_v2(monkeypatch)
+    if value == "completed":
+        replay = reopen(control, changed, updated)
+        assert replay["retained_observations_consistent"] is True
+        assert replay["native_execution_authenticated"] is False
+    else:
+        with pytest.raises(ValueError, match="successful typed result"):
+            reopen(control, changed, updated)
 
 
 def test_reviewed_retained_default_does_not_relabel_an_authored_interface_as_native(

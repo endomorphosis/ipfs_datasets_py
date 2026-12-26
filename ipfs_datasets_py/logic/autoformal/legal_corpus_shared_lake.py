@@ -676,14 +676,12 @@ def build_shared_definition_corpus(preparation, *, candidate_inputs, expected_po
     except OSError as error:
         unchanged = False
         binary_error = {"type": type(error).__name__, "message": str(error)[:2048]}
-    coverage = set(result.output_files) == set(paths) and all(result.output_files.values())
+    coverage, complete_build = native.shared._check_build_observation(result, command, paths)
     expected = [row["composition_theorem"] for row in manifest["norm_bindings"]]
     axioms, _, reports_valid = joint_owner._empty_axiom_observations(result.stdout, result.stderr, expected)
     compiler_errors = lean_kernel._lean_error_diagnostics(result.stdout, result.stderr)
-    passed = bool(result.ok and result.pid is not None and tuple(result.command) == command and coverage and unchanged
-        and reports_valid and not compiler_errors and not result.output_truncated
-        and not result.workspace_limit_exceeded and result.workspace_cleaned and not result.error
-        and post_run_error is None and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
+    passed = bool(complete_build and unchanged and reports_valid and not compiler_errors
+                  and post_run_error is None)
     receipt = contracts.seal_record({
         "schema": BUILD_SCHEMA, "profile": PROFILE, "preparation_cid": manifest["record_cid"],
         "preparation_manifest_sha256": _sha(checked.manifest_json.encode("utf-8")),

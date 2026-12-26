@@ -523,7 +523,8 @@ def _previous(raw, expected_sha256, artifacts, *, parent=False, reviewed=False, 
         if (output["module"] != module or output["recipe_cid"] != cid_for_dag_json(recipe)
                 or output["source_sha256"] != recipe["source_sha256"]
                 or output["import_artifact_sha256"] != expected_imports
-                or output["artifact_sha256"] != _sha(artifact) or output["artifact_bytes"] != len(artifact)
+                or output["artifact_sha256"] != _sha(artifact)
+                or type(output["artifact_bytes"]) is not int or output["artifact_bytes"] != len(artifact)
                 or output["kernel_checked"] is not True):
             _fail("prior module output differs from independently pinned artifacts/recipe")
         theorems = re.findall(r"^theorem ([A-Za-z0-9_]+)", source, re.M)
@@ -781,13 +782,7 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
             axioms, _, reports_valid = shared.joint_owner._empty_axiom_observations(
                 result.stdout, result.stderr, expected_theorems)
             passed = (
-                type(result.returncode) is int and result.returncode == 0
-                and result.termination_reason in ("", "completed") and result.error == ""
-                and result.timed_out is False and result.cancelled is False
-                and result.unavailable is False and result.resource_exhausted is False
-                and result.output_truncated is False and result.workspace_limit_exceeded is False
-                and result.workspace_cleaned is True
-                and result.pid is not None and tuple(result.command) == command
+                native.shared._completed_native_command(result, command)
                 and set(result.output_files) == ({path, *captured_inputs} if strict else {path})
                 and type(raw) is bytes and 1 <= len(raw) <= MAX_ARTIFACT_BYTES
                 and reports_valid
@@ -795,7 +790,7 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
             )
             if strict:
                 lifecycle = result.native_lifecycle
-                passed = bool(passed and result.runtime is native.process.ToolRuntime.NATIVE
+                passed = bool(passed
                     and type(lifecycle) is native.process.NativeToolLifecycleObservation
                     and lifecycle.cleanup_confirmed
                     and _parent_native()._observed_process_scope(lifecycle, result.pid, native.process)

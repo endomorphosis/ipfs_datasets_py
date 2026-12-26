@@ -385,8 +385,8 @@ def _runtime_observations(observation, files, binaries, toolchain, *, fields=_OB
     for name in ("timed_out", "cancelled", "unavailable", "output_truncated", "workspace_limit_exceeded",
                  "resource_exhausted", "kernel_containment_attested"):
         _need(observation[name] is False, "failed or overstated retained native observation: " + name)
-    _need(type(observation["process_tree_terminated"]) is bool,
-          "historical termination intervention must be an ordinary bool")
+    _need(observation["process_tree_terminated"] is False,
+          "historical native success requires no termination intervention")
     _need(observation["post_run_validation_error"] is None and observation["binary_recheck_error"] is None
           and observation["axiom_observation_errors"] == [] and type(observation["axiom_observation_errors"]) is list,
           "retained native qualification errors present")
@@ -951,8 +951,8 @@ def _parent_norm_packet_runtime_observations(receipt, files, binaries, toolchain
                  "resource_exhausted", "kernel_containment_attested", "toolchain_probed",
                  "installed_toolchain_verified", "build_eligible", "native_build_profile_registered"):
         _need(receipt[name] is False, "failed or overstated retained parent norm observation: " + name)
-    _need(type(receipt["process_tree_terminated"]) is bool,
-          "historical termination intervention must be an ordinary bool")
+    _need(receipt["process_tree_terminated"] is False,
+          "historical native success requires no termination intervention")
     _need(receipt["post_run_validation_error"] is None and receipt["binary_recheck_error"] is None
           and type(receipt["axiom_observation_errors"]) is list and receipt["axiom_observation_errors"] == [],
           "retained parent norm qualification errors present")

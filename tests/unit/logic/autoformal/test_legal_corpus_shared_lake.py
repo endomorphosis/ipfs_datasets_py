@@ -525,6 +525,8 @@ def test_shared_project_writer_loader_preserve_exact_manifest_and_all_modules(
         "foreign_location",
         "binary_changed",
         "workspace_not_cleaned",
+        "terminated_tree",
+        "contradictory_reason",
         "error_on_success",
         "compiler_error_stdout",
         "compiler_error_stderr",
@@ -625,7 +627,8 @@ def test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_bi
             workspace_cleaned=failure != "workspace_not_cleaned",
             # The actual runner uses this flag for forced termination. Normal
             # successful process exit must not require forced termination.
-            process_tree_terminated=False,
+            process_tree_terminated=failure == "terminated_tree",
+            termination_reason="cancelled" if failure == "contradictory_reason" else "completed",
             error="authored runner diagnostic despite exit zero"
             if failure == "error_on_success"
             else "",
@@ -651,7 +654,7 @@ def test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_bi
     assert receipt["backend_executed"] is True
     assert receipt["binaries_unchanged"] is (failure not in {"binary_changed", "missing_binary"})
     assert receipt["workspace_cleaned"] is (failure != "workspace_not_cleaned")
-    assert receipt["process_tree_terminated"] is False
+    assert receipt["process_tree_terminated"] is (failure == "terminated_tree")
     assert receipt["execution_error"] == (
         "authored runner diagnostic despite exit zero" if failure == "error_on_success" else ""
     )
@@ -3532,7 +3535,18 @@ def test_whole_norm_definition_application_refuses_cross_unit_signature_or_binde
 
 @pytest.mark.parametrize("change", ["recursive-body", "quantified-body", "opaque-head"])
 def test_whole_norm_definition_application_retains_fresh_reviewed_unsupported_refusals(
-        reviewed_definition_realization_control, change):
+        reviewed_definition_realization_control, change, monkeypatch):
+    if change == "recursive-body":
+        # V3 must reject the self-reference before a review can be signed.
+        def forbid_signing(*args, **kwargs):
+            pytest.fail("recursive definition reached review signing")
+
+        monkeypatch.setattr(reviewed_definition_realization_control["mixed_helper"],
+                            "refresh_signed_reviews", forbid_signing)
+        with pytest.raises(ValueError, match="predicate occurs in its own definition"):
+            reviewed_definition_realization_fresh_case(reviewed_definition_realization_control, change)
+        return
+
     changed = reviewed_definition_realization_fresh_case(reviewed_definition_realization_control, change)
     assert changed["admission"]["fixture_only"] and changed["admission"]["semantic_use_eligible"]
     with pytest.raises(ValueError, match="nonrecursive|definition bodies|opaque modalities"):

@@ -189,6 +189,20 @@ def _installed_version_matches(stdout: str, stderr: str, expected: str, *, tool:
             and re.search(r"\bversion\s+[0-9]", lean.group(2) or "", re.IGNORECASE) is None)
 
 
+def _completed_native_command(result: process.ToolRunResult, command: tuple[str, ...]) -> bool:
+    """A zero exit can precede forced descendant cleanup or an I/O error."""
+    return (
+        result.runtime is process.ToolRuntime.NATIVE and result.command == command
+        and type(result.pid) is int and result.pid > 0
+        and type(result.returncode) is int and result.returncode == 0
+        and result.termination_reason in ("", "completed") and result.error == ""
+        and result.timed_out is False and result.cancelled is False
+        and result.unavailable is False and result.resource_exhausted is False
+        and result.output_truncated is False and result.workspace_limit_exceeded is False
+        and result.process_tree_terminated is False and result.workspace_cleaned is True
+    )
+
+
 def _installed_toolchain(lake_executable: str, toolchain: str, *,
                          admitted_probe_memory_bytes: int | None = None,
                          cancellation=None) -> tuple[Path, dict[str, str], dict[str, Any]]:
@@ -218,8 +232,9 @@ def _installed_toolchain(lake_executable: str, toolchain: str, *,
                 raise ValueError("admitted compiler version probe requires observed cleanup")
         else:
             version = runtime.run(request)
-        if not version.ok or version.output_truncated or not _installed_version_matches(
-                version.stdout, version.stderr, expected, tool=name):
+        if not _completed_native_command(version, request.argv):
+            raise ValueError("installed " + name + " version probe did not complete cleanly")
+        if not _installed_version_matches(version.stdout, version.stderr, expected, tool=name):
             raise ValueError("installed " + name + " version does not match explicit toolchain")
         probes[name] = {"command": list(version.command), "stdout": version.stdout,
                         "stderr": version.stderr, "returncode": version.returncode}
@@ -231,9 +246,8 @@ def _check_build_observation(
 ) -> tuple[bool, bool]:
     """Return module coverage and successful execution of the selected build."""
     coverage = set(result.output_files) == set(expected_paths) and all(result.output_files.values())
-    passed = (result.ok and result.pid is not None and result.command == command
-              and not result.output_truncated and not result.workspace_limit_exceeded
-              and coverage and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
+    passed = (_completed_native_command(result, command) and coverage
+              and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
     return coverage, passed
 
 

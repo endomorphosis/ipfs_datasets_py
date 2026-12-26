@@ -565,7 +565,8 @@ def _build_validated_native(preparation, validated, *, replay,
     # Resolve the legacy reader dynamically: existing callers and monkeypatches
     # retain the original cache domain unless a new public profile opts in.
     pin_reader = _pins if producer_pin_reader is None else producer_pin_reader
-    preparer, transport, _, process, _ = owners
+    preparer, transport, pilot, process, _ = owners
+    completed_native_command = pilot._completed_native_command
     # Keep a private immutable snapshot for invocation and failed-run transport.
     # A caller changing its original object during execution must not replace
     # the retained project with different bytes after the native observation.
@@ -751,6 +752,8 @@ def _build_validated_native(preparation, validated, *, replay,
         replay()
         _need(preparation == checked, "original preparation changed during native compilation")
         _need(pin_reader(owners, manifest) == producers, "native producers changed during compilation")
+        _need(pilot._completed_native_command is completed_native_command,
+              "native completion check changed during compilation")
     except (ValueError, TypeError, KeyError, IndexError, OSError, UnicodeError, RecursionError) as error:
         post_error = {"type": type(error).__name__, "message": str(error)[:2048]}
     try:
@@ -772,11 +775,9 @@ def _build_validated_native(preparation, validated, *, replay,
     axioms, axiom_errors, axiom_passed = _axiom_observations(
         run.stdout, run.stderr, {"conditional_theorems": theorems},
         maximum_theorems=maximum_theorems, reviewed=reviewed_type)
-    passed = bool(run.ok and native_runtime and tuple(run.command) == command
+    passed = bool(completed_native_command(run, command)
                   and coverage and source_readback and unchanged and post_error is None
-                  and not run.output_truncated and not run.workspace_limit_exceeded
-                  and not run.resource_exhausted and run.workspace_cleaned
-                  and cleanup_confirmed and process_scope and not run.error and axiom_passed)
+                  and cleanup_confirmed and process_scope and axiom_passed)
     logs = {"stdout.txt": run.stdout.encode("utf-8"),
             "stderr.txt": run.stderr.encode("utf-8"),
             "runner-error.txt": run.error.encode("utf-8")}
@@ -1304,6 +1305,7 @@ def _parent_norm_native_callbacks(owners):
         validate_parent_norm_native_v1, build_parent_norm_native_v1,
         parent_norm_compilation_receipt_sha256, _bound_tree, _wire, _parse,
         _build_validated_native, _installed_toolchain, _binary_recheck,
+        owners[2]._completed_native_command,
         _axiom_observations, _observed_process_scope, _persist_build,
         process.BoundedToolRunner.run, process.ToolRunResult.to_dict,
         process.NativeToolLifecycleObservation.to_dict,
@@ -1730,6 +1732,7 @@ def _parent_bound_norm_native_callbacks(owners, preparer, bound_owners, evidence
         parent_bound_norm_definition_compilation_receipt_sha256,
         _owners, _preparation_document, preparation_sha256, _bound_tree, _wire, _parse, _sha, _pin, _need,
         _build_validated_native, _installed_toolchain, _binary_recheck,
+        owners[2]._completed_native_command,
         _axiom_observations, _observed_process_scope, _persist_build,
         _parent_norm_native_run_value, _parent_norm_native_serialized_fence,
         _parent_norm_native_persisted,
@@ -2858,8 +2861,7 @@ def validate_reviewed_norm_preservation_native_receipt_v2(
     _need(run.interface_version == expected_interface and run.runtime is process.ToolRuntime.NATIVE
           and invocation.runtime is process.ToolRuntime.NATIVE
           and type(receipt["runtime"]) is str and receipt["runtime"] == run.runtime.value
-          and type(run.pid) is int and run.pid > 0 and type(run.returncode) is int and run.returncode == 0
-          and run.ok and run.workspace_cleaned and not run.error,
+          and owners[2]._completed_native_command(run, invocation.argv),
           "retained runner interface or successful typed result differs")
     executable = _reviewed_replay_binary_observations(receipt, expected_binary_sha256,
         toolchain, observation_profile, packets)
@@ -4442,8 +4444,7 @@ def _validate_reviewed_native_retained_domain(
     _need(run.interface_version == expected_interface and run.runtime is process.ToolRuntime.NATIVE
           and invocation.runtime is process.ToolRuntime.NATIVE
           and type(receipt["runtime"]) is str and receipt["runtime"] == run.runtime.value
-          and type(run.pid) is int and run.pid > 0 and type(run.returncode) is int and run.returncode == 0
-          and run.ok and run.workspace_cleaned and not run.error,
+          and owners[2]._completed_native_command(run, invocation.argv),
           "retained runner interface or successful typed result differs")
     executable = _reviewed_replay_binary_observations(receipt, expected_binary_sha256,
         toolchain, observation_profile, packets)
