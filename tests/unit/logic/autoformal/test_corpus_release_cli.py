@@ -10919,3 +10919,29 @@ def test_source_bound_physical_multi_use_refuses_wrong_retained_join(
     record = seal_record({key: value for key, value in record.items() if key not in {"record_cid", "cid_scope"}})
     with pytest.raises(ValueError, match=error):
         _replay_grouped_historical_fixture(packet, options, (record, review, checked, units, grouped))
+
+
+@pytest.mark.parametrize(("field", "changed"), [
+    ("registry_sha256", "0" * 64),
+    ("policy_sha256", "1" * 64),
+    ("evaluation_clock_authenticated", True),
+    ("registry_freshness_authenticated", 0),
+    ("bound_component_inputs_sha256", "2" * 64),
+    ("bound_component_identity", {}),
+    ("current_source_binding_trust", None),
+], ids=["registry", "policy", "clock", "freshness-integer", "source-pin", "source-identity", "source-trust"])
+def test_retained_checked_corpus_requires_same_review_provenance(
+        retained_grouped_corpus_projection, field, changed):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    _, report, (occurrences, history, checked, units, grouped) = retained_grouped_corpus_projection
+    current = report["current_review_observation"]
+    assert release._retained_checked_corpus_observation(
+        (occurrences, history, checked, units, grouped), report, current, {},
+    )["record"] == occurrences
+    different = {**history, field: changed}
+    with pytest.raises(release.ReleaseCoordinatorError,
+                       match="retained checked corpus archive differs from current review or verified corpus rows"):
+        release._retained_checked_corpus_observation(
+            (occurrences, different, checked, units, grouped), report, current, {},
+        )
