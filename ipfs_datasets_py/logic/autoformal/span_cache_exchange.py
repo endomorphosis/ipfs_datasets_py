@@ -407,9 +407,27 @@ def compiled_rows_from_evidence(rows):
     for row in rows:
         if not isinstance(row, Mapping):
             raise SpanEvidenceError("every evidence row must be a mapping")
+        restored = dict(row)
+        # New multi-rule evidence explicitly carries the complete original
+        # list. A legacy singleton alone proves neither count nor completeness.
+        if row.get("rule_json"):
+            payload = _object(row["rule_json"])
+            if "rules" in payload:
+                from .span_agreement import rule_members, saved_rules_match
+
+                try:
+                    rules = rule_members(payload)
+                except ValueError as exc:
+                    raise SpanEvidenceError("invalid compiler rule envelope") from exc
+                compiler = row.get("compiler_result", {})
+                if not isinstance(compiler, Mapping) or not saved_rules_match(
+                    compiler, {"rule": rules[0], "rules": rules}
+                ):
+                    raise SpanEvidenceError("conflicting compiler rule evidence")
+                restored["compiler_result"] = {**compiler, "rules": rules}
         result.append(
             {
-                **dict(row),
+                **restored,
                 "census": {
                     **(
                         dict(row.get("census"))

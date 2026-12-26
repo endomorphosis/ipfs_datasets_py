@@ -236,22 +236,9 @@ def source_surface_diagnostics(source: str, rendered: str, *, actors: Sequence[s
 
 def _saved_rules_match(sample: Any, outcome: dict[str, Any]) -> bool:
     """Check optional ledger claims against this compilation, including order."""
-    if not isinstance(sample, Mapping) or ("rule" not in sample and "rules" not in sample):
-        return True
-    from .supervisor_queue import canonical_bytes
+    from .span_agreement import saved_rules_match
 
-    try:
-        rule = sample.get("rule")
-        # Older ledgers use an empty mapping when no rule was available.
-        if rule is not None and rule != {}:
-            if not isinstance(rule, dict) or canonical_bytes(rule) != canonical_bytes(outcome.get("rule")):
-                return False
-        rules = sample.get("rules")
-        return "rules" not in sample or (
-            isinstance(rules, list) and canonical_bytes(rules) == canonical_bytes(outcome.get("rules"))
-        )
-    except (TypeError, ValueError, RecursionError):
-        return False
+    return not isinstance(sample, Mapping) or saved_rules_match(sample, outcome)
 
 
 def _capture_output_matches(text: str, sample_id: str, capture: Mapping[str, Any]) -> bool:
@@ -264,6 +251,8 @@ def _capture_output_matches(text: str, sample_id: str, capture: Mapping[str, Any
 
 def agreement_census(samples: Sequence[Any], inference: dict[str, Any]) -> dict[str, Any]:
     """Score every span. One abstain does not hide the rest of the document."""
+
+    from .span_agreement import compiler_rule_payload
 
     from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
     from ipfs_datasets_py.logic.autoformal.ontology_capture import (
@@ -385,7 +374,8 @@ def agreement_census(samples: Sequence[Any], inference: dict[str, Any]) -> dict[
             "dropped": missing,
             "source_integrity": integrity,
             "decompiled": decompiled,
-            **({"rule": deepcopy(outcome["rule"])} if agrees and extra.get("rule") else {}),
+            **({"rule": compiler_rule_payload(outcome)}
+               if agrees and (extra.get("rule") or len(outcome.get("rules") or []) > 1) else {}),
             "capture": capture,
             "canonical_citation": str(extra.get("canonical_citation") or ""),
             "entry_cid": str(extra.get("entry_cid") or ""),

@@ -86,8 +86,56 @@ def _checked_flags(row: Mapping[str, Any]) -> dict[str, Any]:
     return item
 
 
+def rule_members(payload: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Read a legacy flat rule or a list envelope without sorting or deduplication."""
+    if "rules" not in payload:
+        return [payload] if payload else []
+    rules = payload["rules"]
+    if (set(payload) != {"rules"} or not isinstance(rules, list) or not rules
+            or any(not isinstance(rule, Mapping) or not rule or "rules" in rule for rule in rules)):
+        raise ValueError("invalid ordered compiler rules")
+    return rules
+
+
+def compiler_rule_payload(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep the existing one-rule shape and the complete emitted multi-rule AST."""
+    from copy import deepcopy
+
+    rules = result.get("rules")
+    if isinstance(rules, list) and rules:
+        return deepcopy({"rules": rules} if len(rules) > 1 else rules[0])
+    rule = result.get("rule")
+    return deepcopy(dict(rule)) if isinstance(rule, Mapping) else {}
+
+
+def saved_rules_match(row: Mapping[str, Any], result: Mapping[str, Any], *, first_alias: bool = False) -> bool:
+    """Compare all supplied rule channels. A first-rule alias requires a full list."""
+    from .supervisor_queue import canonical_bytes
+
+    try:
+        if "rules" in row and (not isinstance(row["rules"], list)
+                              or canonical_bytes(row["rules"]) != canonical_bytes(result.get("rules"))):
+            return False
+        rule = row.get("rule")
+        if rule is None or rule == {}:
+            return True
+        if not isinstance(rule, Mapping):
+            return False
+        if "rules" in rule:
+            return canonical_bytes(rule_members(rule)) == canonical_bytes(result.get("rules"))
+        if not first_alias and "rules" not in row and len(result.get("rules") or []) > 1:
+            return False
+        return canonical_bytes(rule) == canonical_bytes(result.get("rule"))
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
 def project_span_rules(text: str, span_id: str) -> dict[str, Any]:
     """Keep useful fragments for display and check every rule in a fresh session."""
+    return _compile_projection(text, span_id)[0]
+
+
+def _compile_projection(text: str, span_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     from . import AutoformalSession, compile_span
     from .supervisor_queue import canonical_bytes
 
@@ -120,7 +168,7 @@ def project_span_rules(text: str, span_id: str) -> dict[str, Any]:
         "compilation_complete": complete,
         "roundtrip_complete": checked,
         "rules": rules,
-    }
+    }, outcome
 
 
 def ordered_rule_gap(source: Mapping[str, Any], replica: Mapping[str, Any]) -> str:
@@ -156,45 +204,94 @@ def reconstruction_gap(text: str, decoded: str, span_id: str) -> str:
     return ordered_rule_gap(source, replica)
 
 
-def _decode_gap(row: Mapping[str, Any], decoded: str) -> str:
-    """Keep direct compilation and decoder fidelity as separate observations."""
-    text = row.get("text", row.get("source_text"))
-    mode = row.get("compiler_input_mode")
-    if text is None and mode is None:
-        # Older score-only records have no source against which to replay.
-        return ""
-    if mode == "decoded" and (row.get("compiler_input") != decoded
-                              or row.get("autoencoder_text", decoded) != decoded):
-        return "different_decoder_input"
-    if not decoded:
-        return "missing_replica"
-    result = row.get("compiler_result")
-    if text == decoded and not (isinstance(result, Mapping) and "components" in result):
-        # Legacy callbacks can return only status and text. Their original
-        # lexical check can compare identical bytes without claiming IR evidence.
-        return ""
-    return reconstruction_gap(text, decoded, str(row.get("source_span_id") or row.get("id") or "span"))
+def _checked_reconstruction(item: dict[str, Any], decoded: str) -> str:
+    """Bind any compiler input and separate its seal from codec agreement."""
+    from .supervisor_queue import canonical_bytes
 
-
-def _check_compiler_input(item: dict[str, Any], gap: str) -> None:
-    """A cached rendering of a changed decode cannot seal the source."""
+    text = item.get("text", item.get("source_text"))
     mode = item.get("compiler_input_mode")
-    if mode is None or item.get("agrees") is not True:
-        return
-    if mode in ("source", "source_fallback"):
-        if item.get("compiler_input") == item.get("text", item.get("source_text")):
-            return
-    elif mode == "decoded" and not gap:
-        return
-    item.update(agrees=False, reason="strict_roundtrip_failed")
+    explicit = "compiler_input_mode" in item or "compiler_input" in item
+    result = item.get("compiler_result")
+    complete = item.get("agrees") is True or item.get("compiled") is True
+    structured = isinstance(result, Mapping) and ("components" in result or "rules" in result)
+    span_id = str(item.get("source_span_id") or item.get("id") or "span")
+
+    def reject(reason: str) -> str:
+        if item.get("agrees") is True:
+            item.update(agrees=False, reason="strict_roundtrip_failed")
+        return reason
+
+    if explicit:
+        if (mode not in ("source", "source_fallback", "decoded")
+                or not isinstance(text, str) or not text.strip()
+                or item.get("source_text", text) != text
+                or not isinstance(item.get("compiler_input"), str)
+                or item["compiler_input"] != (decoded if mode == "decoded" else text)):
+            return reject("different_compiler_input")
+    if not complete:
+        return "incomplete_compilation"
+    if text is None and not explicit:
+        # Historical score-only rows have no source against which to replay.
+        return ""
+    if item.get("autoencoder_text", decoded) != decoded:
+        if mode == "decoded":
+            return reject("different_decoder_input")
+        decoded = ""
+    if not structured and text == decoded and decoded:
+        # Legacy callbacks without typed output can retain lexical comparisons.
+        return ""
+    source = replica = None
+    if structured:
+        # Recompute the exact producer input once, with its original span ID.
+        # This catches dropped, reordered or conflicting saved clauses even
+        # when the observed decode happens to equal the source verbatim.
+        supplied = decoded if mode == "decoded" else text
+        if not isinstance(supplied, str) or not supplied.strip():
+            return reject("missing_compiler_input")
+        projection, fresh = _compile_projection(supplied, span_id)
+        try:
+            same = all(canonical_bytes(result[key]) == canonical_bytes(fresh.get(key))
+                       for key in ("rules", "components", "rule", "decompiled") if key in result)
+        except (TypeError, ValueError, RecursionError):
+            same = False
+        if (not same or not projection["compilation_complete"]
+                or item.get("decompiled", fresh["decompiled"]) != fresh["decompiled"]
+                or not saved_rules_match(item, fresh, first_alias="rules" in result)):
+            return reject("different_compiler_result")
+        item["rule"] = compiler_rule_payload(fresh)
+        if mode == "decoded":
+            replica = projection
+        else:
+            source = projection
+    if not decoded.strip():
+        gap = "missing_replica"
+    elif not isinstance(text, str) or not text.strip():
+        gap = "missing_source"
+    else:
+        if text == decoded:
+            source = replica = source or replica or project_span_rules(text, span_id)
+        else:
+            source = source or project_span_rules(text, span_id)
+            replica = replica or project_span_rules(decoded, span_id + ":replica")
+        gap = ordered_rule_gap(source, replica)
+    # A direct source compilation remains independently usable when the
+    # decoder disagrees. A rendering of an altered decode cannot seal it.
+    return reject(gap) if gap and mode == "decoded" else gap
+
+
+def _captured_decoder(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    repair = row.get("repair")
+    captured = repair.get("autoencoder") if isinstance(repair, Mapping) else None
+    return captured if isinstance(captured, Mapping) else {}
 
 
 def checked_census_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """Validate positive compiler decisions before cache writes and handoff."""
     item = _checked_flags(row)
-    if item.get("agrees") is True and "compiler_input_mode" in item:
-        captured = (item.get("repair") or {}).get("autoencoder") or {}
-        _check_compiler_input(item, _decode_gap(item, measured_decode(captured)))
+    if item.get("agrees") is True and any(key in item for key in (
+        "compiler_input_mode", "compiler_input", "compiler_result",
+    )):
+        _checked_reconstruction(item, measured_decode(_captured_decoder(item)))
     return item
 
 
@@ -397,8 +494,8 @@ def result_alignment(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def encoding_consensus(row: Mapping[str, Any]) -> str:
     """Keep the historical lexical score separate from rule reconstruction."""
-    captured = (row.get("repair") or {}).get("autoencoder") or {}
-    return _encoding_consensus(row, _decode_gap(row, measured_decode(captured)))
+    item = _checked_flags(row)
+    return _encoding_consensus(item, _checked_reconstruction(item, measured_decode(_captured_decoder(item))))
 
 
 def _encoding_consensus(row: Mapping[str, Any], gap: str) -> str:
@@ -474,11 +571,9 @@ def decide_span(row: Mapping[str, Any], *, lake_ok: bool | None = None) -> dict[
     """
 
     item = _checked_flags(row)
-    repair = dict(item.get("repair") or {})
-    captured = dict(repair.get("autoencoder") or {})
+    captured = _captured_decoder(item)
     decoded = measured_decode(captured)
-    gap = _decode_gap(item, decoded)
-    _check_compiler_input(item, gap)
+    gap = _checked_reconstruction(item, decoded)
     cosine_loss = _loss(item.get("cosine_loss"))
     if cosine_loss is None:
         cosine_loss = _loss(captured.get("cosine_loss"))
