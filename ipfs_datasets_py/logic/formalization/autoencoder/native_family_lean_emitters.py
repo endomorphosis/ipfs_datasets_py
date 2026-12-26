@@ -557,6 +557,8 @@ def emit_projection(row):
         return dependent_type_document(payload)
     if family=='first_order' and isinstance(payload,dict):
         return first_order_document(payload)
+    if family=='datalog' and isinstance(payload,dict):
+        return datalog_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -2736,3 +2738,145 @@ def first_order_document(payload):
         'assumptions': ['The caller-supplied closed signature declares every sort and symbol; undeclared input is refused, never inferred.',
             'The single declared sort maps to the Entity carrier; multisorted input, let-bindings and extension nodes are refused.',
             'Quantifiers, equality and connectives record source shapes; no inference is performed here.']}
+
+
+_DATALOG_STRATIFIED_PROFILE = 'datalog_stratified'
+
+
+class _DatalogRenderer:
+    def __init__(self):
+        self.nodes = 0
+        self.counter = 0
+        self.signatures = {}
+
+    def step(self):
+        self.nodes += 1
+        require(self.nodes <= 4096, 'bounded_datalog_program_required')
+
+    def signature(self, name, arity):
+        require(name not in self.signatures or self.signatures[name] == arity, 'inconsistent_datalog_predicate_arity')
+        self.signatures[name] = arity
+
+    def term(self, node, environment):
+        self.step()
+        kind = node.kind.value if hasattr(node.kind, 'value') else node.kind
+        sort = node.sort.value if hasattr(node.sort, 'value') else node.sort
+        require(sort == 'atom', 'datalog_atom_carrier_sort_required')
+        if kind == 'variable':
+            require(node.name in environment, 'free_datalog_variable_requires_range_restriction')
+            return environment[node.name]
+        if kind in ('constant', 'string', 'number'):
+            return '(i.constant ' + string(node.name) + ')'
+        raise UnsupportedNativeLean('unsupported_datalog_term:' + str(kind))
+
+    def atom(self, node, environment):
+        self.step()
+        require(not node.issuer, 'datalog_issuer_not_lowered')
+        self.signature('predicate:' + node.predicate, len(node.arguments))
+        args = [self.term(child, environment) for child in node.arguments]
+        return 'i.atom ' + string(node.predicate) + ' [' + ', '.join(args) + '] t'
+
+    def fact(self, statement, index):
+        head = statement.head
+        require(head is not None and not statement.body, 'datalog_fact_shape_required')
+        require(head.is_ground, 'datalog_fact_ground_required')
+        polarity = head.polarity.value if hasattr(head.polarity, 'value') else head.polarity
+        require(polarity == 'positive', 'datalog_head_polarity_required')
+        return ('def datalog_fact_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := '
+                + '(fun t => ' + self.atom(head, {}) + ')')
+
+    def rule(self, statement, index):
+        head = statement.head
+        require(head is not None and statement.body, 'datalog_rule_shape_required')
+        polarity = head.polarity.value if hasattr(head.polarity, 'value') else head.polarity
+        require(polarity == 'positive', 'datalog_head_polarity_required')
+        environment = {}
+        for atom in (head,) + tuple(statement.body):
+            for term in atom.arguments:
+                kind = term.kind.value if hasattr(term.kind, 'value') else term.kind
+                if kind == 'variable' and term.name not in environment:
+                    fresh = 'v' + str(self.counter)
+                    self.counter += 1
+                    environment[term.name] = fresh
+        limbs = []
+        for atom in statement.body:
+            text = self.atom(atom, environment)
+            atom_polarity = atom.polarity.value if hasattr(atom.polarity, 'value') else atom.polarity
+            require(atom_polarity in ('positive', 'negative'), 'datalog_body_polarity_required')
+            limbs.append('(' + text + ')' if atom_polarity == 'positive' else '¬ (' + text + ')')
+        body = ' ∧ '.join(limbs)
+        conclusion = self.atom(head, environment)
+        wrapped = '(' + body + ') → (' + conclusion + ')'
+        for fresh in reversed(list(environment.values())):
+            wrapped = '∀ ' + fresh + ' : Entity, ' + wrapped
+        return ('def datalog_rule_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := '
+                + '(fun t => ' + wrapped + ')')
+
+
+def _datalog_render(document):
+    renderer = _DatalogRenderer()
+    lines, operators = [], []
+    fact_index, rule_index = 0, 0
+    for statement in document.statements:
+        kind = statement.kind.value if hasattr(statement.kind, 'value') else statement.kind
+        if kind == 'directive':
+            require(statement.directive_name in ('world', 'stratum', 'profile'), 'datalog_directive_not_lowered')
+            continue
+        if kind == 'fact':
+            lines.append(renderer.fact(statement, fact_index))
+            operators.append('datalog:fact')
+            fact_index += 1
+        elif kind == 'rule':
+            lines.append(renderer.rule(statement, rule_index))
+            operators.append('datalog:rule')
+            rule_index += 1
+        else:
+            raise UnsupportedNativeLean('unsupported_datalog_statement:' + str(kind))
+    require(lines, 'datalog_statement_required')
+    return lines, operators
+
+
+def datalog_document(payload):
+    """Lower stratified datalog to recorded declarations.
+
+    The rules frontend enforces range restriction, stratification and
+    the declared world policy; this path re-checks polarity, issuers,
+    ground facts and the atom carrier at lowering time. Facts become
+    ground atoms and rules become universally closed implications over
+    the Entity carrier. Parse/print/parse must be stable and re-render
+    identically. No fixpoint is computed here; the declarations record
+    rule shapes, not derived consequences.
+    """
+    from ...parsers import rules as textbox
+    from ...syntax_core.contracts import ParseLimits
+    require(type(payload) is dict, 'datalog_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_datalog_formula_required')
+    require(payload.get('profile_id', _DATALOG_STRATIFIED_PROFILE) == _DATALOG_STRATIFIED_PROFILE,
+            'datalog_named_profile_required')
+    limits = ParseLimits(max_input_bytes=16384, max_tokens=2048, max_depth=64,
+        max_diagnostics=8, max_ambiguities=8, max_time_ms=1000, max_memory_bytes=8388608)
+    first = textbox.parse_rules(formula, profile=textbox.RuleProfile.DATALOG, limits=limits)
+    require(first.ok and first.document is not None and not first.errors and not first.warnings,
+            'strict_datalog_parse_failed')
+    require(len(first.document.unsupported) == 0, 'datalog_unsupported_construct_refused')
+    printed = textbox.print_rules(first.document)
+    second = textbox.parse_rules(printed, profile=textbox.RuleProfile.DATALOG, limits=limits)
+    require(second.ok and second.document is not None and not second.errors and not second.warnings,
+            'datalog_reparse_failed')
+    require(textbox.print_rules(second.document) == printed, 'datalog_print_not_stable')
+    first_keys = [item.structural_key() for item in first.document.statements if item.kind is not textbox.RuleStatementKind.DIRECTIVE]
+    second_keys = [item.structural_key() for item in second.document.statements if item.kind is not textbox.RuleStatementKind.DIRECTIVE]
+    require(first_keys and first_keys == second_keys, 'datalog_reparse_statements_differ')
+    lines, operators = _datalog_render(first.document)
+    replay_lines, _ = _datalog_render(second.document)
+    require(replay_lines == lines, 'datalog_reparse_changed_tree')
+    world = first.document.world_policy
+    world_name = world.value if world is not None and hasattr(world, 'value') else 'undeclared'
+    return '\n'.join(lines), {'validator': 'datalog_parse_print_parse_stratified_identity_replay',
+        'operators': operators,
+        'world_policy': world_name,
+        'assumptions': ['Range restriction, stratification and the declared world policy are enforced by the rules frontend and re-checked at lowering time.',
+            'Facts lower to ground atoms and rules to universally closed implications; no fixpoint is computed here.',
+            'Directives other than world, stratum and profile are refused; queries, delegations and constraints are refused.']}
