@@ -374,6 +374,7 @@ _TRUSTED_FEEDBACK_LOWER_IS_BETTER = frozenset(
         "autoencoder_cross_entropy_loss",
         "compiler_ir_cross_entropy_loss",
         "ir_cross_entropy_loss",
+        "legal_ir_view_cross_entropy_excess_loss",
         "legal_ir_view_cross_entropy_loss",
         "objective_loss",
         "reconstruction_loss",

@@ -1,5 +1,22 @@
 # Architecture and owner map
 
+## Source groups in feedback trials
+
+For a new `run_proof_feedback_ablation` comparison, use independent TRAIN and
+held-out rows. The ablation records the digest and violation kinds of
+the proposed grouping. The split owner checks document intervals,
+citations, source lineage and textual similarity before feedback can
+change a comparison arm. Section grouping protects related examples
+across editions without equating their legal force.
+
+Existing manifests retain their declared citation policy. Select
+`UNICODE_CITATION_GROUPING_POLICY_V2` for new splits that join canonical
+section identifiers to display citations. Supply a document or span
+identity for physical coordinates. Retain the former assignment views
+together when reading older manifests. For typed view loss, provide
+targets indexed by the evaluated sample IDs. Inspect coverage before
+using directional loss differences.
+
 ## Restoring a source census and selecting proof feedback
 
 The census checks the input manifest inside DuckDB and the adjacent

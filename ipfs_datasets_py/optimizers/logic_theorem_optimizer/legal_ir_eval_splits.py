@@ -47,6 +47,8 @@ IR_SPLIT_MANIFEST_SCHEMA: Final = "IRSplitManifest@1"
 DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE: Final = "dependency-grouped-campaign-split/v1"
 UNICODE_CAMPAIGN_SPLIT_PROFILE: Final = "unicode-campaign-split/v1"
 UNICODE_CITATION_GROUPING_POLICY: Final = "unicode-citation/v1"
+UNICODE_CITATION_GROUPING_POLICY_V2: Final = "unicode-citation/v2"
+_UNICODE_CITATION_POLICIES: Final = (UNICODE_CITATION_GROUPING_POLICY, UNICODE_CITATION_GROUPING_POLICY_V2)
 US_CODE_SECTION_CITATION_GROUPING_POLICY: Final = "us-code-section/v2"
 _LEGACY_USC_TITLE_CLUSTER: Final = re.compile(r"usc:\d+:")
 _USC_CANONICAL_EDITION_SUFFIX: Final = re.compile(r"\s\(\[[0-9]{4}\]\)\Z")
@@ -287,8 +289,29 @@ def _usc_section_cluster(value: str) -> str:
     return f"usc:{title}:{section.lower()}"
 
 
+def _usc_legal_id_section_cluster(value: str) -> str:
+    """Group strict canonical section IDs with their display citations."""
+    if not value.startswith("usc:us:"):
+        return ""
+    from ...processors.legal_data.uscode_identity import NodeKind, parse_legal_id
+
+    try:
+        identity = parse_legal_id(value, strict_qualifiers=True)
+    except ValueError:
+        return ""
+    if (
+        identity.legal_id != value
+        or identity.kind not in (NodeKind.SECTION.value, NodeKind.SUBSECTION.value)
+        or any((identity.appendix, identity.note, identity.granule, identity.schedule))
+    ):
+        return ""
+    # Use the existing section grouping rule for subparts and versions. The
+    # grouping does not change any legal ID or assert edition equivalence.
+    return _usc_section_cluster(f"{identity.title} USC {identity.section}")
+
+
 def _validate_citation_grouping_policy(policy: str | None) -> None:
-    if policy not in (None, US_CODE_SECTION_CITATION_GROUPING_POLICY, UNICODE_CITATION_GROUPING_POLICY):
+    if policy not in (None, US_CODE_SECTION_CITATION_GROUPING_POLICY, *_UNICODE_CITATION_POLICIES):
         raise ValueError(f"unknown LegalIR citation grouping policy: {policy!r}")
 
 
@@ -300,13 +323,15 @@ def _citation_cluster(
     value: str, *, policy: str | None = None, group_edition_qualified_usc: bool = True,
 ) -> str:
     text = str(value or "").lower()
-    if policy in (US_CODE_SECTION_CITATION_GROUPING_POLICY, UNICODE_CITATION_GROUPING_POLICY):
+    if policy in (US_CODE_SECTION_CITATION_GROUPING_POLICY, *_UNICODE_CITATION_POLICIES):
         citation = (_USC_CANONICAL_EDITION_SUFFIX.sub("", value.strip())
                     if group_edition_qualified_usc else value)
         section = _usc_section_cluster(citation)
+        if not section and policy == UNICODE_CITATION_GROUPING_POLICY_V2:
+            section = _usc_legal_id_section_cluster(value)
         if section:
             return section
-        if policy == UNICODE_CITATION_GROUPING_POLICY:
+        if policy in _UNICODE_CITATION_POLICIES:
             label = unicodedata.normalize("NFC", value.strip())
             if not label.isascii():
                 # Keep opaque non-ASCII labels in their original script, with marks.
@@ -325,7 +350,7 @@ def _citation_cluster(
 def _retained_citation_cluster(cluster: str, *, policy: str | None) -> str:
     # Unicode policy keeps non-ASCII labels verbatim in NFC. The ASCII
     # fallback discarded punctuation, so its text keys cannot be recovered.
-    if policy == UNICODE_CITATION_GROUPING_POLICY and cluster.startswith("text:"):
+    if policy in _UNICODE_CITATION_POLICIES and cluster.startswith("text:"):
         label = cluster[5:]
         if not label.isascii() and _USC_CANONICAL_EDITION_SUFFIX.search(label):
             return _usc_section_cluster(_USC_CANONICAL_EDITION_SUFFIX.sub("", label)) or cluster
@@ -366,7 +391,7 @@ def _source_span_offset(value: Any) -> int | None:
     raise ValueError("source span offsets must be nonnegative integers")
 
 
-def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
+def _source_span(sample: Any, *, explicit_identity: bool = False) -> tuple[str, int | None, int | None, str]:
     span_alias = _get(sample, "span")
     raw_span = _get(sample, "source_span", default=span_alias)
     span_mappings = (raw_span,) if raw_span is span_alias else (raw_span, span_alias)
@@ -393,17 +418,27 @@ def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
     legacy_document_id = _string(_get(sample, "source_doc_id"))
     if document_id and legacy_document_id and document_id != legacy_document_id:
         raise ValueError("conflicting source span document IDs")
-    source_id = document_id or legacy_document_id or _string(
-        _get(
-            sample,
-            "document_id",
-            "source_id",
-            "source_path",
-            "url",
-            "source",
-            default="",
+    document_fields = ("document_id", "source_id", "source_path", "url")
+    if explicit_identity:
+        # `source` labels a sample category, such as "us_code". Only a
+        # document reference can establish a coordinate system for spans.
+        source_id = document_id or legacy_document_id or next(
+            (value for name in document_fields if (value := _string(_get(sample, name)))), ""
         )
-    )
+        labels = {span_id, _string(_get(sample, "source_span_id")), _string(_get(sample, "span_id"))}
+        for span in span_mappings:
+            if isinstance(span, Mapping):
+                labels.update((_string(span.get("span_id")), _string(span.get("id"))))
+            elif span is not None:
+                labels.add(_string(span))
+        labels.discard("")
+        if len(labels) > 1:
+            raise ValueError("conflicting source span labels")
+        span_id = next(iter(labels), "")
+    else:
+        source_id = document_id or legacy_document_id or _string(
+            _get(sample, *document_fields, "source", default="")
+        )
     resolved_start = coordinate("start")
     resolved_end = coordinate("end")
     if (resolved_start is None) != (resolved_end is None) or (
@@ -455,9 +490,15 @@ class LegalIRSourceSpanIdentity:
         return {"document_id": self.document_id, "start": self.start, "end": self.end, "span_id": self.span_id}
 
 
-def _source_reference(sample: Any) -> tuple[str, LegalIRSourceSpanIdentity | None]:
-    source_id, start, end, span_id = _source_span(sample)
+def _source_reference(
+    sample: Any, *, citation_grouping_policy: str | None = None,
+) -> tuple[str, LegalIRSourceSpanIdentity | None]:
+    explicit = citation_grouping_policy == UNICODE_CITATION_GROUPING_POLICY_V2
+    source_id, start, end, span_id = _source_span(sample, explicit_identity=explicit)
     if not source_id:
+        if explicit and span_id:
+            # An opaque label with a numeric suffix must not parse as a range.
+            return f"span:{_digest(span_id)}", None
         return (f":{span_id}" if span_id else ""), None
     identity = LegalIRSourceSpanIdentity(source_id, start, end, span_id if start is None else "")
     return identity.legacy_key, identity
@@ -592,7 +633,9 @@ class LegalIRSplitExample:
         clusters = tuple(filter(None, dict.fromkeys(
             _citation_cluster(item, policy=citation_grouping_policy) for item in citations
         )))
-        source_span_key, source_span_identity = _source_reference(sample)
+        source_span_key, source_span_identity = _source_reference(
+            sample, citation_grouping_policy=citation_grouping_policy,
+        )
         raw_amendment = _string(
             _get(
                 sample,
@@ -935,7 +978,10 @@ def build_legal_ir_eval_splits(
 
     Opt in with US_CODE_SECTION_CITATION_GROUPING_POLICY for canonical U.S. Code
     section keys, or UNICODE_CITATION_GROUPING_POLICY to also retain NFC opaque
-    citation labels in their original script. The default retains legacy citation grouping.
+    citation labels in their original script. UNICODE_CITATION_GROUPING_POLICY_V2
+    also joins strict canonical U.S. Code section IDs to display citations
+    and requires explicit physical document or span references. The default
+    retains legacy citation grouping.
     """
 
     cfg = config or LegalIREvalSplitConfig()
@@ -1578,7 +1624,7 @@ def authorize_legal_ir_split_use(
                         continue
         if not sample_ids:
             try:
-                source_key, identity = _source_reference(item)
+                source_key, identity = _source_reference(item, citation_grouping_policy=citation_policy)
             except ValueError:
                 disallowed.append({"reason": "invalid_source_span", "item_index": item_index})
                 continue
@@ -2070,6 +2116,7 @@ __all__ = [
     "DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE",
     "UNICODE_CAMPAIGN_SPLIT_PROFILE",
     "UNICODE_CITATION_GROUPING_POLICY",
+    "UNICODE_CITATION_GROUPING_POLICY_V2",
     "US_CODE_SECTION_CITATION_GROUPING_POLICY",
     "DOMAIN_SPLIT",
     "EXCEPTION_SPLIT",

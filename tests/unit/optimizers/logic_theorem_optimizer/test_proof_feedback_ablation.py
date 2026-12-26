@@ -770,6 +770,63 @@ def test_ablation_blocks_training_source_relabelled_as_holdout(variant):
     assert all(result.heldout_sample_ids == (holdout.sample_id,) for result in report.arm_results)
 
 
+@pytest.mark.parametrize("relationship", ["citation_alias", "dependency", "near_duplicate", "overlap"])
+def test_ablation_blocks_related_sources_with_different_ids_and_text(relationship):
+    first, second = _samples()
+    train, holdout = first.to_dict(), second.to_dict()
+    if relationship == "citation_alias":
+        train["citation"] = "10 U.S.C. § 7213(a)"
+        holdout["citation"] = "usc:us:10:7213"
+    elif relationship == "overlap":
+        train.update(source_document_id="fictional:doc", span_start=0, span_end=10)
+        holdout.update(source_doc_id="fictional:doc", span_start=9, span_end=21)
+    elif relationship == "dependency":
+        train["parent_record_ids"] = holdout["parent_record_ids"] = ["norm:shared-governing-definition"]
+    else:
+        for sample, verb in ((train, "retain"), (holdout, "publish")):
+            wording = (
+                f"The reviewed fictional agency shall {verb} its inventory of all notices, "
+                "records, reports, requests and appeals annually."
+            )
+            sample["text"] = sample["normalized_text"] = wording
+    assert train["sample_id"] != holdout["sample_id"]
+    assert train["text"] != holdout["text"]
+
+    versions = _versions()
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(), [train], [holdout],
+        hammer_feedback=[_hammer(train["sample_id"], versions)],
+        expected_versions=versions, metric_evaluator=_evaluator,
+    )
+
+    kind = {"citation_alias": "citation_cluster", "dependency": "lineage_group",
+            "near_duplicate": "near_duplicate", "overlap": "source_span"}[relationship]
+    assert report.fixed_sample_set
+    assert not report.holdout_isolated and not report.production_weight_writes_allowed
+    assert "train_holdout_overlap" in report.block_reasons
+    assert kind in report.trial["grouped_split_violation_kinds"]
+    assert len(report.trial["grouped_split_manifest_digest"]) == 64
+    assert all(not result.training_report for result in report.arm_results)
+
+
+def test_typed_feedback_ablation_checks_the_grouped_split_before_cloning(monkeypatch):
+    train, holdout, records, targets, versions = _typed_ablation_panel()
+    related = replace(holdout, citation=train[0].citation)
+
+    def refuse_clone(*args, **kwargs):
+        pytest.fail("a related source must stop verified and shuffled training before cloning")
+
+    monkeypatch.setattr(
+        "ipfs_datasets_py.optimizers.logic_theorem_optimizer.proof_feedback_ablation._clone_autoencoder",
+        refuse_clone,
+    )
+    with pytest.raises(ValueError, match="isolated held-out population"):
+        run_proof_feedback_ablation(
+            AdaptiveModalAutoencoder(), train, [related], proof_feedback=records,
+            current_proof_targets=targets, expected_versions=versions,
+        )
+
+
 def test_ablation_blocks_equal_raw_source_under_distinct_normalized_text():
     train, holdout = _samples()
     holdout = replace(holdout, text=train.text)
@@ -1505,6 +1562,83 @@ def _typed_ablation_panel(views=("deontic.ir", "TDFOL.prover")):
         targets[target.obligation_id] = target
         records.append(record)
     return (first, second), holdout, records, targets, versions
+
+
+@pytest.mark.parametrize("before,after,expected", [(0.2, 0.4, -0.2), (0.4, 0.2, 0.2)])
+def test_matched_typed_ablation_minimizes_excess_cross_entropy(before, after, expected):
+    train, holdout, records, targets, versions = _typed_ablation_panel()
+    metric = "legal_ir_view_cross_entropy_excess_loss"
+
+    def measure(model, samples, arm, repeat):
+        candidate = arm == "verified_typed"
+        metrics = _evaluator(model, samples, VERIFIED_LEANSTRAL_HAMMER_ARM if candidate else arm, repeat)
+        return {**metrics, metric: after if candidate else before}
+
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(), train, [holdout], proof_feedback=records, current_proof_targets=targets,
+        expected_versions=versions, config=ProofFeedbackAblationConfig(repeat_count=1, primary_metric=metric),
+        metric_evaluator=measure,
+    )
+    assert "typed_feedback_updates_not_matched" not in report.block_reasons
+    assert report.heldout_improvement == pytest.approx(expected)
+    assert report.heldout_benefit is (expected > 0)
+    assert report.to_trusted_feedback_ablation_evidence().heldout_benefit is (expected > 0)
+    assert not report.production_writes_allowed
+
+
+def test_matched_typed_ablation_reports_missing_default_view_references():
+    train, holdout, records, targets, versions = _typed_ablation_panel()
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(), train, [holdout], proof_feedback=records, current_proof_targets=targets,
+        expected_versions=versions, config=ProofFeedbackAblationConfig(
+            repeat_count=1, primary_metric="legal_ir_view_cross_entropy_loss", legal_ir_evaluate_provers=False,
+        ),
+    )
+    assert all(arm.holdout_metrics["legal_ir_target_count"] == 0 for arm in report.arm_results)
+    assert "typed_primary_metric_incomplete" in report.block_reasons
+    assert not report.heldout_benefit
+
+    assert not report.metric_guardrails_passed
+
+
+@pytest.mark.parametrize("case", [
+    "mapping", "sequence", "foreign", "partial", "duplicate", "bool", "empty", "zero", "nan",
+    "zero_alongside", "negative_alongside", "bool_alongside", "nan_alongside", "blank",
+    "unrepresentable", "overflow",
+])
+def test_typed_view_targets_require_current_heldout_ids_and_observed_weights(case):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.proof_feedback_ablation import (
+        _typed_view_targets_complete,
+    )
+
+    samples = _samples()
+    first, second = (sample.sample_id for sample in samples)
+    distribution = {"TDFOL.prover": 1.0}
+    malformed = {"empty": {}, "zero": {"a": 0.0}, "bool": {"a": True}, "nan": {"a": float("nan")}}
+    malformed.update({
+        "zero_alongside": {**distribution, "other": 0},
+        "negative_alongside": {**distribution, "other": -1.0},
+        "bool_alongside": {**distribution, "other": False},
+        "nan_alongside": {**distribution, "other": float("nan")},
+        "blank": {" ": 1.0},
+        "unrepresentable": {"other": 10**500},
+        "overflow": {"first": 1e308, "second": 1e308},
+    })
+    one = SimpleNamespace(view_distribution=distribution)
+    two = SimpleNamespace(view_distribution=malformed.get(case, distribution))
+    references = {first: one, second: two}
+    if case == "sequence":
+        references = [one, two]
+    elif case == "foreign":
+        references["another"] = references.pop(first)
+    elif case == "partial":
+        del references[second]
+    elif case == "duplicate":
+        two.document = SimpleNamespace(document_id=first)
+        references = [one, two]
+    assert _typed_view_targets_complete(samples, references) is (case in {"mapping", "sequence", "zero_alongside"})
 
 
 def test_matched_typed_ablation_changes_only_primary_target_distribution():

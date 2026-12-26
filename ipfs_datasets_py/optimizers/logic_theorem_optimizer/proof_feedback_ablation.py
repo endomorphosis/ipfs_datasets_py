@@ -30,13 +30,23 @@ from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     carries_typed_proof_feedback,
     proof_feedback_content_digest,
 )
-from .legal_ir_eval_splits import _content_hash as _split_source_hash, _get as _split_field
+from .legal_ir_eval_splits import (
+    HOLDOUT_SPLIT,
+    TRAIN_SPLIT,
+    UNICODE_CITATION_GROUPING_POLICY_V2,
+    LegalIREvalSplitConfig,
+    LegalIRSplitExample,
+    LegalIRSplitManifest,
+    _content_hash as _split_source_hash,
+    _get as _split_field,
+)
 from .modal_autoencoder import (
     AdaptiveModalAutoencoder,
     AutoencoderEvaluation,
     ModalAutoencoderTrainingState,
     LEGAL_IR_VIEW_FAMILIES,
     LEGAL_IR_VIEW_FAMILY_METRIC_NAMES,
+    _legal_ir_target_items,
     _legal_ir_view_family_name,
     build_trusted_hammer_leanstral_feature_bus,
     legal_ir_view_family_metric_block,
@@ -350,9 +360,9 @@ def run_proof_feedback_ablation(
     The caller's ``autoencoder`` is never mutated.  All arms start from the same
     committed generalizable snapshot, train only on ``train_samples``, and are
     evaluated with sample memory disabled by the default evaluator.
-    Isolation uses unique sample IDs and the split policy's normalized source
-    hashes. Exact canonical input digests separately bind the ordered cohorts
-    across arms.
+    Isolation checks unique IDs, normalized source hashes and the split
+    owner's citation, document, lineage and similarity groups. Exact canonical
+    input digests separately bind the ordered cohorts across arms.
 
     Supplying current proof targets opts into a separate typed research report.
     Its shuffled arm swaps the primary view distributions of one distinct
@@ -398,6 +408,28 @@ def run_proof_feedback_ablation(
     train_hashes = {digest for _, fields in train_sources for _, digest in fields}
     holdout_hashes = {digest for _, fields in holdout_sources for _, digest in fields}
     holdout_overlap = bool(set(train_ids).intersection(holdout_ids) or train_hashes & holdout_hashes)
+
+    grouped_split = None
+    violation_kinds: tuple[str, ...] = ()
+    if fixed_sample_set and not holdout_overlap:
+        # Audit the caller's assignments. Reassigning related rows here would
+        # change the experiment and hide a contaminated comparison.
+        cfg_split = LegalIREvalSplitConfig(citation_grouping_policy=UNICODE_CITATION_GROUPING_POLICY_V2)
+        grouped_split = LegalIRSplitManifest(
+            examples=tuple(
+                LegalIRSplitExample.from_sample(row, citation_grouping_policy=cfg_split.citation_grouping_policy)
+                for row in (*train, *holdout)
+            ),
+            assignments=dict.fromkeys(train_ids, TRAIN_SPLIT) | dict.fromkeys(holdout_ids, HOLDOUT_SPLIT),
+            config_digest=cfg_split.digest,
+            metadata={
+                "citation_grouping_policy": cfg_split.citation_grouping_policy,
+                "near_duplicate_jaccard_threshold": cfg_split.near_duplicate_jaccard_threshold,
+            },
+        )
+        guard = grouped_split.guard_result()
+        violation_kinds = tuple(sorted({item.kind for item in guard.violations}))
+        holdout_overlap = not guard.passed
 
     def require_fixed_population() -> None:
         # Resolve the whole selection before checking any evidence. A
@@ -459,7 +491,16 @@ def run_proof_feedback_ablation(
         "minimum_improvement": float(cfg.minimum_improvement),
         "metric_tolerance": float(cfg.metric_tolerance),
     }
+    if grouped_split is not None:
+        # Retain the grouping decision in the measured trial without exporting
+        # the source text, document labels or lexical fingerprints.
+        trial.update(
+            grouped_split_manifest_digest=grouped_split.digest,
+            grouped_split_violation_kinds=list(violation_kinds),
+        )
     if typed:
+        if metric_evaluator is None:
+            trial["typed_view_targets_complete"] = _typed_view_targets_complete(holdout, cfg.legal_ir_targets)
         trial.update(
             typed_feedback_ids=list(typed_ids), typed_control_donors=donors,
             typed_control_scope="one_pair_swap_with_other_targets_fixed",
@@ -493,7 +534,7 @@ def run_proof_feedback_ablation(
             training_report: Mapping[str, Any] = {}
             feedback_for_arm = arm_feedback[arm]
             control_arm = typed and arm == SHUFFLED_LABEL_CONTROL_ARM
-            if feedback_for_arm and (not control_arm or typed_candidate_complete):
+            if feedback_for_arm and not holdout_overlap and (not control_arm or typed_candidate_complete):
                 trainer_config = TrustedFeedbackTrainerConfig(
                     learning_rate=cfg.learning_rate,
                     max_updates_per_batch=cfg.max_updates_per_arm,
@@ -554,6 +595,36 @@ def run_proof_feedback_ablation(
     return report
 
 
+def _typed_view_targets_complete(holdout: Sequence[Any], references: Any) -> bool:
+    """Use the evaluator's supplied-target lookup without generating new labels."""
+    if references is None:
+        return False
+    items = _legal_ir_target_items(
+        holdout, bridge_names=(), evaluate_provers=False, legal_ir_targets=references,
+    )
+    if len(items) != len(holdout) or {key for key, _ in items} != {_sample_id(row) for row in holdout}:
+        return False
+    for _, target in items:
+        weights = getattr(target, "view_distribution", None)
+        if not isinstance(weights, Mapping):
+            return False
+        # A valid coordinate cannot certify the rest of a malformed target.
+        # Reject values that disappear or overflow during normalization.
+        mass = 0.0
+        for view, weight in weights.items():
+            if type(view) is not str or not view.strip() or type(weight) not in (int, float):
+                return False
+            if weight < 0:
+                return False
+            try:
+                mass += weight
+            except OverflowError:
+                return False
+        if not math.isfinite(mass) or mass <= 0.0:
+            return False
+    return True
+
+
 def _summarize_trial(
     all_results: Sequence[ProofFeedbackAblationArmResult],
     cfg: ProofFeedbackAblationConfig,
@@ -586,6 +657,14 @@ def _summarize_trial(
     primary_observed = bool(primary_metric) and all(
         primary_metric in result.holdout_metrics for result in all_results
     )
+    # The built-in evaluator reports a numeric placeholder even if there
+    # is no target distribution. A supplied metric callback owns its labels.
+    if (typed and "typed_view_targets_complete" in trial
+            and primary_metric.startswith("legal_ir_view_cross_entropy")):
+        primary_observed = (
+            primary_observed and trial["typed_view_targets_complete"] is True
+            and all(row.holdout_metrics.get("legal_ir_target_count") == len(holdout_ids) for row in all_results)
+        )
     primary_support_matches = primary_metric != _COMPILER_LOSS or compiler_comparable
     primary_comparable = primary_observed and primary_support_matches
     repeats = range(int(cfg.repeat_count))
@@ -664,6 +743,8 @@ def _summarize_trial(
         reasons += ("compiler_ir_primary_support_mismatch",)
     if typed:
         reasons += (_TYPED_RESEARCH_ONLY,)
+        if not primary_observed:
+            reasons += ("typed_primary_metric_incomplete",)
         if any(
             row.arm != NO_FEEDBACK_ARM
             and row.training_report.get("applied_feedback_ids") != trial["typed_feedback_ids"]
@@ -719,6 +800,7 @@ def _summarize_trial(
         metric_guardrails_passed=not (
             {
                 "heldout_metric_regression",
+                "typed_primary_metric_incomplete",
                 _INVALID_RECONSTRUCTION_GUARD,
                 _INVALID_SUCCESS_RATE_GUARD,
                 _INVALID_FAMILY_SAMPLE_SUPPORT,
@@ -779,6 +861,14 @@ def _replay_for_update(
     ):
         return False
     trial = payload["trial"]
+    if "grouped_split_manifest_digest" in trial or "grouped_split_violation_kinds" in trial:
+        # A historical trial without grouping evidence remains historical.
+        # A recorded violation cannot be cleared by changing the outer flags.
+        digest = trial.get("grouped_split_manifest_digest")
+        if (type(digest) is not str or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)
+                or trial.get("grouped_split_violation_kinds") != []):
+            return False
     rows = payload["arm_results"]
     repeats = trial["repeat_count"]
     if (

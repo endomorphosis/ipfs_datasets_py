@@ -1,5 +1,29 @@
 # Current handoff
 
+### Keep related legal examples out of opposing arms
+
+The recovered ablation checks use the split owner's opt-in
+`unicode-citation/v2` policy. It groups a canonical U.S. Code section
+identifier with its display citation, including references to its
+subsections. It distinguishes source categories from document
+coordinates. The comparison preserves caller assignments and withholds
+updates across related training and held-out rows. Excess cross-entropy
+is minimized. A missing target distribution leaves the built-in
+comparison incomplete.
+
+Two focused runs had 44 failures on the earlier code, including missing
+APIs. Six tests initially changed only one saved assignment view. The
+corrected fixtures regenerate both views before testing leakage. The
+isolated checkout also needed the tracked patent corpus manifest.
+Six more controls exposed malformed weight distributions. Each view
+now needs a nonblank name and a finite nonnegative weight. Total mass
+must be positive and finite. Zero-weight alternatives remain valid.
+In the final suite 567 local tests passed. The two optional retained
+cache and crosswalk integrations were unconfigured. The producer preview
+found three literal pins to refresh and none pending after the update.
+Keep previous checkpoints and source descriptors with their own readers.
+No model, reviewer or proof promotion follows from these checks.
+
 ### Reopen census and proof records on the same evidence
 
 During reconciliation with the recovered development
