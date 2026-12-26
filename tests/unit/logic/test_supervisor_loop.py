@@ -1317,10 +1317,12 @@ def test_recensus_requires_the_whole_source_even_without_named_losses():
     task = {"source_span_id": "notice", "source_text": text}
     result = compile_span(AutoformalSession(), text, "notice")
     assert result["compiler_status"] == "compiled" and result["decompiled"]
-    assert not result["fields"] and result["compilation_complete"] is False
-    report = recensus_open_todos({"population": {"tasks": [task]}}, lambda _: result)
-    assert not report["proofs"] and report["open_goals"]
-    assert report["agreement"]["rows"][0]["reason"] == "incomplete_compilation"
+    assert result["fields"] == ["postposed_temporal_period"] and result["compilation_complete"] is False
+    # Retain the historical unnamed-loss control alongside the current diagnostic.
+    for observed in (result, {**result, "fields": []}):
+        report = recensus_open_todos({"population": {"tasks": [task]}}, lambda _: observed)
+        assert not report["proofs"] and report["open_goals"]
+        assert report["agreement"]["rows"][0]["reason"] == "incomplete_compilation"
 
 
 @pytest.mark.parametrize("field,value", [

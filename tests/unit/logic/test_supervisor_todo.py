@@ -232,13 +232,16 @@ def test_compiled_ledger_only_forwards_matched_source_rules(change):
         assert not row.get("rule")
 
 
-def test_compiled_ledger_has_no_strict_receipt_for_partial_rule():
-    span = {"id": "partial", "status": "compiled",
-            "text": "The agency shall file notice and the clerk shall send record to the mayor."}
+@pytest.mark.parametrize(("text", "reason"), [
+    ("The agency shall file notice and the clerk shall send record to the mayor.", "compiler_abstain:recipient"),
+    ("The agency shall file notice, and shall send the form to the mayor.", "incomplete_compilation"),
+])
+def test_compiled_ledger_has_no_strict_receipt_for_partial_rule(text, reason):
+    span = {"id": "partial", "status": "compiled", "text": text}
     report, submitted, engineering = _census_dispatch([span])
     assert not engineering and not submitted
     assert report["agreed"] == 0
-    assert report["rows"][0]["reason"] == "incomplete_compilation"
+    assert report["rows"][0]["reason"] == reason
 
 
 def test_ledger_rule_cannot_be_replaced_after_compiler_replay(monkeypatch):
