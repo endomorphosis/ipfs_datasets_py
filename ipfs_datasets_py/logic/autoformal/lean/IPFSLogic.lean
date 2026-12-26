@@ -328,3 +328,7 @@ import IPFSLogic.USCode.DefinitionReturns
 import IPFSLogic.USCode.DefinitionDispatch
 import IPFSLogic.USCode.DefinitionReview
 import IPFSLogic.USCode.DefinitionReward
+import IPFSLogic.Constitution.ByteJudgment
+import IPFSLogic.Constitution.CachePortfolio
+import IPFSLogic.Constitution.ClausePortfolio
+import IPFSLogic.Constitution.ClauseRoundTrip

@@ -1,5 +1,57 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check reconstruction before rewarding a proof
+
+A decoder can recover a quotation after translating it to the wrong rule. It can also give a short proof of a fragment while omitting an exception. IPFSLogic 0.27 separates these failures. Its reference is a specific proposal and its source bytes. A pass establishes agreement with that reference. An independent review of the proposed legal reading remains essential.
+
+### Run the Lean checks
+
+Use the packaged Lean 4.34.1 project. With that toolchain installed, from its directory run
+
+```sh
+lake build IPFSLogic
+lake env lean Tests/ClausePortfolioCases.lean
+lake env lean Tests/Axioms.lean
+```
+
+Check each requested declaration's dependency report as well as the process exit code. The library has 333 product modules and 3,516 named theorems. The broader inventory queries 7,331 declarations. The 1,467 fixture queries are a separate set. These counts measure software coverage. One statute or constitutional provision can require many claims, with many claims still unresolved.
+
+1. Use `Constitution.ByteJudgment.hit` for a completed stream. It requires a matching byte sequence and an explicit end marker. `cycle_eq_one_iff` checks both the canonical intermediate and the return. Preserve malformed or unfinished outputs for diagnosis.
+2. Bind the interval, the selected member and the entire ordered proposal to the same source. `Constitution.ClauseRoundTrip.submitted_rules` recovers that rule sequence under the stated division and reading hypotheses. A correct first rule cannot hide a dropped second rule. `repack` also covers bytes above 127.
+3. Present the same proof path under cold, current and stale cache conditions. `Constitution.CachePortfolio.portfolio_positive_iff` requires readiness in all three. A missing or misclassified slot, an unsupported path, or incomplete reconstruction cannot earn positive guarded credit. The price charges for proof steps and clause size. Use `Constitution.ClausePortfolio.paid_iff` to see the precise prerequisites.
+4. Keep the raw model score and the guarded judgment separately. Earlier training used a mean over cache scenarios. Requiring all three scenarios here does not change those earlier runs. `Tools/CheckGeneratedClause.lean` and `Tools/ScoreGeneratedClause.lean` check the supplied frames and report direct byte comparisons. Neither tool certifies a guarded proof award.
+
+### What the GPU experiment measured
+
+The transcription follows the National Archives [original text](https://www.archives.gov/founding-docs/constitution-transcript), [first ten amendments](https://www.archives.gov/founding-docs/bill-of-rights-transcript) and [amendments 11–27](https://www.archives.gov/founding-docs/amendments-11-27). The retained selection contains 139 paragraphs, 251 intervals and 410 proposed rules. The development sample was previously inspected. It cannot serve as a blind legal assessment.
+
+| Decoder and training step | Exact pairs on 206 training intervals by seed | Exact pairs on 45 development intervals by seed |
+| --- | --- | --- |
+| 80 hidden units, priced, 2,048 | 28 / 35 / 35 | 0 / 0 / 0 |
+| 80 hidden units, priced, 8,192 | 64 / 80 / 73 | 0 / 0 / 0 |
+| Same capacity, priced, 16,384 | 98 / 112 / 101 | 0 / 0 / 0 |
+| Expanded to 192, priced, 16,384 | 206 / 206 / 206 | 0 / 0 / 0 |
+| Expanded to 192, supervised continuation, 16,384 | 206 / 206 / 206 | 0 / 0 / 0 |
+
+Seeds are 1729, 2718 and 3141 in order. Each direction starts from its own source. Byte scores include the end marker. Expansion copied the original weights and Adam moments, initially zeroed the new outgoing weights and preserved all 65,444 observed teacher-forced choices at the transition. The equal-capacity control kept the added channels dormant. Expansion improved training fit. It provided no evidence for scaling again to obtain transfer. Removing the division hint left 36, 29 and 39 training pairs in the expanded priced runs. Rotating the source left 1, 0 and 0.
+
+The proof task supplies the gate and observations. The expanded priced runs reached the full historical price on 2,671 of 2,671 decisive synthetic training cases per seed. The supervised continuations reached full price on 0 cases before a separate policy weight edit and 2,671 after it. Partial awards do not count toward this total. Both expanded arms already reproduced every training pair. The conditional proof exercise therefore does not demonstrate better reconstruction from reinforcement learning. The CPU replay records two intermediate reverse-stream differences in the third study and one earlier disagreement in the second study. Keep the original GPU outputs and the discrepancy records.
+
+### Recover the exact experiments
+
+Each link names an immutable revision. Verify the two digests for a packed model independently, then recover the original paths with the bounded bundle reader. Verify the inner inventory before using a checkpoint. The proof records include the decisions and checks needed to separate an incomplete answer, a wrong path and a correct but costly answer.
+
+| Study | Archive | SHA-256 of index.json | SHA-256 of payload.zip |
+| --- | --- | --- | --- |
+| v1 | [Proof records](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/60d9f24168fbc3391e2aceb0251225f52559a440/experiments/20261226-ipfs-uscode-constitution-byte-judgment-v1) | `7646cf5866d23998ee5c9f1401bdd7d4a8c99e4b583301625db1f0c67c36e488` | Individual files |
+| v1 | [Checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/8f042e4d6257037881c2474685dd247d39f0896a/experiments/20261226-ipfs-uscode-packed-constitution-bytes-gb10-v1) | `f834a589a198eddfec12f8c91f852603182a695203d811300691d47550529232` | `82f8c6ff86d3a463fc90f550722c0f6f4a6ac3c4855ab630f6d88d18fb0f4add` |
+| v2 | [Proof records](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/e8f34c82f13e56db4a36464f4522aa44c049554b/experiments/20261226-ipfs-uscode-constitution-byte-judgment-v2) | `8b5eeaf990a3fbd77c91def525a1b03227c3822c5bf01f5fb7bf48240c2d8790` | Individual files |
+| v2 | [Checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/d09cb2dddb312069562384ac9b523f0da7e02f8f/experiments/20261226-ipfs-uscode-packed-constitution-bytes-gb10-v2) | `e7f0ecd5743e85e5105a73cc8a4c889f7f2b0d96195de4da1ea3082a795587ae` | `fb9cab0989f8582e53a6f361930e24aed00f56c8c5a7e51b39780427c9b36263` |
+| v3 | [Proof records](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/5470345f3de9972dbdafcffe982cdfc73ef240a1/experiments/20261226-ipfs-uscode-constitution-byte-judgment-v3) | `8ce3ff3904445a149616b3d45c592967a8de7ea7af3522820515ce24970e8853` | Individual files |
+| v3 | [Checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c7eb666dafd82ce87d8f1fbf8ee5886314fed583/experiments/20261226-ipfs-uscode-packed-constitution-bytes-gb10-v3) | `d5b3bf57778a75478318a81c664fe2cea5fd29cef3dd820572638448bf7a8f31` | `37859e72b4dd954f96d8a0f2ee1aab9e1ef1d3866f146e77dca908f14f213d20` |
+
+The statutory comparison remains pinned separately to [ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). Preserve its 37,323-example comparison digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34` and the 1,759 retained pairs with 1,866 alternatives. These regression inputs neither select an authoritative legal reading nor cover every provision.
+
 ## Trace a definition through review
 
 In IPFSLogic 0.26 a word match starts a review. It does not settle the meaning of a statute. For example, when two spans propose definitions of the same term, keep both links. Even if three agents prefer the first meaning, a missing response for the second can leave the result pending.

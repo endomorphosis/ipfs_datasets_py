@@ -4375,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 7248 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 7331 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4808,7 +4808,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 7248
+    assert len(verified) == len(set(verified)) >= 7331
     _exercise_until_emitter(executable, run)
 
 
@@ -6807,3 +6807,120 @@ def test_lean_logic_stopping_fixture_prices_the_same_goal_four_ways():
     assert "Stop.check s x (Stop.application (w a)) z" in first
     for case in ("R1", "R2"):
         assert "#print axioms IPFSLogic.Tests.StoppingBindings." + case + ".refused" in text
+
+
+def test_lean_logic_library_checks_clause_portfolio_queries():
+    """Bind each direct byte, cycle, cache and recovery declaration to the public audit."""
+    import re
+    import tomllib
+
+    data = gate.lean_logic_sources()
+    version = tuple(map(int, tomllib.loads(data["lakefile.toml"])["version"].split(".")))
+    assert version >= (0, 27, 0)
+    assert list(data) == sorted(data)
+    imports = data["IPFSLogic.lean"].splitlines()
+    audit = [key for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for key in page]
+    required = {
+        "ByteJudgment": {"hit_eq_one_iff", "hit_unfinished", "hit_truncated", "hit_extra",
+                         "bilateral_eq_one_iff", "cycle_eq_one_iff", "return_alone_insufficient"},
+        "CachePortfolio": {"scenario_iff", "empty_slot", "portfolio_positive_iff", "slot_bill",
+                           "minimum_iff", "actual_cost", "scenario_price", "optimal_route"},
+        "ClausePortfolio": {"same_key", "pinned", "checked_iff", "preserved", "paid_iff",
+                            "omitted_proof", "unsupported", "current_as_stale", "stale_as_current",
+                            "missing_stale", "cheapest_bound", "optimal_route"},
+        "ClauseRoundTrip": {"repack", "submitted_pair", "division_reading", "score_iff_full",
+                            "submitted_rules"},
+    }
+    names, theorems = [], []
+    for leaf, critical in required.items():
+        module = "IPFSLogic.Constitution." + leaf
+        src = data[module.replace(".", "/") + ".lean"]
+        assert imports.count("import " + module) == 1
+        assert re.findall(r"^namespace (\S+)$", src, re.MULTILINE) == [module]
+        exports = re.findall(r"^(def|abbrev|inductive|structure|theorem) ([\w.]+)", src, re.MULTILINE)
+        proved = [key for kind, key in exports if kind == "theorem"]
+        assert critical <= set(proved)
+        names.extend(module + "." + key for _, key in exports)
+        theorems.extend(proved)
+    assert len(names) == len(set(names)) and set(names) <= set(audit)
+    if version == (0, 27, 0):
+        assert len(data) == 337 and len(audit) == len(set(audit)) == 7331
+        assert len(theorems) == 52 and len(names) == 83 and set(audit[7248:]) == set(names)
+        for path, size, digest in (
+            ("IPFSLogic.lean", 11847, "13eb7e6aa8aa6f58f40f283e81efab7454c5ae2fe3c938e9daa03a1f35b41f18"),
+            ("Tests/Axioms.lean", 403510, "181fc40f0a3d185f213d351d8105a1fc981478f83699b3d705caa23b128fc2cb"),
+        ):
+            assert hashlib.sha256(data[path].encode()[:size]).hexdigest() == digest
+
+    cache = data["IPFSLogic/Constitution/CachePortfolio.lean"]
+    for axis, choices in (("Slot", ["cold", "current", "stale"]),
+                          ("Mode", ["derive", "repeatProof", "repeatClause", "load"])):
+        fields = cache.split(f"inductive {axis} where\n", 1)[1].split("\n\n", 1)[0]
+        assert re.findall(r"^  \| (\w+)$", fields, re.MULTILINE) == choices
+
+
+def test_lean_logic_library_checks_generated_clause_frames_and_cases():
+    """Check the two packaged clients against one frame contract and the fixture octets."""
+    import re
+
+    root = Path(gate.__file__).parent / "lean"
+    fixture = (root / "Tests" / "ClausePortfolioCases.lean").read_text(encoding="utf-8")
+    cases = re.findall(r"^theorem (\w+) ", fixture, re.MULTILINE)
+    assert len(cases) == len(set(cases)) == 17
+    assert {"embedded_zero", "split_scalar", "distinct_utf8", "both_terminals",
+            "wrong_intermediate_exact_return", "two_paid_slots_are_insufficient",
+            "cache_generation_and_proposal", "missing_rows_and_stale_load", "first_rule_alone",
+            "narrowed_zero_alias"} <= set(cases)
+    expected = [f"IPFSLogic.Tests.ClausePortfolioCases.{case}" for case in cases]
+    assert [name for _, page in _library_audit_parts(fixture) for name in page] == expected
+    payment = fixture.split("theorem clause_wire_and_payment :", 1)[1].split("theorem ", 1)[0]
+    literals = re.findall(r"let (wire|words) := ByteArray.mk #\[([0-9,]+)\]", payment)
+    assert [(name, bytes(map(int, raw.split(",")))) for name, raw in literals] == [
+        ("wire", b"A\t1\tduty\tp:File"), ("words", "§ A".encode("utf-8"))
+    ]
+
+    old, new = [(root / "Tools" / (name + "GeneratedClause.lean")).read_text(encoding="utf-8")
+                for name in ("Check", "Score")]
+    for src in (old, new):
+        assert src.count("def main ") == 1 and "let [n,src,output] := args" in src
+        assert "Transcription.read Transcription.paragraphs" in src
+        assert "ClausePolicy.scope .division r.division all" in src
+        assert "ClauseDecoder.recover r.statement == some rules" in src
+        assert "wire.data.toList.map UInt8.toNat == ClausePolicy.term r" in src
+        assert "words.data.toList.map UInt8.toNat == r.wording" in src
+    assert old.split("private def references ", 1)[1].split("private def credit ", 1)[0] == (
+        new.split("private def references ", 1)[1].split("private def credit ", 1)[0]
+    )
+    assert old.split("private def score ", 1)[1] == new.split("private def score ", 1)[1]
+    assert "len == ref.size && (data.extract pos (pos+len)).data == ref.data" in old
+    assert "import IPFSLogic.Constitution.ClauseRoundTrip" in new.splitlines()
+    assert "ByteJudgment.hit ref (data.extract pos (pos+len)) (eos == 1)" in new
+    assert "u16 data pos == k && u16 data (pos+2) == i" in new
+    assert re.findall(r"let (\w+) := data\[pos\+(\d+)\]!.toNat", new) == [("fe", "4"), ("re", "5")]
+    assert re.findall(r"let (\w+) := u32 data \(pos\+(\d+)\)", new) == [("nf", "6"), ("nr", "10")]
+    assert re.findall(r"let (\w+) := credit data (\S+) (\w+) (\w+) (\w+)", new) == [
+        ("f", "pos", "nf", "fe", "wire"), ("r", "(pos+nf)", "nr", "re", "words")
+    ]
+    assert re.findall(r'rows := rows.push s!"([^"]+)"', new) == [
+        r"{k}\t{i}\t{f}\t{r}\t{f*r}", r"{k}\t0\t{forward}\t{reverse}\t{both}"
+    ]
+
+
+def test_lean_logic_library_rejects_clause_judgment_drift():
+    """Refuse equal-length swaps of the two cache directions on the caller's audit page."""
+    data = gate.lean_logic_sources()
+    audit = data["Tests/Axioms.lean"]
+    prefix = "IPFSLogic.Constitution.ClausePortfolio."
+    left, right = (prefix + name for name in ("current_as_stale", "stale_as_current"))
+    request, = [req for req, goals, first in _library_audit_jobs("lake", data) if first and left in goals]
+    observed = {name: body if isinstance(body, bytes) else body.encode()
+                for name, body in request.input_files.items() if name in request.output_paths}
+    _check_library_readback(request, observed, original=audit)
+    page = "ProofAudit.lean"
+    lines = observed[page].splitlines(keepends=True)
+    i, j = (lines.index(b"#print axioms " + key.encode() + b"\n") for key in (left, right))
+    lines[i], lines[j] = lines[j], lines[i]
+    changed = b"".join(lines)
+    assert changed != observed[page] and len(changed) == len(observed[page])
+    with pytest.raises(AssertionError):
+        _check_library_readback(request, {**observed, page: changed}, original=audit)
