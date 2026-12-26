@@ -1307,3 +1307,127 @@ def test_temporal_agreement_preserves_repeated_clause_windows():
     a["temporal_window"], b["temporal_window"] = b["temporal_window"], a["temporal_window"]
 
     _assert_temporal_exchange_rejected(reference, candidate)
+
+
+
+def _exception_scope_raw_pair(condition_field="condition", exception_field="exception"):
+    return {
+        "rules": [
+            {"id": "notice", "modality": "obligation", "subject": "Agency",
+             "action": "provide notice", condition_field: "when registered",
+             exception_field: "during emergency", "proof_obligation_ids": ["po-notice"]},
+            {"id": "review", "modality": "obligation", "subject": "Court",
+             "action": "review petition", condition_field: "when petitioned",
+             exception_field: "on disqualification", "proof_obligation_ids": ["po-review"]},
+        ],
+        "round_trip": {"decompiled": "O(agency,provide_notice);O(court,review_petition)",
+                       "recompiled_ir": "O(agency,provide_notice);O(court,review_petition)"},
+    }
+
+
+def _exception_scope_compare(reference, candidate):
+    def payload(value):
+        return {"view_family_metrics": {"deontic": {
+            "reference_ir": reference, "candidate_ir": value}}}
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    coverage = result.detail["raw_input_coverage"]
+    assert coverage["reference_unsupported_paths"] == []
+    assert coverage["candidate_unsupported_paths"] == []
+    assert result.complete is True
+    gate = compare_legal_ir_semantic_equivalence(
+        payload(deepcopy(reference)), payload(candidate),
+        config=SemanticEquivalenceConfig(families=("deontic",)))
+    return result, gate
+
+
+@pytest.mark.parametrize("condition_field,exception_field", [
+    ("condition", "exception"), ("condition", "unless"),
+    ("if", "exception"), ("if", "unless"),
+])
+@pytest.mark.parametrize("swapped_facet", ["condition", "exception"])
+def test_reported_conditional_facets_remain_bound_to_their_rule(
+        condition_field, exception_field, swapped_facet):
+    reference = _exception_scope_raw_pair(condition_field, exception_field)
+    candidate = deepcopy(reference)
+    field = condition_field if swapped_facet == "condition" else exception_field
+    candidate["rules"][0][field], candidate["rules"][1][field] = (
+        candidate["rules"][1][field], candidate["rules"][0][field])
+    # The value bag is unchanged; only the actor/action-to-facet relationship differs.
+    assert sorted(rule[field] for rule in reference["rules"]) == sorted(
+        rule[field] for rule in candidate["rules"])
+    assert reference["rules"][0][field] != candidate["rules"][0][field]
+    result, gate = _exception_scope_compare(reference, candidate)
+    assert result.scores[OBLIGATION_EQUIVALENCE] < 1.0
+    assert gate.accepted is False
+
+
+@pytest.mark.parametrize("condition_field,exception_field", [
+    ("condition", "exception"), ("condition", "unless"),
+    ("if", "exception"), ("if", "unless"),
+])
+def test_reported_conditional_scope_ignores_rule_ids_and_order(
+        condition_field, exception_field):
+    reference = _exception_scope_raw_pair(condition_field, exception_field)
+    candidate = deepcopy(reference)
+    candidate["rules"].reverse()
+    for index, rule in enumerate(candidate["rules"]):
+        rule["id"] = "renumbered-" + str(index)
+    result, gate = _exception_scope_compare(reference, candidate)
+    assert all(value == 1.0 for value in result.scores.values())
+    assert gate.accepted is True
+
+
+@pytest.mark.parametrize("left_field,right_field", [
+    ("condition", "exception"), ("exception", "condition"),
+    ("if", "unless"), ("unless", "if"),
+])
+def test_single_reported_conditional_field_preserves_its_role(left_field, right_field):
+    reference = _exception_scope_raw_pair()
+    for index, rule in enumerate(reference["rules"]):
+        rule.pop("condition")
+        rule.pop("exception")
+        rule[left_field if index == 0 else right_field] = "when assigned"
+    candidate = deepcopy(reference)
+    for index, rule in enumerate(candidate["rules"]):
+        rule.pop(left_field if index == 0 else right_field)
+        rule[right_field if index == 0 else left_field] = "when assigned"
+    result, gate = _exception_scope_compare(reference, candidate)
+    assert result.scores[OBLIGATION_EQUIVALENCE] < 1.0
+    assert gate.accepted is False
+
+
+@pytest.mark.parametrize("field", ["condition", "if", "unless", "exception"])
+def test_single_reported_conditional_field_retains_matched_reordered_control(field):
+    reference = _exception_scope_raw_pair()
+    for rule in reference["rules"]:
+        value = rule.pop("condition")
+        rule.pop("exception")
+        rule[field] = value
+    candidate = deepcopy(reference)
+    candidate["rules"].reverse()
+    for index, rule in enumerate(candidate["rules"]):
+        rule["id"] = "new-id-" + str(index)
+    result, gate = _exception_scope_compare(reference, candidate)
+    assert all(value == 1.0 for value in result.scores.values())
+    assert gate.accepted is True
+
+
+@pytest.mark.parametrize("field", ["condition", "exception"])
+def test_reported_conditional_rule_occurrence_counts_remain_bound(field):
+    reference = _exception_scope_raw_pair()
+    for rule in reference["rules"]:
+        value = rule.pop("condition")
+        rule.pop("exception")
+        rule[field] = value
+    first, second = deepcopy(reference["rules"])
+    repeated_first = deepcopy(first)
+    repeated_first["id"] = "repeat-first"
+    repeated_second = deepcopy(second)
+    repeated_second["id"] = "repeat-second"
+    reference["rules"] = [first, repeated_first, second]
+    candidate = deepcopy(reference)
+    candidate["rules"] = [deepcopy(first), deepcopy(second), repeated_second]
+    result, gate = _exception_scope_compare(reference, candidate)
+    assert result.scores[OBLIGATION_EQUIVALENCE] < 1.0
+    assert gate.accepted is False
