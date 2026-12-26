@@ -1,5 +1,21 @@
 # Current handoff
 
+### Recovering counted NEXT from compiled Lean
+
+To reconstruct a [finite counted model](ARCHITECTURE.md#counted-relations-on-an-ordered-trace),
+call `readback_compiled_counted_trace` with the trusted compiled bytes and
+separately selected artifact and binary digests. Preserve the builder's
+receipt alongside the readback. The latter cannot validate the source
+wording or confer review, proof-cache or training authority.
+
+All 229 [counted-frame cases](../../../../tests/unit/logic/autoformal/test_legal_counted_frame_v1.py)
+passed locally, including 25 using installed Lean 4.34.1. Eight readbacks
+recovered controlled prose and passed all three kernel checks. The
+negative cases include a substituted successor and a wrong finite-end
+branch that leave the observed example's verdict unchanged. Two earlier
+mutants still printed axiom reports after compilation errors. Check the
+exit status before interpreting those reports.
+
 ### Independent evidence for reviewed retrieval
 
 LIR-17 and LIR-20. Eight local controls reproduced reuse of the review's

@@ -66,6 +66,21 @@ generated Lean module computes the cap from the ordered rows. The
 the model's ordered carriers, frame bindings and relation tables. It
 accepts no proof, source wording or claimed evaluation.
 
+The [compiled reader](../legal_counted_relation_trace_readback_v1.py)
+requires a trusted `CountedTrace.olean`, its independently pinned digest and
+the pinned Lean and Lake executables. Lean inspects the compiled declarations.
+The reader reconstructs the frame and relation tables, renders and reparses
+controlled prose, then independently recomputes the successor and counts.
+A second Lean process checks the model, carrier identities and operations
+against the same compiled artifact. A fixed answer that happens to match
+the example can fail the operation check. All three checks require a
+successful process exit and ordered empty-axiom reports.
+
+Use this path for known compiler outputs only. Importing untrusted modules
+is unsafe. The reader recovers the trace identifier and request digest as
+literals. It cannot authenticate their preimages or establish the meaning
+of the original statute.
+
 ## Alternative readings and proofs without review
 
 For term applications, use `corpus_index._exact_definition_links` for
