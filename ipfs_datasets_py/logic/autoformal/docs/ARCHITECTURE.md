@@ -2333,6 +2333,31 @@ claim. Reopen a saved database and compare the Parquet and database views
 when checking progress across agents. A span seal records the compiler
 result. Legal review and the kernel evidence below are separate decisions.
 
+## Verify a live Hammer reconstruction
+
+The [bound verifier](../../integration/reasoning/hammer.py) checks one
+selected Lean statement. If a caller supplies `itp_statement` or
+`lean_statement`, it must name the same proposition as the requested
+goal. A different rendering needs an independently checked translation.
+A mismatch leaves the route without a kernel verdict. It supplies neither
+positive feedback nor a failed proof for the requested statement.
+
+The verifier regenerates the submitted script, accepting one backend
+label. Selected premises remain comments. Only the generator's default
+Mathlib and the generic kernel's approved Init imports are in scope.
+The [kernel source checks](../../backends/kernel/lean.py) reject placeholders
+and explicit axioms before launching Lean. After Lean checks the generated
+theorem at the expected type, the verifier requires exactly one dependency
+report for that generated declaration, file and source line. All dependencies
+must be empty, even for proofs that compile with `propext` or classical
+choice. Hammer also checks the process result and compares the file, goal
+and premises with the originals before accepting.
+
+Use the [route tests](../../../../tests/unit/logic/integration/test_bound_lean_kernel_verifier.py)
+to check the trust decision and resulting training label. An authored
+solver proposal exercises the path to installed Lean. A live verdict does
+not issue a portable cache receipt or establish the meaning of a statute.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v13`.

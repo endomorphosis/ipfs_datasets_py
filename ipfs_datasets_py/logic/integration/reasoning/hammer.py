@@ -66,6 +66,7 @@ _STOPWORDS = {
 
 
 _LEAN_KERNEL_UNAVAILABLE = "native_lean_kernel_unavailable_without_bound_verifier"
+_LEAN_OBLIGATION_MISMATCH = "reconstruction_obligation_mismatch"
 _RECONSTRUCTION_VERDICT_MISSING = "native_reconstruction_verdict_missing"
 
 
@@ -784,7 +785,8 @@ class HammerProofReconstructor:
             error = verification.error
             if verified:
                 status = "verified"
-            elif error == _LEAN_KERNEL_UNAVAILABLE:
+            elif error in (_LEAN_KERNEL_UNAVAILABLE, _LEAN_OBLIGATION_MISMATCH):
+                # No verdict for the requested proposition, including negative feedback.
                 status = "kernel_unavailable"
             else:
                 status = "kernel_rejected"
@@ -1009,14 +1011,56 @@ class _HammerBackendLabel:
         self.backend = backend
 
 
-class BoundLeanKernelVerifier:
-    """Kernel-check a reconstructed Lean script against its external obligation.
+def _bind_lean_reconstruction(
+    goal: HammerGoal, premises: Sequence[HammerPremise], script: str,
+) -> tuple[str, str, str, tuple[tuple[str, str], ...]]:
+    """Bind the original goal and premise text, allowing one backend label."""
+    generator = HammerProofReconstructor()
+    if goal.itp_system.strip().lower() != "lean":
+        raise ValueError("reconstruction_system_unsupported")
+    statement = generator._itp_statement(goal)
+    if not statement.strip():
+        raise ValueError("reconstruction_obligation_missing")
+    # Reconstructors may propose a different rendering. Without a checked
+    # translation it cannot establish the selected statement.
+    if type(goal.statement) is not str or statement != goal.statement or any(
+        value and (type(value) is not str or value != statement)
+        for value in (goal.metadata.get("itp_statement"), goal.metadata.get("lean_statement"))
+    ):
+        raise ValueError(_LEAN_OBLIGATION_MISMATCH)
+    imports = generator._lean_imports(goal)
+    prefix = imports + "\n\n-- Hammer backend: "
+    if type(script) is not str or not script.startswith(prefix):
+        raise ValueError("reconstruction_script_mismatch")
+    label = script[len(prefix):].partition("\n")[0]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/@+ -]*", label) or (
+        script != generator._lean_script(goal, premises, _HammerBackendLabel(label))
+    ):
+        raise ValueError("reconstruction_script_mismatch")
+    # Only imports and inert line comments belong before the theorem.
+    # Newlines in premise names would escape their generated comments.
+    if (
+        any(
+            line.strip() and not line.lstrip().startswith(("--", "import "))
+            for line in imports.split("\n")
+        )
+        or any("\n" in premise.name for premise in premises)
+        or any(ch in script for ch in "\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+        or any(
+            line.strip() and not line.startswith((" ", "\t"))
+            for line in str(goal.metadata.get("lean_hammer_tactic") or "").split("\n")[1:]
+        )
+    ):
+        raise ValueError("reconstruction_unsupported_source")
+    return goal.name, goal.statement, statement, tuple((p.name, p.statement) for p in premises)
 
-    The expected script is re-derived from the goal through the real
-    generator template, so the supplied script cannot nominate its own
-    obligation: anything but a byte-identical match (modulo the backend
-    provenance comment) is refused before any kernel runs. Only Lean is
-    admitted; every other system is refused explicitly.
+
+class BoundLeanKernelVerifier:
+    """Check the generated theorem at its requested type under an empty axiom policy.
+
+    The generator's default Mathlib installation and the kernel's approved
+    core imports are trusted. Premise comments cannot introduce assumptions.
+    This is a live Hammer check; it does not issue a portable kernel receipt.
     """
 
     def __init__(self, *, timeout_seconds: float = 30.0) -> None:
@@ -1029,44 +1073,38 @@ class BoundLeanKernelVerifier:
         goal: HammerGoal,
         selected_premises: Sequence[HammerPremise],
     ) -> HammerVerification:
-        start = time.time()
+        from ipfs_datasets_py.logic.backends.kernel import lean
+
+        start = time.monotonic()
         system = str(itp_system or "").strip().lower()
+
+        def verdict(error: str = "", output: str = "") -> HammerVerification:
+            return HammerVerification(
+                verified=not error, checker=system, elapsed_seconds=time.monotonic() - start,
+                output=output[:2000], error=error,
+            )
+
         if system != "lean":
-            return HammerVerification(
-                verified=False,
-                checker=system,
-                elapsed_seconds=time.time() - start,
-                error="reconstruction_system_unsupported",
+            return verdict("reconstruction_system_unsupported")
+        try:
+            binding = _bind_lean_reconstruction(goal, selected_premises, proof_script)
+            declaration = _normalize_identifier(binding[0], prefix="hammer_goal")
+            proposition = binding[2]
+            if (
+                lean.scan_lean_incomplete_or_unsafe(proof_script)
+                or lean.extract_lean_theorem_name(proof_script) != declaration
+                or not set(lean.extract_lean_imports(proof_script)).issubset(
+                    (*lean.LEAN_DEFAULT_APPROVED_IMPORTS, "Mathlib")
+                )
+            ):
+                return verdict("reconstruction_unsupported_source")
+            target = lean.lean_expected_obligation_declaration(proof_script, declaration, proposition)
+            instrumented = lean.instrument_lean_source_for_axioms(
+                proof_script, declaration, expected_proposition=proposition,
             )
-        statement = HammerProofReconstructor._itp_statement(goal)
-        if not str(statement or "").strip():
-            return HammerVerification(
-                verified=False,
-                checker="lean",
-                elapsed_seconds=time.time() - start,
-                error="reconstruction_obligation_missing",
-            )
-        if not isinstance(proof_script, str) or not proof_script.strip():
-            return HammerVerification(
-                verified=False,
-                checker="lean",
-                elapsed_seconds=time.time() - start,
-                error="reconstruction_script_mismatch",
-            )
-        expected = HammerProofReconstructor()._lean_script(
-            goal,
-            list(selected_premises or ()),
-            _HammerBackendLabel(backend="bound_verifier_expected"),
-        )
-        if _strip_hammer_backend_comment(
-            proof_script
-        ) != _strip_hammer_backend_comment(expected):
-            return HammerVerification(
-                verified=False,
-                checker="lean",
-                elapsed_seconds=time.time() - start,
-                error="reconstruction_script_mismatch",
-            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return verdict(str(exc) or "reconstruction_invalid_binding")
+
         from ipfs_datasets_py.logic.external_provers.lazy_installer import (
             ensure_prover_executable,
         )
@@ -1076,67 +1114,62 @@ class BoundLeanKernelVerifier:
             reason="lean kernel verification of a Hammer reconstruction",
         )
         if not binary:
-            return HammerVerification(
-                verified=False,
-                checker="lean",
-                elapsed_seconds=time.time() - start,
-                error="Executable not found: lean",
-            )
+            return verdict("Executable not found: lean")
         try:
-            with tempfile.NamedTemporaryFile("w", suffix=".lean", delete=False) as handle:
-                handle.write(proof_script)
+            body = instrumented.encode("utf-8")
+            with tempfile.NamedTemporaryFile("w+b", suffix=".lean") as handle:
+                handle.write(body)
+                handle.flush()
                 proof_path = handle.name
-            try:
+                command = [binary, "--json", proof_path]
                 completed = get_process_supervisor().run(
-                    [binary, proof_path],
-                    kind=ProcessKind.LEAN,
+                    command.copy(), kind=ProcessKind.LEAN,
                     limits=ProcessLimits(wall_time_seconds=self.timeout_seconds),
                 )
-            finally:
-                try:
-                    os.unlink(proof_path)
-                except OSError:
-                    pass
-            output = "\n".join(
-                part for part in (completed.stdout, completed.stderr) if part
+                handle.seek(0)
+                if (
+                    not os.path.samestat(os.fstat(handle.fileno()), os.stat(proof_path, follow_symlinks=False))
+                    or handle.read(len(body) + 1) != body
+                ):
+                    return verdict("reconstruction_source_changed")
+            if binding != _bind_lean_reconstruction(goal, selected_premises, proof_script):
+                return verdict(_LEAN_OBLIGATION_MISMATCH)
+            if completed.timed_out:
+                return verdict("kernel_timeout")
+            if not (
+                completed.command == command and completed.kind == ProcessKind.LEAN.value
+                and type(completed.pid) is int and completed.pid > 0
+                and type(completed.process_group_id) is int
+                and completed.process_group_id == completed.pid
+                and completed.process_group_reaped is True
+                and completed.termination_reason == "completed"
+                and type(completed.returncode) is int and completed.returncode == 0
+                and completed.timed_out is False and completed.cancelled is False
+                and completed.resource_exhausted is False
+                and completed.graceful_termination is False and completed.forced_cleanup is False
+                and completed.error is None
+                and type(completed.stdout) is str and type(completed.stderr) is str
+            ):
+                return verdict("reconstruction_kernel_failed", str(completed.stdout))
+            output = completed.stdout
+            # Lean emits one JSON message for the appended #print axioms.
+            # Neither an unrelated declaration nor a second stream can supply evidence.
+            report = lean.parse_lean_axiom_report(
+                output, target, expected_source_path=proof_path,
+                expected_source_line=instrumented.count("\n"),
             )
-            passed = completed.returncode == 0 and not completed.timed_out
-            return HammerVerification(
-                verified=passed,
-                checker="lean",
-                elapsed_seconds=time.time() - start,
-                output=output[:2000],
-                error=(
-                    ""
-                    if passed
-                    else (
-                        "kernel_timeout"
-                        if completed.timed_out
-                        else completed.error or output[:1000]
-                    )
-                ),
-            )
-        except OSError as exc:
-            return HammerVerification(
-                verified=False,
-                checker="lean",
-                elapsed_seconds=time.time() - start,
-                error=str(exc),
-            )
-
-
-def _strip_hammer_backend_comment(script: str) -> str:
-    """Drop backend provenance comments before binding comparison.
-
-    The backend label is recorded separately in backend results; it must
-    not affect whether a script matches its external obligation.
-    """
-
-    return "\n".join(
-        line
-        for line in str(script).splitlines()
-        if not line.strip().startswith("-- Hammer backend:")
-    )
+            messages = lean.parse_lean_json_messages(output)
+            significant = [
+                msg for msg in messages
+                if not (msg.get("fileName") == proof_path and lean._is_lean_unused_variable_warning(msg))
+            ]
+            if report is None or completed.stderr or len(significant) != 1:
+                return verdict("reconstruction_invalid_axiom_report", output)
+            if report.contains_sorry_ax or report.axioms:
+                return verdict("reconstruction_unapproved_dependencies", report.report_text)
+            return verdict(output=report.report_text)
+        except (OSError, AttributeError, TypeError, ValueError) as exc:
+            return verdict(str(exc) or "reconstruction_kernel_failed")
 
 
 class HammerPipeline:

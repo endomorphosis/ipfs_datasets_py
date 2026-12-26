@@ -1,5 +1,16 @@
 # Current handoff
 
+## Check the proposition Hammer actually proved
+
+[Live Hammer reconstruction](ARCHITECTURE.md#verify-a-live-hammer-reconstruction)
+now rejects a different native target before assigning proof credit.
+The regression requests `False` while the native field says `True`.
+Previously that pair produced positive training feedback. The router now
+leaves it unscored. A matching `True` still succeeds. Tests also cover
+`sorry`, `admit`, an introduced axiom and two compiled proofs with
+dependencies outside the empty policy. Replay historical Hammer verdicts
+through the corrected check before using them as proof evidence.
+
 ### Keep probability and fuzzy grades within the exact decimal range
 
 Both parsers and the shared Lean emission helper now reject decimal literals
