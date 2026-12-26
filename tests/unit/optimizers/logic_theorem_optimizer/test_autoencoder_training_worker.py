@@ -6162,7 +6162,9 @@ def test_reviewed_smollm2_cuda_admission_requires_open_budget_before_device_quer
     ("smollm2_config_cpu", "SmolLM2 training requires its managed CUDA profile"),
     ("injected_smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
     ("wrapped_smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
-    ("wrapped_other_model_cpu", None),
+    ("serialized_smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
+    ("mapping_smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
+    ("serialized_other_model_cpu", None), ("mapping_other_model_cpu", None), ("wrapped_other_model_cpu", None),
     ("missing_uuid", "selected GPU UUID"), ("changed_visibility", "managed SmolLM2 CUDA device selection changed"),
 ])
 def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_path, monkeypatch, case, diagnostic):
@@ -6188,6 +6190,14 @@ def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_pa
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
     backend._optimizer_state_profile = profile
     backend._cuda_device_uuid = None if case == "missing_uuid" else uuid
+    if case.startswith(("serialized_", "mapping_")):
+        from types import SimpleNamespace
+
+        name = "HuggingFaceTB/SmolLM2-135M" if "smollm2" in case else "local-llama"
+        payload = {"model_type": "llama", "_name_or_path": name}
+        config = payload if case.startswith("mapping_") else SimpleNamespace(
+            is_encoder_decoder=False, to_dict=lambda: dict(payload))
+        backend = SimpleNamespace(model=SimpleNamespace(config=config))
     if case in {"injected_smollm2_cpu", "wrapped_smollm2_cpu", "wrapped_other_model_cpu"}:
         from types import SimpleNamespace
 
@@ -6278,6 +6288,35 @@ def test_reviewed_injected_smollm2_requires_managed_cuda_before_training(monkeyp
         **dict(zip(fields, shape)))
     monkeypatch.setattr(backend, "_torch", lambda: pytest.fail("unmanaged SmolLM2 reached model work"))
 
+    with pytest.raises(worker.TrainingJobValidationError, match="SmolLM2 training requires its managed CUDA loader"):
+        backend.train_batch(records)
+    assert backend._optimizer_steps == 0 and not backend.model.calls and not backend.optimizer.state
+
+
+@pytest.mark.parametrize("restore", [False, True], ids=["fresh", "restored"])
+@pytest.mark.parametrize("declaration", [
+    {"_name_or_path": "HuggingFaceTB/SmolLM2-135M-Instruct"},
+    {"name_or_path": "HuggingFaceTB/SmolLM2-360M"},
+    {"hidden_size": 576, "intermediate_size": 1536, "num_hidden_layers": 30,
+     "num_attention_heads": 9, "num_key_value_heads": 3, "vocab_size": 49152},
+], ids=["saved_name", "public_name", "dimensions"])
+def test_reviewed_smollm2_serialized_config_requires_cuda_before_training(
+        monkeypatch, restore, declaration):
+    # The backend accepts a config exposing only is_encoder_decoder and
+    # to_dict(). That same serialized identity binds the checkpoint pair.
+    _, fixture, records = _torch_reviewed_backend_fixture("causal_lm")
+    backend = worker.TorchReviewedDecoderBackend(
+        fixture.model, fixture.optimizer, fixture.tokenizer, architecture="causal_lm",
+        max_sequence_tokens=8192, pretrained=True)
+    config = {"model_type": "llama", "is_encoder_decoder": False, **declaration}
+    monkeypatch.setattr(backend.model.config, "to_dict", lambda: dict(config))
+    assert backend._configuration()["model_config"] == config
+    assert next(backend.model.parameters()).device.type == "cpu"
+    if restore:
+        pair = backend.snapshot_checkpoint()
+        backend.restore_checkpoint(pair["model_state"], pair["optimizer_state"])
+        assert backend.restored_checkpoint_matches(pair["model_state"], pair["optimizer_state"])
+    monkeypatch.setattr(backend.model, "train", lambda: pytest.fail("unmanaged CPU training reached model.train"))
     with pytest.raises(worker.TrainingJobValidationError, match="SmolLM2 training requires its managed CUDA loader"):
         backend.train_batch(records)
     assert backend._optimizer_steps == 0 and not backend.model.calls and not backend.optimizer.state

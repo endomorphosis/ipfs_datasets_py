@@ -482,3 +482,26 @@ def test_truly_unrepresentable_symmetric_mean_still_refuses(torch):
     positive = torch.eye(2, dtype=torch.bool)
     with pytest.raises(ValueError, match="masked contrastive loss must remain finite"):
         run((source, formal, positive, ~positive), temperature=1.0)
+
+
+@pytest.mark.parametrize(("dtype_name", "temperature"), [("float32", 3e-39), ("float64", 6e-309)])
+def test_finite_symmetric_mean_survives_an_overflowing_single_anchor_gap(torch, dtype_name, temperature):
+    """A finite pair logit can exceed half the dtype maximum on unit inputs."""
+    dtype = getattr(torch, dtype_name)
+    source = torch.eye(2, dtype=dtype)
+    formal = torch.nn.functional.normalize(
+        torch.tensor([[-1., -1.], [-1., 1.], [1., -1.]], dtype=dtype), dim=1).requires_grad_()
+    positive = torch.tensor([[True, True, False], [False, False, True]])
+    negative = torch.tensor([[False, False, True], [False, False, False]])
+    logits = source @ formal.T / temperature
+    high = logits[0, 2].detach()
+    assert torch.isfinite(logits).all() and high > torch.finfo(dtype).max / 2
+    loss = run((source, formal, positive, negative), temperature=temperature)
+    # One nonzero row and column each have a penalty of 2 * high to
+    # working precision. Three positive-only anchors stay in the means.
+    tolerance = 1e-6 if dtype_name == "float32" else 1e-14
+    assert (loss / high).item() == pytest.approx(5 / 6, rel=tolerance)
+    gradient, = torch.autograd.grad(loss, (formal,))
+    expected = torch.tensor([[-1 / 8, -1 / 8, 1 / 4 + 1 / 6],
+                             [0., 0., -1 / 6]], dtype=dtype)
+    torch.testing.assert_close(gradient.T * temperature, expected, rtol=tolerance, atol=0.)

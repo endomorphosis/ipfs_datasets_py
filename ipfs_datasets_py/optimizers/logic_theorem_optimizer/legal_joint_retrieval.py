@@ -419,11 +419,14 @@ REVIEWED_MAX_ROWS = 128
 REVIEWED_V4_CUDA_FIT_PROFILE = "reviewed-v4-resident-cuda-fp32/v1"
 _PREDECESSOR_CPU_OWNER_SHA256 = "20a80030036c49e2e645fea0d21fb6589bcda57c9f38d5de723bf8c79e9efc36"
 _PREDECESSOR_CPU_OBJECTIVE_SHA256 = "5cee398fc3ab29f046f7d828ee62746e25ebd38fa66fa7fc88ccff5929b42500"
+_PRE_GRID_BINDINGS_OWNER_SHA256 = "a8b474a39d765461d15a86268cae519a226b1a9b855d61ad625aed5bbd2a104d"
+_PRE_GAP_SCALING_OBJECTIVE_SHA256 = "545853fabf97ab98182e02917fc24a6b9a96428836de289b422f362497fb7c26"
+_GAP_SCALING_OBJECTIVE_SHA256 = "56a200cdc795c87d80df00a43e7663390f9637ce5650e62f4e09a9bd652d2a77"
 # These exact objective revisions differ only in training loss reduction.
 # Historical CPU checkpoint reads use the same independently checked reader.
 _CUDA_CAPABLE_OBJECTIVE_SHA256S = frozenset({
     "578b20f24a29a6656bff44485be50f93162e0068ec90d832d8d89c86720255ce",
-    "545853fabf97ab98182e02917fc24a6b9a96428836de289b422f362497fb7c26",
+    _PRE_GAP_SCALING_OBJECTIVE_SHA256, _GAP_SCALING_OBJECTIVE_SHA256,
 })
 _PRE_QUERY_CENSUS_OWNER_SHA256 = "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd6516b930205e67e94f"
 _PRE_BACKEND_PRECISION_OWNER_SHA256 = "815ca294935145c09b4bb3b79423fd7b216a756199222277e20a3d36b55e5b2d"
@@ -433,7 +436,7 @@ _PRE_SPARSE_RANKING_OWNER_SHA256 = "cd2f3a5f68f776eb01a7cd91f2598d01d61f0c02cf28
 _PRE_REFUSAL_REPLAY_OWNER_SHA256 = "bc1b0ed1fba0a6efe096dacf6eab508fdb6d96447987ea5077fb04626c32d5da"
 _PRE_GOVERNING_ALIAS_HANDOFF_SHA256 = "0156c2a268ea09a06390663d2c12ca794dd83c2bea3c75563c1bddb6bda8c5e3"
 _GOVERNING_ALIAS_HANDOFF_SHA256 = "e7f53e3aeafad21da06b00131a6030d14629a5f2fd5294ec7b94911b7b162955"
-_COMPATIBLE_REVIEWED_READER_AST_SHA256 = "510b51bdedf90c743f53e4f33e28f05d61fc9fe668e5fb9b0fb1ad63f859b96a"
+_COMPATIBLE_REVIEWED_READER_AST_SHA256 = "b685255091e5d0824b83b19e0cd575c9dbc64445d4b29caf7e0a0914f8e2c4e0"
 
 
 def _reviewed_contract(version="v2"):
@@ -548,6 +551,19 @@ def _reviewed_implementation_compatible(checkpoint, current):
     if type(config) is not dict:
         return False
     legacy_owner = current["legacy_numerical_owner"]
+    # The last grid reader and its loss form one exact historical pair.
+    # The loss changes only training arithmetic. Keep earlier combinations
+    # under their original handoff, retrieval and reader checks below.
+    objectives = [role for role, digest in current_roles.items()
+                  if Path(role).name == "alignment_masked_contrastive.py" and digest == _GAP_SCALING_OBJECTIVE_SHA256]
+    if len(objectives) == 1:
+        previous_roles = {**current_roles, objectives[0]: _PRE_GAP_SCALING_OBJECTIVE_SHA256}
+        if offered["legacy_numerical_owner"] == _legacy_owner_with_retrieval_pin(legacy_owner, _PRE_GRID_BINDINGS_OWNER_SHA256):
+            return (offered_roles == previous_roles
+                    and _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256)
+        if offered_roles[objectives[0]] == _PRE_GAP_SCALING_OBJECTIVE_SHA256:
+            offered_roles = {**offered_roles, objectives[0]: current_roles[objectives[0]]}
+            offered = {**offered, "reviewed_owners": offered_roles}
     # The alias check changes fresh admission only. Recognize the exact old
     # handoff for historical weights while keeping all other owner pins bound.
     handoffs = [role for role, digest in current_roles.items()
@@ -585,7 +601,7 @@ def _reviewed_config(torch, *, _admission_version="v2", **values):
     return result
 
 
-def _validate_reviewed_mask_grid(handoff, endpoints, positive, negative):
+def _validate_reviewed_mask_grid(handoff, endpoints, positive, negative, admission):
     """Check saved objective cells against their ordered relation witnesses."""
     for name, mask in (("objective_positive_mask", positive),
                        ("objective_permitted_negative_mask", negative)):
@@ -599,6 +615,18 @@ def _validate_reviewed_mask_grid(handoff, endpoints, positive, negative):
         lane_ids[name] = [row["id"] for row in lane]
         _require(len(set(lane_ids[name])) == len(lane), "duplicate reviewed mask endpoint ID")
 
+    _require(handoff.get("ordered_endpoint_sha256") == admission.norm_content_adjudication_sha256(endpoints),
+             "saved reviewed endpoint order or context differs")
+    for name, lane in endpoints.items():
+        vectors = handoff[name + "_vectors"]
+        _require(handoff.get(name + "_vector_sha256") == checkpoint_digest(vectors)
+                 and all(row.get("vector_sha256") == checkpoint_digest(vector)
+                         for row, vector in zip(lane, vectors, strict=True)),
+                 "saved reviewed vectors differ from their lane or endpoint pins")
+
+    authority = handoff.get("review_authority")
+    evidence = authority.get("evidence_artifact_sha256s") if type(authority) is dict else None
+    _require(type(evidence) is dict, "saved reviewed evidence inventory required")
     relation_masks = {
         "corresponding": (True, False),
         "equivalent": (True, False),
@@ -623,6 +651,14 @@ def _validate_reviewed_mask_grid(handoff, endpoints, positive, negative):
                  and pair.get("objective_positive") is label[0]
                  and pair.get("objective_permitted_negative") is label[1],
                  "mask cell differs from its reviewed pair label")
+        disposition = {"unknown": "unknown_excluded", "analogy": "analogy_retrieval_only"}.get(
+            relation, "reviewed_objective_label")
+        _require(pair.get("disposition") == disposition, "saved reviewed pair disposition differs")
+        if any(label):
+            refs = pair.get("evidence_refs")
+            admission._reviewed_refs(refs)
+            _require(all(evidence.get(ref["artifact_id"]) == ref["sha256"] for ref in refs),
+                     "saved reviewed pair evidence differs from its inventory")
         relation_counts[relation] += 1
 
     counts = {
@@ -698,8 +734,11 @@ def _reviewed_arrays(handoff, *, _admission_version="v2", _for_ranking=False):
     _require(all(type(endpoints[name]) is list and len(endpoints[name]) == len(values)
                  for name, values in (("source", source), ("formal", formal))),
              "complete reviewed mask endpoint populations required")
-    _validate_reviewed_mask_grid(handoff, endpoints, positive, negative)
-    if not objective_ready:
+    _validate_reviewed_mask_grid(handoff, endpoints, positive, negative, admission)
+    if objective_ready:
+        _require(handoff.get("objective_blockers") == [] and handoff.get("missing_positive_row_ids") == []
+                 and handoff.get("missing_positive_column_ids") == [], "ready reviewed grid retains objective blockers")
+    else:
         missing = {
             "rows": [row["id"] for row, cells in zip(endpoints["source"], positive, strict=True) if not any(cells)],
             "columns": [row["id"] for row, cells in zip(endpoints["formal"], zip(*positive, strict=True), strict=True)
@@ -1176,7 +1215,7 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
             _PREDECESSOR_CPU_OWNER_SHA256, _PRE_QUERY_CENSUS_OWNER_SHA256,
             _PRE_BACKEND_PRECISION_OWNER_SHA256, _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256,
             _PRE_REVIEWED_RELOCATION_OWNER_SHA256, _PRE_SPARSE_RANKING_OWNER_SHA256,
-            _PRE_REFUSAL_REPLAY_OWNER_SHA256))
+            _PRE_REFUSAL_REPLAY_OWNER_SHA256, _PRE_GRID_BINDINGS_OWNER_SHA256))
         return (checkpoint.get("implementation") in accepted
                 and _legacy_numerical_ast_identity(Path(__file__).read_bytes()) == SELECTED_LEGACY_NUMERICAL_AST_SHA256)
     expected = _selected_legacy_source_profile(checkpoint)
@@ -1188,7 +1227,8 @@ def _random_ranking_implementation_compatible(offered):
     current = _implementation()
     return (offered == current or (
         offered in tuple(_legacy_owner_with_retrieval_pin(current, pin) for pin in (
-            _PRE_SPARSE_RANKING_OWNER_SHA256, _PRE_REFUSAL_REPLAY_OWNER_SHA256))
+            _PRE_SPARSE_RANKING_OWNER_SHA256, _PRE_REFUSAL_REPLAY_OWNER_SHA256,
+            _PRE_GRID_BINDINGS_OWNER_SHA256))
         and _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
     ))
 

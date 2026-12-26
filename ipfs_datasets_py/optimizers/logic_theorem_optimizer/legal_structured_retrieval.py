@@ -717,6 +717,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     reference_initials.update(identity[0] for identity in identities if identity)
     # Each character can occupy at most two JSON Unicode escapes.
     max_reference_literal = 2 + 12 * max(len("sha256:") + 64, max(map(len, identities)))
+    relational_header = "Typed legal rule: tdfol/tdfol_default.\n"
     remaining = bound.MAX_BYTES
 
     def reject_reference(item):
@@ -732,6 +733,26 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         # Inspect every complete example in a TRAIN annotation without
         # changing the text supplied to the consumer.
         nonlocal remaining
+        if typed_structures and relational_header in text:
+            from ...logic.legal_ir.extended_compiler import compile_relational
+            from ...logic.legal_ir.extended_decompiler import RELATIONAL_PROSE_PROFILE
+
+            # Bound each attempt at the next header. A partial example must
+            # not swallow a later rule. The compiler owns the complete grammar
+            # and accepts the deterministic alpha spelling as ordinary binders.
+            for block in text.split(relational_header)[1:]:
+                rule = block.find("\nRule: ")
+                if rule < 0 or (end := block.find(".", rule)) < 0:
+                    continue
+                prose = relational_header + block[:end + 1]
+                remaining -= len(prose)
+                _require(remaining >= 0, "rich producer context prose scan bound exceeded")
+                decoded_rule = compile_relational(prose, profile=RELATIONAL_PROSE_PROFILE)
+                if decoded_rule is not None:
+                    expression, _ = decoded_rule
+                    remaining -= len(bound._preflight(expression.to_dict()))
+                    _require(remaining >= 0, "rich producer context prose scan bound exceeded")
+                    screen_expression(expression)
         offset = 0
         while (match := opening.search(text, offset)) is not None:
             start = match.start()

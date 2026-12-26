@@ -824,6 +824,26 @@ def test_relational_role_ledger_is_part_of_preserved_subject_even_when_body_is_i
         _validate_relational_preservation(original, alternate_project)
 
 
+@pytest.mark.parametrize("reviewed", [False, True])
+def test_relational_assign_role_witness_cannot_rebind_pinned_roles(relational_preservation_base, reviewed):
+    captured, _ = relational_preservation_base
+    options = _reviewed_source_use_options(_reviewed_source_use_binding_fixture()) if reviewed else {}
+    original = _prepare_relational_preservation(captured, **options)
+    before = deepcopy(captured)
+    real = owner._relational_source_syntax
+
+    def swap_assign(root, roles):
+        assert list(roles["Assign"]) == ["actor", "recipient"]
+        roles["Assign"] = ["recipient", "actor"]
+        return real(root, roles)
+
+    with patch.object(owner, "_relational_source_syntax", swap_assign):
+        with pytest.raises(ValueError, match="ordered roles differ from original request"):
+            _prepare_relational_preservation(captured, **options)
+    assert captured == before
+    assert _validate_relational_preservation(captured, original, **options) == original
+
+
 @pytest.mark.parametrize("mutation", ["swapped", "reversed_direction"])
 def test_relational_actor_and_direction_mutants_keep_distinct_preservation_subjects(
         relational_preservation_fixtures, mutation):
@@ -1565,6 +1585,27 @@ def test_mixed_preservation_fences_inputs_fresh_return_and_current_producers(mix
     with pytest.raises(ValueError):
         _prepare_mixed_preservation(captured)
     assert reached == [True]
+
+
+@pytest.mark.parametrize("reviewed", [False, True])
+def test_mixed_preservation_checks_generated_link_roles_against_request(mixed_preservation_fixtures, reviewed):
+    fixtures = mixed_preservation_fixtures
+    captured = _mixed_preservation_capture(fixtures, _mixed_sorted_request(fixtures, mode="actor_order"))
+    options = _reviewed_source_use_options(_reviewed_source_use_binding_fixture()) if reviewed else {}
+    original = _prepare_mixed_preservation(captured, **options)
+    before = deepcopy(captured)
+    string = owner._counted_string
+
+    # The variables are x and y. Swap only the shared label encoder's output
+    # for mixedArgumentRoles and the independently reified source value.
+    def swapped_string(value):
+        return string({"actor": "recipient", "recipient": "actor"}.get(value, value))
+
+    with patch.object(owner, "_counted_string", swapped_string):
+        with pytest.raises(ValueError, match="ordered roles differ from original request"):
+            _prepare_mixed_preservation(captured, **options)
+    assert captured == before
+    assert _validate_mixed_preservation(captured, original, **options) == original
 
 
 def test_mixed_preservation_role_only_change_keeps_same_renderer_but_distinct_subject(mixed_preservation_base,

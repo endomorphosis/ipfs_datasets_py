@@ -253,8 +253,15 @@ def _predicted_source_copy_reason(predicted_ir, original_source, *, quoted):
             return "complete_original_source_across_predicted_qualifiers"
         # Quoted prose emits the core literals before the qualifier lists.
         literal_text = " ".join((*core, qualifier_text))
-        if source in " ".join(literal_text.split()):
-            return "complete_original_source_across_predicted_slots"
+    else:
+        # The canonical grammar joins these slots without a connective.
+        # Respect the realizer's literal underscores inside quoted labels.
+        from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import _readable_atom
+
+        adjacent = (rule["action"], rule["object"], *rule["temporal"][:1])
+        literal_text = " ".join(_readable_atom(atom) for atom in adjacent)
+    if source in " ".join(literal_text.split()):
+        return "complete_original_source_across_predicted_slots"
     return None
 
 
@@ -540,9 +547,9 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     when the returned bytes match the source. The built-in renderer is deterministic and has
     no learned prose head. Built-in rendering refuses when one predicted atom
     carries the complete original multiword source across whitespace changes or
-    the default renderer's underscore separators. The quoted renderer also
-    refuses when its ordered literal slots reconstruct the complete source
-    after collapsing whitespace. Forward scoring retains both
+    the default renderer's underscore separators. The same guard covers
+    adjacent canonical action, object and first temporal surfaces, and the
+    quoted renderer's ordered literal slots. Forward scoring retains both
     kinds of predictions. Missing/duplicate/invalid outputs receive zero credit
     in all selected-row accuracy denominators, with coverage recorded separately.
     Completed candidates must match their retained lexical tokens and have no
@@ -707,14 +714,13 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
                 predicted = _copy(actual["candidate_ir"])
                 result.update(outcome="decoded", candidate_ir_sha256=_digest(predicted),
                               **_ir_agreement(predicted, expected["target"]))
-                copy_reason = (_predicted_source_copy_reason(
-                    predicted, expected["source_text"], quoted=rendering_profile is not None)
-                    if render_canonical and renderer is None else None)
-                if copy_reason is not None:
-                    result["rendering"].update(status="refused", reason=copy_reason)
-                elif render_canonical:
+                if render_canonical:
                     try:
-                        rendered = _copy(render(_copy(predicted), "legal-original-text-roundtrip"))
+                        copy_reason = (_predicted_source_copy_reason(
+                            predicted, expected["source_text"], quoted=rendering_profile is not None)
+                            if renderer is None else None)
+                        rendered = ({"status": "refused", "text": None, "reason": copy_reason}
+                            if copy_reason is not None else _copy(render(_copy(predicted), "legal-original-text-roundtrip")))
                         _require(type(rendered) is dict and set(rendered) == {"status", "text", "reason"}
                             and rendered["status"] in ("rendered", "refused"), "closed renderer result required")
                         if rendered["status"] == "refused":

@@ -732,6 +732,11 @@ def _lean_list(values):
     return "[" + ", ".join(_string(value) for value in values) + "]"
 
 
+def _requested_role_literals(request):
+    """Read validated ASCII names and ordered labels independently of the witness encoders."""
+    return [(json.dumps(row["symbol"]), json.dumps(row["roles"])) for row in request["argument_roles"]]
+
+
 _SORTED_TEMPORAL_WITNESS = {"X": "next", "□": "always", "◊": "eventually"}
 _SORTED_BINARY_TEMPORAL_WITNESS = {"U": "until", "W": "weakUntil", "S": "since", "R": "release"}
 
@@ -1150,8 +1155,13 @@ def prepare_relational_ast_preservation(report, request_raw: bytes, *,
     imports = {modules[0]: [], modules[1]: [modules[0]], instance: [modules[1]], RELATIONAL_PROJECT_ROOT: [instance]}
     names = ["native_value_exact", "native_ast_closed", "denotation_matches_native",
              "typed_source_lowering_exact", "role_denotation_matches_native"]
-    role_lookup = "\n".join("  if name = " + _string(name) + " then " + _lean_list(roles[name]) + " else"
-                            for name in sorted(roles)) + "\n  []"
+    # Anchor the lowering lookup in the request, separate from the mutable
+    # predicate table used to construct the typed source witness.
+    requested_roles = sorted(_requested_role_literals(request))
+    _need([(_string(name), _lean_list(roles[name])) for name in sorted(roles)] == requested_roles,
+          "relational ordered roles differ from original request")
+    role_lookup = "\n".join("  if name = " + name + " then " + labels + " else"
+                            for name, labels in requested_roles) + "\n  []"
     body = (fragment["lean_body"]
         + "\n\ndef actualNativeValue : NativeValue := " + actual
         + "\ndef typedNativeAst : RelationalFOL := " + typed
@@ -2663,7 +2673,8 @@ def _mixed_pins(owners, relational, transport, checked, pin_profile):
 
 
 def _mixed_callback_state(relational, transport, owners):
-    functions = (_reviewed_source_use_identity, _mixed_identity, _mixed_sort, _mixed_source_witness, _mixed_pins,
+    functions = (_reviewed_source_use_identity, _requested_role_literals,
+        _mixed_identity, _mixed_sort, _mixed_source_witness, _mixed_pins,
         _mixed_callback_state, prepare_mixed_relational_ast_preservation,
         validate_mixed_relational_ast_preservation, _counted_json_value, _counted_string,
         preparation_sha256, _owners, _pins, _wire, _parse, _sha, _pin, _keys, _name,
@@ -2782,6 +2793,11 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
           and witness["count"] == checked["counts"]["nodes"]
           and witness["extension_count"] == checked["counts"]["extension_payloads"],
           "complete independent mixed witness/count replay differs")
+    # The typed witness and the reified JSON both use _counted_string.
+    # Check their role labels against the request in its original row order.
+    requested_roles = "[" + ", ".join("⟨" + name + ", " + labels + "⟩"
+        for name, labels in _requested_role_literals(request)) + "]"
+    _need(witness["roles"] == requested_roles, "mixed ordered roles differ from original request")
     expression = checked["typed_expression"]
     source_value = _counted_json_value({"typed_expression": expression,
                                       "argument_roles": checked["argument_roles"]})

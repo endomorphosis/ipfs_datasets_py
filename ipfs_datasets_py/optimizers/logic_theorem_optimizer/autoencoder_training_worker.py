@@ -2799,8 +2799,8 @@ def _execute_training_job(spec: TrainingJobSpec, *, trainer: Callable[..., Mappi
                 raise TrainingJobValidationError("SmolLM2 CUDA training requires its selected GPU UUID")
             reviewed_runtime.execution_guard()
         elif reviewed_runtime is not None and (
-                (type(backend) is TorchReviewedDecoderBackend and backend._requires_smollm2_cuda())
-                or _is_smollm2_configuration(getattr(getattr(backend, "model", None), "config", None))
+                (backend._requires_smollm2_cuda() if type(backend) is TorchReviewedDecoderBackend
+                 else _is_smollm2_configuration(getattr(getattr(backend, "model", None), "config", None)))
                 or any(asset.sha256 == _REVIEWED_SMOLLM2_135M_CONFIG_SHA256 for asset in spec.backend_artifacts)):
             # Custom wrappers and generic Llama loaders can expose the same model.
             raise TrainingJobValidationError("SmolLM2 training requires its managed CUDA profile")
@@ -3624,27 +3624,34 @@ def _admit_reviewed_smollm2_cuda_device(torch, budget, expected_uuid):
 
 
 def _is_smollm2_configuration(config):
-    if getattr(config, "model_type", None) != "llama":
-        return False
-    name = getattr(config, "name_or_path", "")
-    if isinstance(name, str) and re.fullmatch(
-            r"smollm2-(?:135m|360m|1\.7b)(?:-instruct)?", name.rstrip("/").rsplit("/", 1)[-1], re.IGNORECASE):
+    """Recognize both the live model and the configuration bound to its checkpoint."""
+    def matches(get):
+        if get("model_type") != "llama":
+            return False
+        for key in ("name_or_path", "_name_or_path"):
+            name = get(key)
+            if isinstance(name, str) and re.fullmatch(
+                    r"smollm2-(?:135m|360m|1\.7b)(?:-instruct)?", name.rstrip("/").rsplit("/", 1)[-1], re.IGNORECASE):
+                return True
+        # The published dimensions survive reserialization and relocation
+        # even when Transformers has no original model ID.
+        dimensions = (get("hidden_size"), get("intermediate_size"), get("num_hidden_layers"),
+                      get("num_attention_heads"), get("num_key_value_heads"), get("vocab_size"))
+        return dimensions in (
+            (576, 1536, 30, 9, 3, 49152),
+            (960, 2560, 32, 15, 5, 49152),
+            (2048, 8192, 24, 32, 32, 49152),
+        )
+
+    if matches(lambda key: getattr(config, key, None)):
         return True
-    # These published Llama dimensions survive config reserialization and
-    # relocation, even when Transformers has no original model ID.
-    dimensions = (
-        getattr(config, "hidden_size", None),
-        getattr(config, "intermediate_size", None),
-        getattr(config, "num_hidden_layers", None),
-        getattr(config, "num_attention_heads", None),
-        getattr(config, "num_key_value_heads", None),
-        getattr(config, "vocab_size", None),
-    )
-    return dimensions in (
-        (576, 1536, 30, 9, 3, 49152),
-        (960, 2560, 32, 15, 5, 49152),
-        (2048, 8192, 24, 32, 32, 49152),
-    )
+    # Injected configurations need only expose is_encoder_decoder and
+    # to_dict(). Wrappers can also expose the serialized mapping directly.
+    if isinstance(config, Mapping) and matches(config.get):
+        return True
+    serialize = getattr(config, "to_dict", None)
+    saved = serialize() if callable(serialize) else None
+    return isinstance(saved, Mapping) and matches(saved.get)
 
 
 class TorchReviewedDecoderBackend:

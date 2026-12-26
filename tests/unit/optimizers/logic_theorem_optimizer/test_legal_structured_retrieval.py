@@ -2720,6 +2720,52 @@ def _check_reviewed_producer_train_annotation(
         assert calls == []
 
 
+@pytest.mark.parametrize("variant", [
+    "canonical", "alpha-in-note", "nested-json", "after-incomplete", "incomplete", "reordered-action", "train",
+])
+def test_reviewed_producer_screens_recoverable_relational_prose(monkeypatch, variant):
+    import json
+
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_relational
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
+        ALPHA_RELATIONAL_PROSE_PROFILE, RELATIONAL_PROSE_PROFILE, decompile_relational,
+    )
+    from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    _, original, populations, _, _ = evaluation._rich_v3_heldout_case()
+    reference = original["rows"][2]["canonical_ir"]
+    example = populations["train"][2]["canonical_ir"] if variant == "train" else reference
+    expression = copy.deepcopy(example["typed_expression"])
+    if variant == "reordered-action":
+        del expression["content_digest"]
+        clause = expression["root"]
+        while clause["kind"] == "forall":
+            clause = clause["arguments"][0]
+        args = clause["arguments"][1]["extension"]["children"][0]["arguments"]
+        assert args[0]["sort"] == args[1]["sort"]
+        args[0], args[1] = args[1], args[0]
+    profile = ALPHA_RELATIONAL_PROSE_PROFILE if variant == "alpha-in-note" else RELATIONAL_PROSE_PROFILE
+    prose = decompile_relational(TypedExpression.from_dict(expression),
+                                argument_roles=example["argument_roles"], profile=profile)
+    decoded, roles = compile_relational(prose, profile=RELATIONAL_PROSE_PROFILE)
+    distinct = variant in ("reordered-action", "train")
+    assert alpha_equivalent(decoded.root, TypedExpression.from_dict(reference["typed_expression"]).root) is not distinct
+    assert roles == sorted(example["argument_roles"], key=lambda row: row["symbol"])
+    annotation = prose
+    if variant == "alpha-in-note":
+        annotation = "Example from the clerk:\n" + prose + "\nEnd of note."
+    elif variant == "nested-json":
+        annotation = json.dumps({"note": prose})
+    elif variant in ("incomplete", "after-incomplete"):
+        annotation = prose.split("\nRule: ")[0]
+        assert compile_relational(annotation, profile=profile) is None
+        if variant == "after-incomplete":
+            annotation += "\nAnother example:\n" + prose
+    _check_reviewed_producer_train_annotation(monkeypatch, annotation, unrelated=distinct or variant == "incomplete")
+
+
 @pytest.mark.parametrize("locator, field", [
     ("canonical-heldout", "source_version_cid"),
     ("alternate-heldout", "source_version_cid"),

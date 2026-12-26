@@ -1,5 +1,44 @@
 # Current handoff
 
+### Keep the requested roles and the actual decoding context through replay
+
+On 2026-12-26 the combined local suites passed **2,657 distinct tests**.
+The checks covered 351 observed project paths. They include
+235 structured retrieval cases, 471 joint retrieval and mask checks,
+98 selected worker checks and all 58 mixed replay cases. The second
+import path for 193 feedback checks adds no cases to the total.
+
+- LIR-07 and LIR-14 now compare witness roles with the requested roles.
+  Relational reconstruction retains the original render through inversion.
+  Four tests reproduced source copying across adjacent fields. The
+  built-in scorer now refuses those renderings and preserves the forward
+  result. All 348 round-trip tests passed.
+  [Lean 4.34.1 evidence](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b2d308b5f32714529b711ea109efa48d24d15096/experiments/20261226-native-lean-preservation-whole-norm-870b1a28-v1)
+  separates the full 46-case run from the earlier incomplete run.
+  Of 49 builds, 14 were expected refusals. The successful receipts report
+  198 empty axiom lists across 193 distinct theorem names. The two
+  whole-norm checks each cover 30 obligations under authored assumptions.
+  Both candidate §7214 readings remain unselected.
+- LIR-17 and LIR-20 bind saved objective masks to their ordered evidence
+  and avoid overflow in representable means. The rich context rejects
+  four reproduced disclosures of a held-out expression in controlled
+  prose. Ordinary paraphrases still require independent review.
+- LIR-18 and LIR-19 separate mixed replay by the actual decoder input,
+  including token boundaries. The worker enforces CUDA for recognized
+  injected SmolLM2 configurations. Eight CPU fixture cases previously
+  reached the training boundary. No SmolLM2 training ran.
+- LIR-22 requires fresh v11 feedback. Tests on v10 reproduced 37 invalid
+  new positive records and one stale cache hit. The v11 tests refused all
+  38 and kept 11 positive controls. Retain the old records for inspection.
+
+The first Lean caller changed runner identity and failed after 44 passes.
+The next observer blocked source setup before any test ran. The successful
+caller observed the original runner. Two worker fixture imports also failed
+in narrower checkouts before their dependencies were included. The checks
+leave real legal review, generalization and training eligibility open.
+Refresh changed source pins before a managed run. Reuse only the checkpoint
+and configuration combinations accepted by the historical reader.
+
 ### Compare bounded stopping repairs with their unedited parents
 
 [LIR-19, LIR-21 and LIR-23](guides/uscode_source_coordinates.md#replay-the-stopping-repairs)

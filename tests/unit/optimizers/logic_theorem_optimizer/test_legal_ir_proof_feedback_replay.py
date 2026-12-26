@@ -961,10 +961,13 @@ def test_mutated_executor_authority_is_rechecked_before_cache_or_feedback(tmp_pa
                                             "strict-proof-boolean-authority-v5",
                                             "strict-proof-boolean-authority-v6",
                                             "strict-proof-boolean-authority-v7",
-                                            "strict-proof-boolean-authority-v8"],
+                                            "strict-proof-boolean-authority-v8",
+                                            "strict-proof-boolean-authority-v9",
+                                            "strict-proof-boolean-authority-v10"],
                          ids=["pre-strict", "v2-flattened-aliases", "v3-unbound-route",
                               "v4-unchecked-wrapper", "v5-unbound-receipts",
-                              "v6-unbound-premises", "v7-unbound-premises", "v8-legacy-wrapper"])
+                              "v6-unbound-premises", "v7-unbound-premises", "v8-legacy-wrapper",
+                              "v9-unbound-translation", "v10-unbound-translation"])
 def test_legacy_cache_cannot_supply_current_training_feedback(tmp_path, legacy_profile):
     # The historical positive envelope cannot recover omitted authority evidence.
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
@@ -1004,7 +1007,11 @@ def test_legacy_cache_cannot_supply_current_training_feedback(tmp_path, legacy_p
     }, "historical-hammer-execution")
     legacy_context = replace(
         coordinator._context(candidate, legacy_key),
-        execution_fingerprint=legacy_fingerprint,
+        execution_fingerprint=(
+            owner.replay_content_digest({"execution_key": legacy_key, "policy": legacy_fingerprint})
+            if legacy_profile in {"strict-proof-boolean-authority-v9", "strict-proof-boolean-authority-v10"}
+            else legacy_fingerprint
+        ),
     )
     # Every field is now an ordinary boolean, exactly as after old coercion.
     coordinator.cache.put(legacy_key, _fresh(candidate, legacy_context))
@@ -1966,6 +1973,196 @@ def test_cache_resealing_cannot_move_a_result_to_other_assumptions(tmp_path):
     report = replay.run([cycles])
     assert report.outcomes[0].failure_class is ReplayFailureClass.STALE_RECEIPT
     assert not report.feedback_replay.records
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["route", "wrapped-route"])
+@pytest.mark.parametrize("change", [
+    "none", "missing-format", "failed-format", "mislabeled-format",
+    "other-reconstruction", "other-winner", "timed-out", "disproved", "empty-input", "foreign-premise",
+    "missing-input",
+])
+def test_replay_requires_the_proving_backends_own_translation(tmp_path, wrapped, change):
+    _, inventory = _inventory(tmp_path)
+
+    def executor(candidate, context):
+        route = _fixture_verified_route(candidate)
+        result = route.hammer_result
+        # An unrelated translation may fail without invalidating a good proof.
+        result.translations["tptp"] = HammerTranslation("tptp", "", [], [], success=False)
+        wrapper = ReplayExecutorResult.from_route_result(route, candidate=candidate, context=context)
+        [winner] = result.backend_results
+        if change == "missing-format":
+            winner.translation_format = "absent"
+        elif change == "failed-format":
+            winner.translation_format = "tptp"
+        elif change == "mislabeled-format":
+            result.translations["smt-lib"].target_format = "tptp"
+        elif change in {"empty-input", "missing-input"}:
+            result.translations["smt-lib"].problem = "  " if change == "empty-input" else None
+        elif change == "foreign-premise":
+            from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerPremise
+
+            result.translations["smt-lib"].selected_premises = [HammerPremise("other", "fee_ok")]
+        elif change == "other-reconstruction":
+            result.reconstruction.backend = "other"
+        elif change == "other-winner":
+            result.metadata["winner_backend"] = "other"
+        elif change == "timed-out":
+            winner.timed_out = True
+        elif change == "disproved":
+            winner.status = HammerBackendStatus.DISPROVED
+        return wrapper if wrapped else route
+
+    replay = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state", policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    for repeated in (False, True):
+        report = replay.run(inventory)
+        [outcome] = report.outcomes
+        valid = change == "none"
+        assert outcome.trusted_feedback_emitted is valid
+        assert outcome.cache_hit is (valid and repeated)
+        assert len(report.feedback_replay.records) == int(valid)
+        if not valid:
+            assert outcome.failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+            assert not replay.cache.path_for(outcome.execution_key).exists()
+
+
+@pytest.mark.parametrize("missing, expected", [
+    ("winner", ReplayFailureClass.PROOF_NOT_PROVED),
+    ("translation", ReplayFailureClass.UNSUPPORTED_TRANSLATION),
+])
+def test_replay_classifies_absent_proof_or_translation(tmp_path, missing, expected):
+    _, inventory = _inventory(tmp_path)
+
+    def executor(candidate, context):
+        route = _fixture_verified_route(candidate)
+        if missing == "winner":
+            route.hammer_result.backend_results.clear()
+        else:
+            route.hammer_result.translations.clear()
+        return route
+
+    replay = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state", policy=_policy(trusted_root_ids=("lean-kernel-current",)),
+    )
+    for repeated in (False, True):
+        report = replay.run(inventory)
+        [outcome] = report.outcomes
+        assert outcome.failure_class is expected
+        assert outcome.cache_hit is repeated
+        assert not outcome.trusted_feedback_emitted
+        assert not report.feedback_replay.records
+
+
+@pytest.mark.parametrize("change", [
+    "matching", "sibling", "failed", "not-translated", "malformed", "untrusted", "disproved",
+    "aggregate-only", "missing", "flat-missing",
+])
+def test_mapped_replay_checks_hammer_receipt_before_flattening(tmp_path, change):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
+        reconstruction_receipt_from_hammer_result,
+    )
+
+    _, inventory = _inventory(tmp_path)
+    sibling_path = tmp_path / "sibling.json"
+    _write_cycle(sibling_path, [_obligation("sibling", "Agency may withhold notice")])
+    [sibling] = load_historical_hammer_obligations([sibling_path]).obligations
+
+    def executor(candidate, context):
+        values = _fresh(candidate, context).to_cache_dict()
+        if change == "flat-missing":
+            del values["translation_status"]
+            return values
+        routed = _fixture_verified_route(sibling if change == "sibling" else candidate)
+        receipt = reconstruction_receipt_from_hammer_result(
+            routed.hammer_result, trusted_requires_reconstruction=True,
+        ).to_dict()
+        del values["reconstruction_receipt_id"]
+        if change == "failed":
+            receipt["translation_failed"] = True
+        elif change == "not-translated":
+            receipt["translation_succeeded"] = False
+        elif change == "malformed":
+            receipt["translation_failed"] = "false"
+        elif change == "untrusted":
+            receipt["trust_status"] = "untrusted"
+        elif change == "disproved":
+            receipt["backend_statuses"]["z3"] = "disproved"
+        elif change in ("aggregate-only", "missing"):
+            # An aggregate translation success cannot identify the winner's format.
+            del values["translation_status"]
+            if change == "missing":
+                del receipt["translation_succeeded"]
+        values["reconstruction_receipt"] = receipt
+        return values
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    for repeated in (False, True):
+        report = replay.run(inventory)
+        [outcome] = report.outcomes
+        valid = change == "matching"
+        assert outcome.trusted_feedback_emitted is valid
+        assert len(report.feedback_replay.records) == int(valid)
+        if change in ("aggregate-only", "missing", "flat-missing"):
+            assert outcome.failure_class is ReplayFailureClass.UNSUPPORTED_TRANSLATION
+            assert outcome.cache_hit is repeated
+        else:
+            assert outcome.cache_hit is (valid and repeated)
+            if not valid:
+                assert not replay.cache.path_for(outcome.execution_key).exists()
+
+
+@pytest.mark.parametrize("placement", ["conflict", "secondary-only", "agrees"])
+@pytest.mark.parametrize("section, field, stale", [
+    ("proof_receipt", "translation_status", "superseded"),
+    ("proof", "obligation_content_address", "historical-hammer-obligation-" + "0" * 64),
+    ("proof_receipt", "versions_fingerprint", _versions("compiler-prior").fingerprint),
+    ("reconstruction", "execution_fingerprint", "0" * 64),
+    ("proof", "compiler_schema_version", "compiler-prior"),
+    ("proof_receipt", "trusted", False),
+    ("reconstruction", "backend", "other"),
+    ("proof", "trust_root_id", "revoked"),
+])
+def test_detached_proof_cannot_override_or_supply_replay_authority(tmp_path, section, field, stale, placement):
+    _, inventory = _inventory(tmp_path)
+
+    def executor(candidate, context):
+        values = _fresh(candidate, context).to_cache_dict()
+        values[section] = {field: stale if placement == "conflict" else values[field]}
+        if placement == "secondary-only":
+            del values[field]
+        return values
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    report = replay.run(inventory)
+    [outcome] = report.outcomes
+    assert outcome.trusted_feedback_emitted is (placement == "agrees")
+    assert len(report.feedback_replay.records) == int(placement == "agrees")
+    if placement == "conflict":
+        assert not replay.cache.path_for(outcome.execution_key).exists()
+
+
+@pytest.mark.parametrize("backend", [None, "", "unknown"])
+def test_replay_needs_an_identifiable_proving_backend(tmp_path, backend):
+    _, inventory = _inventory(tmp_path)
+
+    def executor(candidate, context):
+        values = _fresh(candidate, context).to_cache_dict()
+        if backend is None:
+            del values["backend"]
+        else:
+            values["backend"] = backend
+        return values
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    for repeated in (False, True):
+        report = replay.run(inventory)
+        [outcome] = report.outcomes
+        assert not outcome.trusted_feedback_emitted
+        assert not report.feedback_replay.records
+        assert outcome.failure_class is ReplayFailureClass.PROOF_NOT_PROVED
+        assert outcome.cache_hit is repeated
 
 
 @pytest.mark.parametrize("case", [

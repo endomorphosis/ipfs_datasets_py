@@ -920,11 +920,28 @@ equality checks the expanded expression and its role table. This allowance
 for unused declarations applies only to the expanded side. A fresh input
 formula must continue to account for its declarations.
 
+Compare the ordered roles of the Object witness and each mixed link
+against the request even when the generated report is self-consistent.
+For a [relational prose round trip](../legal_relational_reconstruction_v1.py),
+freeze both role tables before invoking the renderer. Compare the text
+sent to the inverse with the rendering of the recovered term. Regenerating
+both sides after the inverse could hide a change to the first rendering.
+The [round-trip scorer](../../formalization/autoencoder/ir_legal_text_roundtrip.py)
+also checks whether adjacent rendered action, object and temporal fields
+would copy the entire source. Refuse that rendering and preserve the
+separate forward prediction. This check covers the built-in grammar.
+
 The reviewed retrieval filter traverses the supplied context including
 JSON in text. For a matching expression identifier it also checks the
 typed reader's content digest so that an ignored annotation cannot hide
 a held-out reference. This is an exact-target test. Independent split and
 legal dependency checks remain necessary.
+The [structured retrieval reader](../../../optimizers/logic_theorem_optimizer/legal_structured_retrieval.py)
+also checks complete controlled TDFOL renderings in supplied strings.
+It uses the existing relational compiler to identify a recoverable target,
+including a renamed bound variable. Shared declarations alone do not
+establish a match. Arbitrary natural-language paraphrases remain outside
+this check.
 
 ## Recheck source and trust without copying the replay
 
@@ -1080,6 +1097,28 @@ adding a permitted negative cannot make the loss negative. Either
 sign of zero is valid. A zero-step baseline has an empty loss list.
 The evaluator recomputes rankings from the saved parameters. It cannot
 establish the optimizer trajectory from these values.
+
+Before using a reviewed grid, [joint retrieval](../../../optimizers/logic_theorem_optimizer/legal_joint_retrieval.py)
+checks the ordered endpoints, vector digests and positive and permitted
+negative cells against the saved relation witnesses. Unknown pairs stay
+outside the loss. The reduction scales large finite gaps before averaging
+when their sum would overflow. Previous weights retain their original
+producer pins. A successful historical read grants no permission to fit.
+
+[Mixed span replay](../../../optimizers/logic_theorem_optimizer/legal_span_mixed_replay.py)
+compares what the decoder actually receives. With the latent input
+disabled, identical token byte sequences, including token boundaries,
+cannot appear in both training and tuning. Within a split their supervised
+labels must agree. Earlier examples without trigger supervision can
+coexist with compatible new examples that add trigger labels. Old
+checkpoints still require the implementation recorded when they were made.
+
+The [training worker](../../../optimizers/logic_theorem_optimizer/autoencoder_training_worker.py)
+checks injected SmolLM2 configurations on construction and restore. It
+recognizes the model identifier or known Llama dimensions in live
+attributes, mappings and serialized configuration. Training requires
+CUDA even when the wrapper omits the original model name. Refresh the
+worker source binding before requesting a managed run.
 
 In `evaluate_complete_norm_retrieval_rankings`, source identity must agree
 for each shared query. Match all supplied input, vector, split, sample and
@@ -1966,9 +2005,12 @@ and metadata. A translation can use only selected premises and the
 reconstruction can name only members of that selection. The router may
 still choose a subset or prove the goal without any premises.
 
-Profile `strict-proof-boolean-authority-v10` requires a fresh execution
-after v9 and older profiles. Earlier cache entries cannot establish the
-returned selection. Keep the original records. The cache preserves
+Profile `strict-proof-boolean-authority-v11` requires a fresh execution
+for v10 and earlier records. The winning backend must match the
+reconstruction and supply a successful, nonempty translation for the
+selected goal. A detached mapping must declare translation success
+explicitly. Conflicting proof, scope or trust claims disqualify the
+record from positive feedback. Keep the original records. The cache preserves
 explicit refusals and checks the complete stored shape. Attached routes
 require matching receipt IDs and premise families before storage. An
 independent trusted executor still supplies the proof evidence. The

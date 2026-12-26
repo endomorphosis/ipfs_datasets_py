@@ -91,10 +91,12 @@ def _span_indices(value, tokens, text, label):
 
 def _splits(training, tuning):
     parsed_splits, split_ids, split_sources = [], [], []
+    split_inputs = []
     for split_index, rows in enumerate((training, tuning)):
         _require(type(rows) in (list, tuple) and (len(rows) or split_index == 1)
                  and len(rows) <= span.MAX_EXAMPLES, "bounded annotated example sequence required")
         parsed, identifiers, sources = [], set(), set()
+        targets, triggers = {}, {}
         for row in rows:
             _require(type(row) is dict and set(row) == {
                 "id", "source_text", "canonical_ir", "trigger_span", "facet_spans", "domain", "trigger_supervised"},
@@ -136,13 +138,23 @@ def _splits(training, tuning):
                     occupied.update(positions)
                     spans.append(actual)
                     presence.append(True)
+            # With no latent vector, the nested byte IDs determine every input
+            # to span._batch, including token lengths. Raw spelling, offsets
+            # and domain cannot help the decoder distinguish two targets.
+            key = checkpoint_digest([token["byte_ids"] for token in tokens])
+            labels = {"modality": span.MODALITIES.index(rule["modality"]), "spans": spans, "presence": presence}
+            _require(targets.setdefault(key, labels) == labels, "conflicting labels for identical decoder input")
+            if supervised:
+                _require(triggers.setdefault(key, trigger) == trigger,
+                         "conflicting trigger labels for identical decoder input")
             parsed.append({"id": identifier, "domain": domain, "trigger_supervised": supervised,
-                "tokens": tokens, "latent": [], "trigger_span": trigger,
-                "labels": {"modality": span.MODALITIES.index(rule["modality"]), "spans": spans, "presence": presence}})
+                "tokens": tokens, "latent": [], "trigger_span": trigger, "labels": labels})
         parsed_splits.append(parsed)
         split_ids.append(identifiers)
         split_sources.append(sources)
+        split_inputs.append(set(targets))
     _require(not split_ids[0] & split_ids[1] and not split_sources[0] & split_sources[1], "training/tuning overlap")
+    _require(not split_inputs[0] & split_inputs[1], "training/tuning overlap in decoder input")
     for rows in parsed_splits[:1]:
         _require(all(sum(row["domain"] == domain for row in rows) >= 6 for domain in DOMAINS),
                  "at least six training rows per domain required")
