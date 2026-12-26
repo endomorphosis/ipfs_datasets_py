@@ -1106,7 +1106,8 @@ def _graph_signature(value: Any) -> frozenset[str]:
 def _temporal_window_signature(value: Any) -> frozenset[str]:
     windows: set[str] = set()
 
-    def visit(item: Any, key_hint: str = "") -> None:
+    def visit(item: Any, key_hint: str = "", *, context: str = "",
+              scope_tokens: Sequence[str] | None = None) -> None:
         if isinstance(item, Mapping):
             keys = {_normalize_token(key): child for key, child in item.items()}
             start = _date_like(
@@ -1127,16 +1128,28 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
                 keys.get("duration") or keys.get("within") or keys.get("window")
             )
             if start or end or duration:
-                windows.add("|".join((start or "", end or "", duration or "")))
+                observation = "|".join((start or "", end or "", duration or ""))
+                windows.add(observation)
+                if context == "window" and scope_tokens is not None:
+                    windows.add("rule-bound:" + _stable_hash([scope_tokens, observation]))
             for key, child in item.items():
-                visit(child, _normalize_token(key))
+                child_context = "rules" if context == "root" and key == "rules" else ""
+                child_scope = None
+                # Only direct rules[*].temporal_window owns a clause association.
+                # Metadata descendants retain diagnostics without becoming clauses.
+                if context == "rule" and key == "temporal_window" and isinstance(child, Mapping):
+                    child_context = "window"
+                    scope = {name: field for name, field in item.items()
+                             if _normalize_token(name) != "temporal_window"}
+                    child_scope = sorted(_structural_signature(scope))
+                visit(child, _normalize_token(key), context=child_context, scope_tokens=child_scope)
             return
         if isinstance(item, Sequence) and not isinstance(
             item,
             (str, bytes, bytearray),
         ):
             for child in item:
-                visit(child, key_hint)
+                visit(child, key_hint, context="rule" if context == "rules" else "")
             return
         if isinstance(item, str):
             if any(marker in key_hint for marker in ("time", "date", "window", "deadline")):
@@ -1150,7 +1163,7 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
             ):
                 windows.add(_duration_like(match.group(0)) or _normalize_text(match.group(0)))
 
-    visit(value)
+    visit(value, context="root")
     return frozenset(windows)
 
 
