@@ -187,3 +187,33 @@ def test_late_heartbeat_start_is_not_returned_as_productive_lease(tmp_path,monke
     assert actual._heartbeat_start_attempted is True and actual._heartbeat_start_returned is True
     assert caught.value.resource_admission_cleanup_pending is False
     assert current.active_leases()==[]
+
+
+def test_child_slot_check_and_admission_have_one_cleanup_identity(tmp_path):
+    current = scheduler(tmp_path)
+    before = current.state_path.read_bytes()
+    with current.lock_path.open("a+") as blocker:
+        fcntl.flock(blocker, fcntl.LOCK_EX)
+        now = time.monotonic()
+        with pytest.raises(sdk.ResourceAdmissionDeadlineError) as caught:
+            with sdk.resource_admission_deadline(
+                    work_deadline_monotonic=now + .05, native_deadline_monotonic=now + .15):
+                current.try_acquire("proof", memory_mb=1, child_process_slots=1)
+        error = caught.value
+        assert error.resource_admission_scheduler is current
+        assert error.resource_admission_waiter_id and error.resource_admission_cleanup_pending is True
+        assert error.resource_admission_granted_record is None
+        assert error.resource_admission_owned_lease is None
+    assert current.state_path.read_bytes() == before
+    assert current.active_leases() == [] and error.resource_admission_cleanup_pending is True
+
+
+def test_oversize_root_refuses_before_charging_or_enqueuing(tmp_path):
+    current = scheduler(tmp_path)
+    before = current.state_path.read_bytes()
+    now = time.monotonic()
+    with sdk.resource_admission_deadline(
+            work_deadline_monotonic=now + .5, native_deadline_monotonic=now + 1):
+        with pytest.raises(sdk.ResourceUnavailableError, match="exceeds configured process capacity"):
+            current.try_acquire("proof", child_process_slots=2)
+    assert current.state_path.read_bytes() == before

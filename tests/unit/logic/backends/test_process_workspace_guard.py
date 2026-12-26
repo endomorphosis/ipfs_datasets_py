@@ -38,8 +38,11 @@ def denied(*args, **kwargs):
 @pytest.fixture(autouse=True)
 def no_shared_owner_and_only_explicit_python_launches(monkeypatch):
     monkeypatch.setattr(admission, 'get_global_resource_scheduler', denied)
-    original = subprocess.Popen
-    def python_only(argv, *args, **kwargs):
+    # Owned process observations require the real Popen class. Check the
+    # arguments before it starts the child, keeping its identity unchanged.
+    original = subprocess.Popen.__init__
+
+    def python_only(self, argv, *args, **kwargs):
         command = list(argv)
         if '--' in command:
             separator = command.index('--')
@@ -48,9 +51,15 @@ def no_shared_owner_and_only_explicit_python_launches(monkeypatch):
         assert Path(command[0]).resolve() == Path(sys.executable).resolve(), command
         assert command[1] == '-c', command
         assert kwargs.get('shell') is False
-        return original(argv, *args, **kwargs)
-    monkeypatch.setattr(subprocess, 'Popen', denied)
-    monkeypatch.setitem(module.SubprocessExecutor.__init__.__kwdefaults__, 'popen', python_only)
+        return original(self, argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, '__init__', python_only)
+
+
+def test_workspace_fixture_still_refuses_unapproved_commands():
+    assert module.SubprocessExecutor()._popen is subprocess.Popen
+    with pytest.raises(AssertionError, match='-V'):
+        subprocess.Popen([sys.executable, '-V'], shell=False)
 
 
 @pytest.fixture

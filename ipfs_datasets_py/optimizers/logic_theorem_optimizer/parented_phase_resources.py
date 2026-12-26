@@ -270,20 +270,12 @@ class ParentedPhaseResourceReservation(DaemonResourceReservation):
 
     close = release
 
-    def __exit__(self, exc_type, exc, traceback):
-        if self._record is not None and self._record["status"] != "released":
-            try:
-                try:
-                    self._retain("context_failed" if exc_type else "explicit_release_required")
-                finally:
-                    if (self._lease is not None and not self._native_consumers()
-                            and not host._group_usage(self._child)["live_processes"]):
-                        self._lease.release()
-            except BaseException as cleanup:
-                self._cleanup_error = type(cleanup).__name__
-                if exc_type is None:
-                    raise
-        return False
+    def _native_work_stopped(self):
+        # The phase owns both the process group and native child leases.
+        # Inspect both under the original cleanup clock before giving up custody.
+        with self._admission_cleanup_scope():
+            return not self._native_consumers() and super()._native_work_stopped()
+
 
     def to_dict(self):
         result = super().to_dict()
