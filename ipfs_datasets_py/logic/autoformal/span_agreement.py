@@ -9,6 +9,7 @@ a training gate: a uniform prediction over nine families is always ln(9).
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Callable, Mapping, Sequence
 
 
@@ -89,6 +90,8 @@ def _checked_flags(row: Mapping[str, Any]) -> dict[str, Any]:
         item["agrees"] = False
     elif type(item.get("agrees", False)) is not bool:
         item.update(agrees=False, reason="invalid_census_flag")
+    elif item.get("agrees") is True and item.get("compiled", True) is not True:
+        item.update(agrees=False, reason="incomplete_compilation")
     elif item.get("agrees") is True and incomplete_census_compilation(item):
         item.update(agrees=False, reason="incomplete_compilation")
     elif item.get("agrees") is True:
@@ -508,42 +511,70 @@ def threshold_at_round(round_index: int) -> dict[str, float]:
     }
 
 
-def metric_misses(scores: Mapping[str, Any], threshold: Mapping[str, float]) -> list[str]:
-    """Names of measured scores that miss this round's gate. Unmeasured scores are not misses."""
+_SCORE_FIELDS = (
+    "cosine_similarity", "cosine_loss", "cross_entropy_loss", "reconstruction_loss",
+    "ir_compression_loss", "view_cross_entropy_loss",
+)
 
-    misses: list[str] = []
-    similarity = _loss(scores.get("cosine_similarity"))
-    reconstruction = _loss(scores.get("reconstruction_loss"))
-    cross_entropy = _loss(scores.get("cross_entropy_loss"))
-    if similarity is not None and similarity < float(threshold["cosine_similarity"]):
-        misses.append("cosine_similarity")
-    if reconstruction is not None and reconstruction > float(threshold["reconstruction_loss"]):
-        misses.append("reconstruction_loss")
-    if cross_entropy is not None and cross_entropy > float(threshold["cross_entropy_loss"]):
-        misses.append("cross_entropy_loss")
+
+def _number(value: Any) -> float | None:
+    if type(value) not in (int, float):
+        return None
+    try:
+        return float(value) if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def checked_scores(*observations: Mapping[str, Any]) -> tuple[dict[str, float | None], list[str]]:
+    """Keep unavailable scores null and mark contradictory or invalid measurements.
+
+    All observations must concern the same measurement. In particular, the
+    lexical agreement score is distinct from the codec's embedding cosine.
+    """
+    checked: dict[str, float | None] = {}
+    invalid: list[str] = []
+    for name in _SCORE_FIELDS:
+        values = [_number(row[name]) for row in observations if row.get(name) is not None]
+        lower = -1.0 if name == "cosine_similarity" else 0.0
+        upper = {"cosine_similarity": 1.0, "cosine_loss": 2.0}.get(name, math.inf)
+        if any(value is None or not lower <= value <= upper or value != values[0] for value in values):
+            invalid.append(name)
+            checked[name] = None
+        else:
+            checked[name] = values[0] if values else None
+    similarity, loss = checked["cosine_similarity"], checked["cosine_loss"]
+    if similarity is not None and loss is not None and not math.isclose(
+        similarity + loss, 1.0, rel_tol=0.0, abs_tol=1e-7,
+    ):
+        invalid.extend(["cosine_similarity", "cosine_loss"])
+        checked["cosine_similarity"] = checked["cosine_loss"] = None
+    elif similarity is None and loss is not None and "cosine_similarity" not in invalid:
+        checked["cosine_similarity"] = 1.0 - loss
+    return checked, invalid
+
+
+def metric_misses(scores: Mapping[str, Any], threshold: Mapping[str, float]) -> list[str]:
+    """List valid scores outside the gate. Invalid observations are a separate error."""
+    values, _ = checked_scores(scores)
+    misses = []
+    for name in ("cosine_similarity", "reconstruction_loss", "cross_entropy_loss"):
+        value = values[name]
+        if value is not None and (value < threshold[name] if name == "cosine_similarity" else value > threshold[name]):
+            misses.append(name)
     return misses
 
 
 def _scores_need_training(scores: Mapping[str, Any]) -> bool:
-    """True when cosine similarity, reconstruction, or IR compression misses its gate."""
-
-    similarity = _loss(scores.get("cosine_similarity"))
-    reconstruction = _loss(scores.get("reconstruction_loss"))
-    compression = _loss(scores.get("ir_compression_loss"))
+    """Only validated, measured scores may trigger a canary fit."""
+    similarity = scores.get("cosine_similarity")
+    reconstruction = scores.get("reconstruction_loss")
+    compression = scores.get("ir_compression_loss")
     return (
         (similarity is not None and similarity < MIN_COSINE_SIMILARITY)
         or (reconstruction is not None and reconstruction > MAX_RECONSTRUCTION_LOSS)
         or (compression is not None and compression > MAX_COMPRESSION_LOSS)
     )
-
-
-def _loss(value: Any) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 # Mean Laplace cross-entropy over round-trip tokens and formula atoms.
@@ -654,16 +685,35 @@ def _omitted_formulas(row: Mapping[str, Any], captured: Mapping[str, Any]) -> bo
     return False
 
 
+def _formula_observation(row: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]], bool]:
+    """Retain every well-formed slot for diagnostics and flag an incomplete capture."""
+    from .lake_probe import stored_formula_rule
+
+    repair = row.get("repair", {})
+    if not isinstance(repair, Mapping):
+        return [], False
+    captured = repair.get("autoencoder", {})
+    if not isinstance(captured, Mapping):
+        return [], False
+    raw = captured.get("formulas", ())
+    if not isinstance(raw, (list, tuple)):
+        return [], False
+    formulas = []
+    for formula in raw:
+        rule = stored_formula_rule(formula)
+        if rule and rule["modality"].strip() and rule["action"].strip():
+            formulas.append(formula)
+    return formulas, len(formulas) == len(raw)
+
+
 def result_alignment(row: Mapping[str, Any]) -> dict[str, Any]:
     """Mean cross-entropy of the round-trip text and the formula, divided by the check count."""
 
     import re
 
-    repair = dict(row.get("repair") or {})
-    autoencoder = dict(repair.get("autoencoder") or {})
-    decoded = measured_decode(autoencoder)
+    decoded = measured_decode(_captured_decoder(row))
     decompiled = str(row.get("decompiled") or "")
-    formulas = list(autoencoder.get("formulas") or [])
+    formulas, complete = _formula_observation(row)
     decoded_tokens = re.findall(r"[a-z0-9]+", decoded.lower())
     decompiled_tokens = re.findall(r"[a-z0-9]+", decompiled.lower())
     formula_tokens = _formula_measurements(formulas)
@@ -687,7 +737,7 @@ def result_alignment(row: Mapping[str, Any]) -> dict[str, Any]:
         "cosine_similarity": cosine,
         "cross_entropy_loss": cross_entropy,
         "formula_cross_entropy_loss": formula_loss,
-        "formula_matches": _formula_matches_text(formulas, decompiled),
+        "formula_matches": complete and _formula_matches_text(formulas, decompiled),
         "formalized": False,
         "measurements": measurements,
         "round_trip_cross_entropy_loss": round_trip_loss,
@@ -709,17 +759,14 @@ def _encoding_consensus(row: Mapping[str, Any], gap: str) -> str:
     ``unscored`` means the autoencoder emitted no formula.
     """
 
-    repair = dict(row.get("repair") or {})
-    formulas = list((repair.get("autoencoder") or {}).get("formulas") or [])
-    encoded = any(
-        str(item.get("predicate") or "").strip()
-        for item in formulas
-        if isinstance(item, Mapping)
-    )
-    decompiled = str(row.get("decompiled") or "").strip()
+    captured = _captured_decoder(row)
+    formulas, complete = _formula_observation(row)
+    encoded = bool(formulas) or not complete
+    _, invalid = checked_scores(row, captured)
     compiler_ok = (
-        (row.get("agrees") is True or row.get("compiled") is True)
-        and bool(decompiled)
+        row.get("agrees", row.get("compiled")) is True
+        and row.get("compiled", True) is True and row.get("skipped", False) is False
+        and isinstance(row.get("decompiled"), str) and bool(row["decompiled"].strip())
         and not incomplete_census_compilation(row)
     )
     alignment = result_alignment(row)
@@ -727,7 +774,7 @@ def _encoding_consensus(row: Mapping[str, Any], gap: str) -> str:
     matched = (
         compiler_ok
         and not gap
-        and not _omitted_formulas(row, repair.get("autoencoder") or {})
+        and complete and not invalid and not _omitted_formulas(row, captured)
         and alignment["formula_matches"]
         and float(alignment["cosine_similarity"]) >= MIN_COSINE_SIMILARITY
         and cross_entropy is not None
@@ -747,9 +794,8 @@ def consensus_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
     counts = {"agree": 0, "disagree": 0, "compiler_only": 0, "unscored": 0}
     for row in rows:
-        label = str((row.get("census") or {}).get("consensus") or encoding_consensus(row))
-        if label not in counts:
-            label = "unscored"
+        # The saved label is a report, not an input to the recount.
+        label = encoding_consensus(row)
         counts[label] += 1
     encoded = counts["agree"] + counts["disagree"]
     rate = (counts["agree"] / encoded) if encoded else None
@@ -776,55 +822,27 @@ def decide_span(row: Mapping[str, Any], *, lake_ok: bool | None = None) -> dict[
     captured = _captured_decoder(item)
     decoded = measured_decode(captured)
     gap = _checked_reconstruction(item, decoded)
-    cosine_loss = _loss(item.get("cosine_loss"))
-    if cosine_loss is None:
-        cosine_loss = _loss(captured.get("cosine_loss"))
-    similarity = _loss(item.get("cosine_similarity"))
-    if similarity is None:
-        similarity = _loss(captured.get("cosine_similarity"))
-    if similarity is None and cosine_loss is not None:
-        similarity = 1.0 - cosine_loss
-    reconstruction = _loss(item.get("reconstruction_loss"))
-    if reconstruction is None:
-        reconstruction = _loss(captured.get("reconstruction_loss"))
-    compression = _loss(item.get("ir_compression_loss"))
-    if compression is None:
-        compression = _loss(captured.get("ir_compression_loss"))
-    cross_entropy = _loss(item.get("cross_entropy_loss"))
-    if cross_entropy is None:
-        cross_entropy = _loss(captured.get("cross_entropy_loss"))
-    view_cross_entropy = _loss(item.get("view_cross_entropy_loss"))
-    if view_cross_entropy is None:
-        view_cross_entropy = _loss(captured.get("view_cross_entropy_loss"))
-    compiler_ok = item.get("agrees") is True and bool(str(item.get("decompiled") or "").strip())
-    losses_high = _scores_need_training(
-        {
-            "cosine_similarity": similarity,
-            "cross_entropy_loss": cross_entropy,
-            "ir_compression_loss": compression,
-            "reconstruction_loss": reconstruction,
-            "view_cross_entropy_loss": view_cross_entropy,
-        }
-    )
-    if _omitted_formulas(item, captured):
+    scores, invalid = checked_scores(item, captured)
+    compiler_ok = (item.get("agrees") is True and item.get("compiled", True) is True
+                   and isinstance(item.get("decompiled"), str) and bool(item["decompiled"].strip()))
+    losses_high = _scores_need_training(scores)
+    _, valid_capture = _formula_observation(item)
+    if not valid_capture or _omitted_formulas(item, captured):
         lake_ok = False
-    train = lake_ok is False or losses_high
+    train = valid_capture and not invalid and (lake_ok is False or losses_high)
     lake_accepts = True if lake_ok is None else lake_ok is True
     decoded_ok = bool(decoded.strip())
     if decoded_ok and len(decoded) > len(captured.get("decoded_text", "")):
         decoded_ok = float(result_alignment(item)["cosine_similarity"]) >= MIN_COSINE_SIMILARITY
-    agree = compiler_ok and decoded_ok and not gap and lake_accepts and not losses_high
+    agree = compiler_ok and decoded_ok and not gap and lake_accepts and not losses_high and not invalid
     census = {
         "admitted": False,
         "agree": agree,
         "consensus": _encoding_consensus(item, gap),
         "replication_gap": gap,
-        "cosine_loss": cosine_loss,
-        "cosine_similarity": similarity,
-        "cross_entropy_loss": cross_entropy,
-        "ir_compression_loss": compression,
-        "reconstruction_loss": reconstruction,
-        "view_cross_entropy_loss": view_cross_entropy,
+        **scores,
+        "invalid_scores": invalid,
+        "valid_capture": valid_capture,
         "formalized": False,
         "lake_ok": lake_ok,
         "train": train,
@@ -872,8 +890,8 @@ def _movement(before: Mapping[str, Any], after: Mapping[str, Any]) -> str:
     better = False
     worse = False
     for key, higher_is_better in checks:
-        left = _loss(before.get(key))
-        right = _loss(after.get(key))
+        left = before.get(key)
+        right = after.get(key)
         if left is None or right is None or abs(right - left) <= 1e-9:
             continue
         improved = right > left if higher_is_better else right < left
@@ -894,7 +912,11 @@ def split_train_holdout(
     holdout_fraction: float = 0.25,
     seed: int = 0,
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """Shuffle a draw. The holdout ids are never returned in the training list."""
+    """Keep equal text and duplicate IDs on one side of the local canary split.
+
+    This is a development sample. It cannot establish an independent source
+    split for the release, or authorize reading a reserve or final panel.
+    """
 
     import random
 
@@ -908,15 +930,22 @@ def split_train_holdout(
         if str(row.get("text") or row.get("source_text") or "").strip()
         and str(row.get("source_span_id") or "")
     ]
-    if len(usable) < 2:
-        raise ValueError("a train/holdout split needs at least two span texts")
-    shuffled = list(usable)
+    identities = {}
+    groups: dict[str, list[dict[str, str]]] = {}
+    for row in usable:
+        text = row["text"]
+        if identities.setdefault(row["source_span_id"], text) != text:
+            raise ValueError("conflicting text for the same span ID")
+        groups.setdefault(text, []).append(row)
+    if len(groups) < 2:
+        raise ValueError("a train/holdout split needs at least two distinct span texts")
+    shuffled = list(groups.values())
     random.Random(int(seed)).shuffle(shuffled)
     holdout_count = max(1, int(round(len(shuffled) * float(holdout_fraction))))
     if holdout_count >= len(shuffled):
         holdout_count = len(shuffled) // 2 or 1
-    holdout = shuffled[:holdout_count]
-    train = shuffled[holdout_count:]
+    holdout = [row for group in shuffled[:holdout_count] for row in group]
+    train = [row for group in shuffled[holdout_count:] for row in group]
     return holdout, train
 
 
@@ -985,10 +1014,11 @@ def annotate_compiled_batch(
                 break
             if (item.get("agrees") is True) != compiled:
                 continue
-            captured = (item.get("repair") or {}).get("autoencoder") or {}
-            if _omitted_formulas(item, captured):
+            captured = _captured_decoder(item)
+            formulas, complete = _formula_observation(item)
+            if not complete or _omitted_formulas(item, captured):
                 continue
-            source = stored_formula_source(captured.get("formulas") or [])
+            source = stored_formula_source(formulas)
             if not source:
                 outcomes[index] = False
                 continue
@@ -1046,7 +1076,7 @@ def train_until_canary_improves(
                 legal_ir_evaluate_provers=False,
                 use_sample_memory=False,
             )
-            cosine_loss = float(evaluation.cosine_loss)
+            cosine_loss = evaluation.cosine_loss
             from ipfs_datasets_py.logic.modal.codec import decode_modal_ir_text
             from ipfs_datasets_py.logic.modal.ir_symbol_catalog import ir_compression_loss
 
@@ -1060,14 +1090,13 @@ def train_until_canary_improves(
                 if getattr(sample, "modal_ir", None) is not None
             ]
             compression = (
-                sum(compression_values) / len(compression_values) if compression_values else 0.0
+                sum(compression_values) / len(compression_values) if compression_values else None
             )
             return {
                 "cosine_loss": cosine_loss,
-                "cosine_similarity": 1.0 - cosine_loss,
-                "cross_entropy_loss": float(evaluation.cross_entropy_loss),
+                "cross_entropy_loss": evaluation.cross_entropy_loss,
                 "ir_compression_loss": compression,
-                "reconstruction_loss": float(evaluation.reconstruction_loss),
+                "reconstruction_loss": evaluation.reconstruction_loss,
             }
 
         def fit(rate: float) -> None:
@@ -1081,38 +1110,51 @@ def train_until_canary_improves(
                 projection_max_update_families=len(TRAINING_BRIDGE_NAMES),
             )
 
-    before = measure()
-    improved = False
-    trained_rounds = 0
-    after = dict(before)
-    rate = schedule.rate
+    def observe(previous: Mapping[str, Any] | None = None):
+        raw = measure()
+        values, invalid = checked_scores(raw)
+        # A comparison can lose a metric but cannot gain credit by dropping it.
+        if previous is not None:
+            for key in _SCORE_FIELDS:
+                if previous.get(key) is not None and values[key] is None and key not in invalid:
+                    invalid.append(key)
+        return values, invalid
 
-    def _scored(scores: Mapping[str, Any], round_index: int, learning_rate: float, *, movement: str = "") -> dict[str, Any]:
-        threshold = threshold_at_round(round_index)
+    def scored(scores, invalid, index, rate, movement=""):
+        threshold = threshold_at_round(index)
         return {
             "below_threshold": metric_misses(scores, threshold),
-            "learning_rate": learning_rate,
+            "invalid_scores": list(invalid),
+            "learning_rate": rate,
             "movement": movement,
             "scores": dict(scores),
             "threshold": threshold,
         }
 
-    history = [_scored(before, 0, rate)]
-    if _scores_need_training(before):
-        for _ in range(max(1, int(rounds))):
+    before, invalid = observe()
+    improved = False
+    trained_rounds = 0
+    after = dict(before)
+    rate = schedule.rate
+    history = [scored(before, invalid, 0, rate)]
+    if not invalid and _scores_need_training(before):
+        for _ in range(max(0, int(rounds))):
             fit(rate)
             trained_rounds += 1
-            previous = dict(after)
-            after = measure()
-            movement = _movement(previous, after)
-            history.append(_scored(after, trained_rounds, rate, movement=movement))
-            improved = movement == "better" or (
-                movement != "worse"
-                and (
-                    float(after.get("cosine_similarity") or 0.0) > float(before.get("cosine_similarity") or 0.0)
-                    or float(after.get("reconstruction_loss") or 0.0) < float(before.get("reconstruction_loss") or 0.0)
-                    or float(after.get("cross_entropy_loss") or 0.0) < float(before.get("cross_entropy_loss") or 0.0)
-                )
+            previous = after
+            after, invalid = observe(previous)
+            movement = "invalid" if invalid else _movement(previous, after)
+            history.append(scored(after, invalid, trained_rounds, rate, movement))
+            if invalid:
+                improved = False
+                break
+            # Compare the final state with the original baseline. A bounce
+            # after a regression is not necessarily an improvement.
+            overall = _movement(before, after)
+            first = before["cross_entropy_loss"]
+            last = after["cross_entropy_loss"]
+            improved = overall == "better" or (
+                overall == "plateau" and first is not None and last is not None and last < first
             )
             if not _scores_need_training(after):
                 break
@@ -1120,7 +1162,7 @@ def train_until_canary_improves(
     holdout_ids = [row["source_span_id"] for row in holdout]
     train_ids = [row["source_span_id"] for row in train]
     weight_update = {"delta_count": 0, "uploaded": False, "admitted": False}
-    if model is not None and not hasattr(model, "fit_train"):
+    if trained_rounds and not invalid and model is not None and not hasattr(model, "fit_train"):
         try:
             from .autoencoder_weight_store import publish_model_update
 
@@ -1137,6 +1179,7 @@ def train_until_canary_improves(
         "below_threshold": metric_misses(after, final_threshold),
         "formalized": False,
         "history": history,
+        "invalid_scores": invalid,
         "holdout_ids": holdout_ids,
         "improved": improved,
         "learning_rates": list(schedule.history),

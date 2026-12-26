@@ -81,7 +81,8 @@ def _symbols(paths: list[str], needles: list[str]) -> list[str]:
 
 def _formulas(autoencoder: Mapping[str, Any]) -> list[dict[str, Any]]:
     rows = []
-    for item in list(autoencoder.get("formulas") or []):
+    raw = autoencoder.get("formulas", ())
+    for item in raw if isinstance(raw, (list, tuple)) else (None,):
         rule = stored_formula_rule(item)
         if not rule:
             # Keep an unrenderable slot so a later consumer cannot check a prefix.

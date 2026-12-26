@@ -315,14 +315,22 @@ def disagreement_reason(
         return "strict_roundtrip_failed"
     if projection.get("missing_families") or projection.get("lossy_families") or projection.get("errors"):
         return "capture_not_in_decompilation"
-    report = dict(autoencoder or {})
-    if report.get("ok") is False and int(report.get("legal_ir_target_count") or 0) <= 0:
+    from .span_agreement import _number
+
+    if autoencoder is not None and not isinstance(autoencoder, Mapping):
         return "inference_still_failing"
-    views = report.get("view_distribution") if isinstance(report.get("view_distribution"), Mapping) else {}
+    report = autoencoder or {}
+    count = report.get("legal_ir_target_count", 0)
+    if (type(count) is not int or count < 0 or type(report.get("ok", True)) is not bool
+            or (report.get("ok") is False and count == 0)):
+        return "inference_still_failing"
+    views = report.get("view_distribution", {})
+    if not isinstance(views, Mapping):
+        return "capture_not_in_decompilation"
     selected = [str(name) for name in projection.get("selected_families") or [] if str(name) in _VIEW_FOR_FAMILY]
     missing = [
         family for family in selected
-        if views and float(views.get(_VIEW_FOR_FAMILY[family]) or 0) <= 0
+        if "view_distribution" in report and (_number(views.get(_VIEW_FOR_FAMILY[family])) or 0) <= 0
     ]
     if missing or report.get("grammar_rejections"):
         return "capture_not_in_decompilation"
@@ -451,9 +459,7 @@ def census_autoencoder_span(
     qualifier. Agreement does not admit the sentence.
     """
 
-    from ipfs_datasets_py.logic.autoformal.span_agreement import metric_misses, threshold_at_round
-
-    from .span_agreement import compiler_rule_payload
+    from .span_agreement import checked_scores, compiler_rule_payload, metric_misses, threshold_at_round
 
     source = project_span_families(text, span_id)
     replica_text = str(autoencoder_output or "").strip()
@@ -461,8 +467,9 @@ def census_autoencoder_span(
     gap = replication_gap(source, replica)
     replicated = not gap
     threshold = threshold_at_round(round_index)
-    misses = metric_misses(scores, threshold)
-    if not replica_text or (misses and replicated):
+    checked, invalid = checked_scores(scores)
+    misses = metric_misses(checked, threshold)
+    if invalid or not replica_text or (misses and replicated):
         reason = "inference_still_failing"
     elif not replicated:
         # Both the compiler and the decompiler are in this scope, so a router
@@ -473,8 +480,9 @@ def census_autoencoder_span(
     capture = {
         "autoencoder_output": replica_text,
         "below_threshold": misses,
+        "invalid_scores": invalid,
         "holdout_scores": {
-            key: scores.get(key)
+            key: checked.get(key)
             for key in ("cosine_similarity", "cross_entropy_loss", "reconstruction_loss")
         },
         "replicated": replicated,
@@ -525,7 +533,11 @@ def supervisor_repair_goals(
 
     operative = [dict(row) for row in rows if not row.get("skipped")]
     repairs = [row for row in operative if row.get("reason") != "inference_still_failing" and row.get("agrees") is not True]
-    training = [row for row in operative if row.get("reason") == "inference_still_failing" or (row.get("capture") or {}).get("below_threshold")]
+    training = [
+        row for row in operative
+        if not (row.get("capture") or {}).get("invalid_scores")
+        and (row.get("reason") == "inference_still_failing" or (row.get("capture") or {}).get("below_threshold"))
+    ]
     packets = repair_packets(
         {"admitted": False, "agrees": False, "formalized": False, "rows": repairs},
         release_id=release_id,
