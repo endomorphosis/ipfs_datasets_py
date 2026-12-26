@@ -1061,6 +1061,7 @@ def render_dataset_card(
             "reports/lineage.json   # verbose lineage (not control plane)",
             "recovery/...          # quarantine config only",
             "uscode_parquet/...    # legacy compatibility config only",
+            "quarantine/...        # fenced legacy, descriptor-bound only",
             "```",
             "",
             "## Control plane vs verbose lineage",
@@ -1147,6 +1148,7 @@ class UscodeHFReleaseBuilder:
         dry_run: bool = True,
         output_dir: str | Path | None = None,
         legacy_files: Mapping[str, bytes] | None = None,
+        fenced_files: Mapping[str, bytes] | None = None,
         admission_summary: Mapping[str, Any] | None = None,
         preserve_existing: Sequence[str] | None = None,
     ) -> UscodeHuggingFaceRelease:
@@ -1165,6 +1167,11 @@ class UscodeHFReleaseBuilder:
         legacy_files:
             Optional ``relative_path → bytes`` for compatibility monoliths.
             Bound to the legacy config only; never the default config.
+        fenced_files:
+            Optional ``relative_path → bytes`` for pre-existing fenced files
+            (currently the ``quarantine/`` prefix) that additive packaging
+            preserves but no family builder produces. Descriptor-bound in the
+            manifest so no shipped file is unaccounted; never viewer-routed.
         admission_summary:
             Optional compact admission counters for ``reports/admission.json``.
         preserve_existing:
@@ -1201,6 +1208,7 @@ class UscodeHFReleaseBuilder:
 
         data_artifacts = self._build_data_artifacts(family_rows)
         legacy_artifacts = self._build_legacy_artifacts(legacy_files or {})
+        fenced_artifacts = self._build_fenced_artifacts(fenced_files or {})
         has_recovery = any(
             item.family == "recovery" for item in data_artifacts
         )
@@ -1218,6 +1226,7 @@ class UscodeHFReleaseBuilder:
         reports = self._build_reports(
             data_artifacts=data_artifacts,
             legacy_artifacts=legacy_artifacts,
+            fenced_artifacts=fenced_artifacts,
             family_rows=family_rows,
             admission_summary=admission_summary or {},
             build_config_cid=build_config_cid,
@@ -1281,7 +1290,9 @@ class UscodeHFReleaseBuilder:
             infos_artifact,
             *reports,
         )
-        all_pre = tuple(data_artifacts) + tuple(legacy_artifacts) + support_pre_manifest
+        all_pre = (
+            tuple(data_artifacts) + tuple(legacy_artifacts) + tuple(fenced_artifacts) + support_pre_manifest
+        )
 
         release_root_cid = _compute_release_root_cid(
             dataset_id=self.dataset_id,
@@ -1374,6 +1385,7 @@ class UscodeHFReleaseBuilder:
         final_artifacts = (
             *data_artifacts,
             *legacy_artifacts,
+            *fenced_artifacts,
             *support_pre_manifest,
             metadata_artifact,
             manifest_artifact,
@@ -1525,11 +1537,44 @@ class UscodeHFReleaseBuilder:
             )
         return tuple(artifacts)
 
+    def _build_fenced_artifacts(
+        self, fenced_files: Mapping[str, bytes]
+    ) -> tuple[ReleaseArtifact, ...]:
+        artifacts: list[ReleaseArtifact] = []
+        for relative, content in sorted(fenced_files.items()):
+            path = normalize_relative_artifact_path(relative)
+            if not path.startswith("quarantine/"):
+                raise UscodeHFReleaseSafetyError(
+                    f"fenced files must live under quarantine/: {path!r}"
+                )
+            if not isinstance(content, (bytes, bytearray)):
+                raise UscodeHFReleaseError(
+                    f"fenced file content must be bytes: {path}"
+                )
+            media = (
+                PARQUET_MEDIA_TYPE
+                if path.endswith(".parquet")
+                else JSON_MEDIA_TYPE
+            )
+            artifacts.append(
+                ReleaseArtifact(
+                    relative_path=path,
+                    content=bytes(content),
+                    media_type=media,
+                    family="receipt",
+                    row_count=0,
+                    config_name=LEGACY_CONFIG_NAME,
+                    schema_id="uscode-fenced-quarantine/v1",
+                )
+            )
+        return tuple(artifacts)
+
     def _build_reports(
         self,
         *,
         data_artifacts: Sequence[ReleaseArtifact],
         legacy_artifacts: Sequence[ReleaseArtifact],
+        fenced_artifacts: Sequence[ReleaseArtifact] = (),
         family_rows: Mapping[str, Sequence[Mapping[str, Any]]],
         admission_summary: Mapping[str, Any],
         build_config_cid: str,
@@ -1573,13 +1618,14 @@ class UscodeHFReleaseBuilder:
         reject_identity_contamination(admission, label="admission-report")
 
         quality = {
-            "artifact_count": len(data_artifacts) + len(legacy_artifacts),
+            "artifact_count": len(data_artifacts) + len(legacy_artifacts) + len(fenced_artifacts),
             "build_config_cid": build_config_cid,
             "configs_schema_coherent": True,
             "default_config": DEFAULT_CONFIG_NAME,
             "default_excludes_recovery": True,
             "descriptor_bound_artifacts": True,
             "every_artifact_descriptor_bound": True,
+            "fenced_artifact_count": len(fenced_artifacts),
             "goal_id": GOAL_ID,
             "legacy_files_deleted": False,
             "max_rows_per_physical_shard": self.max_rows_per_shard,
@@ -1699,6 +1745,7 @@ def build_uscode_hf_release(
     model_id: str = DEFAULT_MODEL_ID,
     model_revision: str = DEFAULT_MODEL_REVISION,
     legacy_files: Mapping[str, bytes] | None = None,
+    fenced_files: Mapping[str, bytes] | None = None,
     admission_summary: Mapping[str, Any] | None = None,
     preserve_existing: Sequence[str] | None = None,
     include_legacy_config: bool = True,
@@ -1723,6 +1770,7 @@ def build_uscode_hf_release(
         dry_run=dry_run,
         output_dir=output_dir,
         legacy_files=legacy_files,
+        fenced_files=fenced_files,
         admission_summary=admission_summary,
         preserve_existing=preserve_existing,
     )
@@ -2469,6 +2517,21 @@ def fixture_legacy_files() -> dict[str, bytes]:
     }
 
 
+def fixture_fenced_files() -> dict[str, bytes]:
+    """Minimal fenced quarantine bytes (descriptor-bound, never viewer-routed)."""
+
+    # Not real Parquet; bound only as fenced quarantine inventory for fixtures.
+    path = "quarantine/unenveloped_graph_nodes/part-000000.parquet"
+    payload = {
+        "fenced": True,
+        "path": path,
+        "note": "fenced placeholder for unit fixtures",
+    }
+    return {
+        path: canonical_json_bytes(payload) + b"\n",
+    }
+
+
 def load_fixture_manifest(path: str | Path | None = None) -> dict[str, Any]:
     """Load the sealed ``uscode_manifest.json`` fixture."""
 
@@ -2863,6 +2926,7 @@ __all__ = [
     "assert_configs_schema_coherent",
     "build_uscode_hf_release",
     "fixture_family_rows",
+    "fixture_fenced_files",
     "fixture_legacy_files",
     "load_fixture_dataset_card",
     "load_fixture_manifest",
