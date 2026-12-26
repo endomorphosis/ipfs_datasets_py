@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import subprocess
 import sys
@@ -45,6 +46,28 @@ def canonical(value):
     return json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode()
+
+
+def test_native_history_clone_counts_exact_logical_scalar_bytes():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_history as history
+
+    shared = [None, True, False, -(1 << 63) + 1, (1 << 63) - 1, -0.0, 1e-20, '"\\\n\t𐀀']
+    wire_view = {"raw": "", "one": shared, "two": shared}
+    specimen = b"\x00\xff"
+    value = {**wire_view, "raw": specimen}
+    exact = len(canonical(wire_view)) - len(canonical("")) + len(specimen)
+    bounds = dict(history.DEFAULT_LIMITS, max_all_input_bytes=exact)
+    cloned, observation = history._clone(value, bounds)
+    assert observation["logical_input_bytes"] == exact
+    assert cloned["raw"] == specimen and cloned["one"] == cloned["two"] == shared
+    assert cloned["one"] is not cloned["two"] and cloned["one"] is not shared
+    assert math.copysign(1.0, cloned["one"][5]) == -1.0
+    with pytest.raises(contracts.CorpusContractError, match="byte bound|byte budget"):
+        history._clone(value, dict(bounds, max_all_input_bytes=exact - 1))
+    with pytest.raises(contracts.CorpusContractError, match="ordinary JSON integer"):
+        history._clone([-(1 << 63)], history.DEFAULT_LIMITS)
+    with pytest.raises(contracts.CorpusContractError, match="finite JSON number"):
+        history._clone([float("inf")], history.DEFAULT_LIMITS)
 
 
 def helper():
