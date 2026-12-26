@@ -362,3 +362,91 @@ def test_compiled_duration_uses_temporal_family_even_without_a_keyword_anchor():
     assert projected["selected_families"] == ["tdfol"]
     assert projected["families"]["tdfol"]["present"] is True
     assert projected["admitted"] is False
+
+
+def test_multi_rule_family_views_keep_repeats_and_explicit_temporal_loss():
+    import json
+    from ipfs_datasets_py.logic.autoformal.family_supervision import family_goal_rows
+
+    deadline = "The clerk shall keep the journal within 5 days."
+    text = " ".join((_DUTY, deadline, deadline))
+    projection = project_span_families(text, "case")
+    assert projection["selected_families"] == ["deontic", "tdfol"]
+    assert len(projection["rules"]) == 3
+    duties = projection["families"]["deontic"]["occurrences"]
+    deadlines = projection["families"]["tdfol"]["occurrences"]
+    assert [item["rule_ordinal"] for item in duties] == [1]
+    assert [item["rule_ordinal"] for item in deadlines] == [2, 3]
+    assert duties[0]["source_text"] == _DUTY
+    assert [item["source_text"] for item in deadlines] == [deadline, deadline]
+    for item in duties + deadlines:
+        assert item["source_span_id"] == "case"
+        assert item["semantically_validated"] is False
+        assert item["rule"] == projection["rules"][item["rule_ordinal"] - 1]
+        assert text[item["source_start"]:item["source_end"]] == item["source_text"]
+    assert all("dropped_temporal" in item["semantic_diagnostics"] for item in deadlines)
+    assert all(item["rule"]["temporal"] == ["within 5 days"] for item in deadlines)
+    assert projection["families"]["tdfol"]["formulas"] == [item["formula"] for item in deadlines]
+    assert projection["families"]["tdfol"]["formula"] is None
+    assert projection["lossy_families"] == ["tdfol"]
+    assert projection["admitted"] is projection["formalized"] is False
+    json.dumps(projection, allow_nan=False)
+    for views in ({"deontic": 1}, _covered()["view_distribution"]):
+        result = family_goal_rows([{"id": "case", "text": text}], autoencoder={"view_distribution": views})
+        assert result["rows"][0]["reason"] == "capture_not_in_decompilation"
+        assert result["rows"][0]["dropped"] == ["tdfol"]
+        assert result["agrees"] is False
+    # Equal canonical ASTs still replicate. A lossy auxiliary view remains visible.
+    census = census_autoencoder_span(text, "case", text, _HIGH)
+    assert census["capture"]["replicated"] is True
+    assert census["capture"]["lossy_families"] == ["tdfol"]
+    assert census["rule"]["rules"] == projection["rules"]
+
+
+def test_rule_family_coverage_includes_each_clause_without_cross_clause_cues():
+    from ipfs_datasets_py.logic.autoformal.family_supervision import family_goal_rows
+
+    text = _DUTY + " " + _OTHER + " " + _OTHER
+    result = family_goal_rows([{"id": "repeated", "text": text}], autoencoder=_covered())
+    assert result["agrees"] is True
+    rows = result["projections"][0]["families"]["deontic"]["occurrences"]
+    assert [row["source_text"] for row in rows] == [_DUTY, _OTHER, _OTHER]
+    assert result["rows"][0]["rule"]["rules"] == [row["rule"] for row in rows]
+    assert len({row["source_start"] for row in rows}) == 3
+    assert all(row["rule"]["actor"].lower() in row["formula"].lower() for row in rows)
+
+
+@pytest.mark.parametrize("separator", [". ", "; "])
+def test_partial_attempt_cannot_borrow_a_complete_neighbors_family_or_lake_receipt(separator):
+    from ipfs_datasets_py.logic.autoformal.family_supervision import family_goal_rows
+
+    held = "The clerk shall keep the journal before the hearing."
+    text = _DUTY[:-1] + separator + held
+    projection = project_span_families(text, "mixed-partial")
+    assert projection["selected_families"] == ["deontic"]
+    assert len(projection["rules"]) == 1
+    assert projection["compilation_complete"] is False
+    rejected, = projection["unresolved_components"]
+    assert rejected["source_text"] == held
+    assert "procedure" in rejected["fields"]
+    assert rejected["admitted"] is False
+    if separator.startswith(";"):
+        assert [attempt["allow_partial"] for attempt in rejected["attempts"]] == [False, True]
+    result = family_goal_rows(
+        [{"id": "mixed-partial", "text": text}], autoencoder=_covered(),
+        lake_check=lambda _source: pytest.fail("incomplete batch reached the checker"),
+    )
+    assert result["agrees"] is False
+    assert result["projections"][0]["unresolved_components"] == [rejected]
+    assert result["projections"][0]["lake"]["lake_ok"] is False
+    assert result["projections"][0]["lake"]["error"] == "incomplete_compilation"
+
+
+def test_multi_rule_family_compares_every_role_and_reports_stable_ordinals():
+    from ipfs_datasets_py.logic.autoformal.family_supervision import replication_gap
+
+    projection = project_span_families(_DUTY + " " + _OTHER, "roles")
+    lost = {**projection, "rule_families": projection["rule_families"][:1]}
+    assert replication_gap(projection, lost) == "replica_fragment"
+    assert replication_gap(lost, projection) == "source_fragment"
+    assert replication_gap(projection, projection) == ""
