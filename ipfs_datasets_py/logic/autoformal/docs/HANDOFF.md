@@ -1,5 +1,690 @@
 # Current handoff
 
+## Statutory context, census recovery and feedback evidence
+
+LIR-02 and LIR-23. The [context owner](guides/corpus_definition_review_v2.md)
+captures the V2 selector, requests and packet before source replay. The
+[US Code census](../../../../docs/autoencoders/uscode_source_census.md)
+checks the pinned generation and recomputes the ordered occurrence digest
+before resuming. Existing archives retain their original source epochs.
+
+LIR-22. The [feedback checks](TRAINING_HISTORY.md#proof-feedback-comparison-controls)
+keep the training and holdout populations disjoint, match the measured
+control arms and check the committed baseline before updating weights.
+Conflicting validation labels and repeated sample IDs block a write.
+
+Across the selected local suites, 1,195 proof and training checks, 97
+context and census checks and 51 definition-review checks passed. These
+include 120 previous failures and 25 matched controls. The source fixtures
+and Python weight-update tests grant no statutory or production training
+authority. Independent review of the four Title 10 worksheets remains open.
+
+## Type and source checks for reviewed units
+
+LIR-02, LIR-07 and LIR-13. [Candidate and admission checks](guides/legal_norm_content_adjudication_v1.md)
+now require an exact Boolean result at every legacy O/P/F node. The
+[typed source witness](guides/legal_native_ast_preservation.md#modal-result-types)
+checks the original sort independently. Earlier standalone conversion
+can still discard a malformed sort. The 65 source files tied to that
+converter and its downstream checkpoints retain their original bytes.
+
+Seven malformed inputs passed the former checks. All seven now fail as
+expected. The three-unit fictional preparations checked their full source
+versions three times each, down from 35 and 47. Each independent replay
+still verifies the sources and all typed coordinates. Use fresh producer
+pins for new evidence.
+
+The 1,105 distinct local software cases include V2, V3 and V4 signed
+source replays. The original low-level conversion tests excluded one
+installed-Lean case. No new native build or statutory decision is
+claimed for these checks.
+
+## Signed history and physical source locations
+
+For LIR-02, LIR-13 and LIR-21, the [physical source check](guides/legal_corpus_graph_exchange.md)
+accepts the normalized official HTML view when the acquisition, source
+version and both character and UTF-8 coordinates match. Identical words
+at another location do not satisfy the selector. The legacy URL and hash
+route still requires uniqueness in both views.
+
+For a V4 graph with signed source history, pass the historical inputs and
+their independent digest separately from the physical packet. The shared
+Lake preparation replays both sources, preserves the original project
+and records a distinct V3 manifest. Each whole-norm expansion depends on
+the denotation of the supplied source definition.
+
+The local fictional fixture covers one definition and two distinct uses.
+The seven cases that failed on the earlier implementation passed among
+12 targeted checks. Another 123 compatibility checks passed. This run
+generated and replayed Lean text without invoking Lean.
+
+LIR-14 now carries both signed history and physical evidence through the
+[existing native owner](guides/legal_corpus_definition_use_native_v2.md).
+The old preflight rejected the prepared project. In the new signed
+physical domain, installed Lean 4.34.1 checked 30 conditional theorems
+with empty reported axiom dependencies. The original process reloaded
+the exact 93-file packet with the live handle and refused missing or
+changed history. The 846 distinct local software checks include all 748
+cases from the ordinary preservation selection across four runs. An
+earlier unpartitioned run reached its local time limit. No hosted job ran.
+
+LIR-21 still needs to check current review when the release coordinator
+observes this signed physical result. Keep the existing unsigned statutory
+worksheets pending. This fictional build confers no legal, training,
+evaluation or release authority.
+
+## Proof strategies and current review evidence
+
+LIR-22 and LIR-23. Both [proof strategy trainers](ARCHITECTURE.md#checked-proof-strategies)
+bind the independently selected TRAIN partition. The live path checks the
+sample before opening the kernel budget. A cached comparison must match
+the selected sample, theorem and current native receipt. A strategy update
+changes the probabilities of proof recipes for supplied formal goals.
+Legal source correspondence still requires separate evidence.
+
+The ordinary local suites passed 1,144 distinct cases across proof,
+review, release, supervisor recovery, round trips, feature exchange and
+comparison replay. All 61 previously failing assertions passed, including
+two tests of the current cache fixture pin. The fixture gained one
+standalone index test. The old fixture remains byte-recoverable and its
+helper functions are unchanged.
+
+Four additional cases passed with installed Lean 4.34.1. The live and
+cold-cache comparisons and two constructive recipe cases used four
+version probes and 13 compilations. Twelve compiled without reported
+axiom dependencies. Lean rejected the invalid implication with an
+unsolved goal. The scheduler released all 17 reservations. The existing
+pinned CI job now requires both constructive outcomes. This local run
+covered the changed cases only.
+
+For a statutory submission, resolve applicability and the governing
+definition independently for each use before requesting the signed
+review transition. The §7213 and §7214 alternatives remain unsigned.
+The [source binding guide](guides/legal_source_span_consumer_binding.md)
+distinguishes current review time from the legal effective date.
+
+## Unreturned trial leases
+
+LIR-20 and LIR-23. The [trial scheduler](../../../optimizers/logic_theorem_optimizer/legal_ir_hparam_scheduler.py)
+now stops each unreturned lease's local heartbeat before entering
+[cleanup](ARCHITECTURE.md#reservation-cleanup). This matters if the
+original native deadline has already passed. In that case the scheduler
+still records the charge. The caller receives the original admission
+error with its waiter details and a note for each failed cleanup.
+A cleanup failure with no earlier error still propagates.
+
+At the native deadline, one or three local heartbeats previously survived
+a failed admission. Both cases passed after correction, including the
+unchanged ledger and original exception checks. All 15 trial scheduler
+tests passed locally. These tests use temporary state and start no trials.
+
+## Negative proof feedback and round-trip evidence
+
+LIR-22 and LIR-23. Counterexamples, contract failures and failed proof
+reconstructions must agree with the selected sample's split key and
+partition before an auxiliary update. A foreign key is ineligible even
+if both samples belong to TRAIN. Matched holdout records leave the
+weights and applied receipt IDs unchanged.
+
+For packets requiring a round trip, the external evaluator requires at
+least one Boolean observation. Every supplied non-null alias must be
+true. A single legacy Boolean remains valid. This checks the report only.
+The typed inverse and the legal source comparison still need independent
+evidence.
+
+On fictional inputs the old paths made six incorrect updates, awarded
+credit for six malformed or conflicting reports and passed two of those
+reports through compiler promotion. The same 30 controls passed after
+correction. They are included in the 306 proof feedback and 205 benchmark
+and promotion tests run locally.
+
+## Cleanup after decoder timeouts
+
+LIR-20 and LIR-23. A failed decoder can now retain its disk claim and
+release a stopped lease during the [original cleanup window](ARCHITECTURE.md#reservation-cleanup).
+The parent checks for native child leases as well as live processes.
+If the window has closed, cleanup cannot acknowledge a release. A
+confirmed stopped worker can still stop its own renewal thread.
+
+Local checks passed 442 scheduler and reservation cases and 16 validation
+cases, including real lock contention and a parent with an active child.
+The original V12 timeout and the disk charge from that attempt remain
+recorded. No new model job was started.
+
+## Checked nested definitions on a fictional source component
+
+LIR-09, LIR-14 and LIR-21. The existing source-bound V2 realization
+route now supports [one governing dependency and two direct uses](ARCHITECTURE.md#checking-a-two-definition-dependency).
+The default profile still requires one definition. The explicit nested
+profile consumes both original ASTs, their reviewed edge and both norm
+use records. It derives the replacement for the dependent definition
+before substituting into the duty and preserves both argument positions
+in the mixed permission.
+
+Lean 4.34.1 checked 40 distinct conditional obligations in 11 modules.
+All reported empty axiom dependencies. The installed test replayed the
+original packet through the current-review consumer. All 46 selected
+software cases passed, including refusal of changed owners and paths.
+The fixture grants no proof, training, corpus or release authority.
+Keep the original physical replay below separate from this fresh build.
+
+### Projecting the conditional duty
+
+LIR-14 and LIR-22. The nested FOL reader now projects the indirect duty
+as one Lean kernel claim. Its three source references are the norm, the
+dependent definition and the governing definition. The two definitions
+remain hypotheses inside the theorem. Neither becomes an assumed fact.
+
+Using the original eleven compiled modules from the fictional component,
+Lean 4.34.1 checked the declaration against a separately assembled consumer.
+Both declarations reported no axiom dependencies. The installed test now
+runs this [type check](ARCHITECTURE.md#checking-a-two-definition-dependency)
+on those modules before the live component review. The local
+follow-up exercised the new helper on the retained packet. It did not
+repeat the original build or reopen an expired live handle.
+
+The original single-premise reader still refuses this two-premise type.
+Keep the direct mixed permission on its own one-premise path.
+
+### Joining the indirect duty to a live project
+
+LIR-14 and LIR-22. The [nested request planner](ARCHITECTURE.md#checking-a-two-definition-dependency)
+now carries the exact closed proposition, the two ordered premise
+contexts and the three source references into one theorem request.
+It refused a projected document whose reader reversed the hypotheses
+after validation. In a separate signed fictional test with synthetic
+type reports, a governing correction changed the request even though
+all three source occurrences stayed the same. All six attempts to
+cross the two versions failed.
+
+The installed Lean 4.34.1 case rebuilt the eleven modules, checked all
+40 conditional declarations and compared the indirect duty with its
+independent consumer. Both reported empty axiom dependencies. The live
+review observer refused a different request digest and linked the
+selected request to the exact declaration and current review. It kept
+the proof dimension pending. The earlier test using retained
+modules remains separate.
+
+The 96 selected claim cases and eight release controls passed locally.
+The full legacy planner run timed out after 300 seconds. All 23 cases
+passed in smaller groups. These checks confer no statutory authority.
+
+The installed Lean 4.34.1 test now also checks the selected theorem's
+original value in a private kernel environment under a fresh name. A
+fresh fictional build checked 40 obligations across eleven modules with
+empty reported axiom dependencies. The second direct invocation took
+0.751 seconds including cleanup, returned 3,899,064 file and log bytes and
+used 61,326 raw allocation heartbeats for insertion and readback.
+A substituted proof term and a one-heartbeat budget both failed on
+the earlier retained project despite successful type comparisons.
+The two builds have distinct request digests. Swapping their transcripts,
+request IDs, comparison output, heartbeat lines or preparation digests was
+refused in both directions.
+
+A separate local run on the fresh project measured a peak cgroup charge
+of 229,920,768 bytes for the observer and its child, including charged
+cache and temporary files. Its own resource record covers that invocation
+only. The ordinary test records sampled resident memory. Both paths keep
+proof eligibility pending. The CI artifact selection includes the new
+transcript and requires an integer zero exit status on the build receipt.
+
+LIR-14 and LIR-22. The live nested recheck now produces a bounded
+`BackendAttempt` with an `UNKNOWN` proof result. On the signed fictional
+fixture, Lean 4.34.1 built 11 modules and all 40 conditional declarations
+reported empty axiom lists. The separate single-worker recheck took
+5,648 ms and used 61,326 raw allocation heartbeats for insertion and
+readback. The scope peaked at 1,546,252,288 charged bytes including the
+observer and cache. Returned data and logs used 3,899,112 bytes. The two
+serialized records added 27,418 bytes, within the 4 MiB limit. Both
+reservations were released. Earlier scheduler and thread-limit failures
+remain recorded. Project construction and type capture ran before the
+dedicated measurement scope.
+
+A status-only edit could turn a diagnostic result into a theorem receipt.
+The protocol now enforces explicit dispatch and execution-profile vetoes
+at construction and at both receipt boundaries. Changing the result
+payload cannot override the original request. The installed example
+refused each substitution and left the two definition premises quantified.
+
+Next specify which independently approved execution profile could admit
+a fresh recheck, including the imported library trust boundary. Preserve
+the original request and its diagnostic status. Neither definition has
+been established as fact. Keep proof feedback and corpus admission pending.
+
+### Reuse after a correction to a governing definition
+
+LIR-09, LIR-14 and LIR-15. A separate V3 preservation regression changes
+only the interpretation of the governing definition. It signs the
+correction with the fixture reviewers, keeping all four source texts,
+versions and occurrences fixed. The duty uses the dependent definition.
+The permission uses the governing definition directly.
+
+With the existing simulated compiler, the first build compiled nine
+modules. Unchanged replay reused all nine. A correction rebuilt both
+definitions, both norms and the root. The two preludes and two semantics
+modules stayed reusable. The resulting artifacts and root identifier
+matched a clean rebuild. The duty recipe includes both definitions and
+the permission recipe includes only its direct dependency. Shared
+admission changes can also force conservative invalidation.
+
+This check covers the 20 preservation obligations in the V3 project.
+The incremental V1 realization selector still refuses the 40-obligation
+source-bound V2 profile. Use a fresh build for that profile.
+
+### Incremental cache identity includes installed version observations
+
+LIR-15. The existing direct Lean build records a digest of the accepted
+Lean and Lake version observations in its execution contract. A change in
+an accepted banner changes module recipes even if the declared release,
+binaries and installed library pins agree. An older closed cache without
+the digest can still be read and needs a fresh compile to enter the current
+contract. See [execution and cache identity](guides/legal_corpus_incremental.md#execution-and-cache-identity).
+
+On the published baseline a changed accepted Lean banner reused all six
+modules. The fixed authored fixture covers six warm reuses for equal
+observations, six fresh compiles for a changed observation, and six fresh
+compiles when reading a legacy contract. On the current Datasets base, the
+complete owning suite passed 174 cases, including the nested definition
+correction, and skipped five installed-Lean cases. The version regression
+uses the existing parser with authored process observations.
+
+### Reopening a corrected source-bound project
+
+LIR-09, LIR-14, LIR-15 and LIR-21. With all four fictional occurrences
+fixed, the fixture reviewers signed a revised governing definition.
+The independent packet replay test used simulated compiler output.
+It reopened the original packet for the old interpretation and refused
+it for the correction. The dependent definition, duty and both affected
+arguments of the permission now apply the negated predicate.
+
+A separate installed Lean 4.34.1 run built the corrected 11 modules.
+The 40 conditional declarations each reported no axiom dependencies.
+The fresh handle rejected the old signed inputs. The current review
+and all 11 compiled artifacts matched the corrected project.
+
+The release observer previously reread the fixture flag from the caller
+after comparing the inputs. A caller edit at the closing guard changed
+the returned flag to false. The observer now uses the admission snapshot
+checked by current review for that label. Both comparisons and the live
+opening still use the original caller inputs. The checked observation
+takes its assumptions from the receipt after three-way comparison.
+All eight selected software cases and the installed case passed locally.
+
+See [checking a live component](guides/legal_corpus_graph_exchange.md#checking-nested-definitions-in-a-live-component).
+The explicit source premises remain required. Proof qualification stays
+pending and neither training nor release is authorized. Keep §101 scope,
+§7213 approval readings and both §7214 alternatives pending independent
+review.
+
+### Superseded governing definitions
+
+LIR-02, LIR-09, LIR-14, LIR-15 and LIR-21. A fictional four-unit
+case now changes the observation for the governing IR alone. The
+old signatures still authenticate. The dependency manifest marks
+that IR and the component declaration stale. The old batch loses
+both uses, including the duty reached through the other definition.
+
+The local training and held-out callbacks refused stale inputs at
+entry and withheld results on drift at exit. With freshly signed
+inputs the two norm rows, split and exposure hashes stayed identical.
+The old binding refused that new review. A fresh binding delivered
+both rows to a fixture callback. No model weights changed.
+
+The same correction test now prepares both versions of the Lean project
+from the signed fixture. For each version the training receipt and project
+agree on the admission assessment and source component. Both training
+rows reproduce the exact source and complete IR digests used to prepare
+the project. Their argument roles and original typed expressions match.
+Expanding the revised definition changes both resulting expressions.
+This local test stops at preparation and grants no proof authority.
+
+Installed Lean 4.34.1 checked the original 11 modules and all 40
+conditional declarations with empty axiom reports. The live observer
+refused a changed, missing or omitted governing IR observation. The
+unchanged historical control reopened with the same issued handle.
+
+CI now includes the consumer job in its pinned source fixture install.
+Simulating the missing dependencies failed on PyArrow. The same test
+passed with the workflow's pinned PyArrow and Beautiful Soup versions.
+The first combined consumer run timed out locally. The split checks
+passed within the original limits. Run the current jobs before relying
+on hosted coverage.
+
+### Reviewed retrieval after a governing definition changes
+
+LIR-17 and LIR-20 now exercise the same correction in a signed V3
+retrieval fixture. Only the two uses are indexed. Their admission
+still covers both definitions. Changing the observed governing IR
+without a fresh review stops ranking before projection. Changing it
+during projection withholds the result. Both protections already
+worked. After a fresh fixture review the ranked IDs stayed the same
+but the endpoint references changed. The old report incorrectly
+called this the training index because it compared only the pair body.
+The retriever now compares the ordered endpoint digest too.
+
+Three CPU optimizer steps on fictional vectors used three positives
+and one permitted negative. The unknown pair and the analogy supplied
+no negative labels. The correction needed no weight update. The saved
+checkpoint retained its original training history. Neither current
+legal applicability nor decoder context admission follows from a rank.
+
+At positive temperatures of 1e-40 and 5e-324, five of six V2 retrieval
+cases previously produced a nonfinite context. The reviewed retriever
+now centers scores before scaling when float32 division is unsafe.
+All six lexical, raw and joint checks passed. This change covers
+retrieval only. The legacy numerical implementation is unchanged.
+
+Local software checks passed 109 joint, 321 relation and objective,
+and 30 selected structured-context cases. The contracts job uses
+the same pinned fixture dependencies as the consumer job. Hosted
+execution and performance on reviewed statutory data remain open.
+
+Next, replay a retained V3 rich context with fresh governing evidence.
+Check that the consumer rejects the stale binding before invocation,
+then inspect which definition the replacement context exposes.
+
+## Verify the physical release against reviewed sources
+
+LIR-09, LIR-14 and LIR-21. V2 and both V3 transports previously accepted
+12 rebuilt viewer packages with changed node content, edge evidence,
+source identity or text. They also accepted three fictional provision
+aliases naming a neighboring law. The existing coordinator now verifies
+these joins during physical replay. All 15 mismatches are refused.
+Shared law rows for distinct spans remain supported.
+
+Local software checks passed 104 distinct cases. The signed fictional
+V4 case covers four law rows, five cache rows, 24 nodes and 30 edges.
+The checks distinguish the governing link from inverse containment and
+reject missing, reversed, duplicate, ordinal-altered and evidence-altered
+applications. [Retained replay](guides/legal_corpus_graph_exchange.md#replaying-retained-v4-inputs)
+recovered the original component in a fresh process after fixture cleanup.
+The 20 obligations in that retained packet remain uncompiled. The fixture
+has no authority for training, corpus admission or publication.
+
+### Bind the retained law to the physical V4 release namespace
+
+LIR-09 and LIR-21. The official dual-view coordinator now checks the
+retained law Parquet descriptor against the replayed law repository and
+immutable revision. On the baseline, fictional reviews over matching file
+bytes and a valid preflight could still accept a different repository or
+revision. The four controls exercise each mismatch in live and detached
+replay. The local software selection passed 30 distinct cases, including
+both physical modes and the legacy viewer controls. The nested positive
+passed on retry after the private checkout restored the exact tracked CLI
+file. See [physical graph and law identity](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity).
+
+## Follow the selected definition through the graph
+
+LIR-09, LIR-11, LIR-14 and LIR-21. The graph used to carry structural
+containment even when the reviewed IR also specified a typed application.
+A consumer following only definition-use edges could therefore miss the
+governing definition. The [adapter and selector guide](guides/legal_corpus_norm_definition_adapter.md#nested-uses-in-reviewed-graphs)
+describes the direction, evidence and replay requirements for the new edge.
+
+Local software checks passed 611 distinct cases, including 602 in the
+review suite. The additional project and consumer cases include
+a fictional source-history replay with four distinct occurrences, two
+direct norm uses and one nested choice. The generated project carries
+20 preservation obligations. The supervised consumer accepted all four
+fixture targets and refused a removed link after the caller recomputed
+the row and exposure hashes. The fixture masks remain zero. No Lean run,
+cross-unit application proof, model update or statutory admission followed.
+
+The physical checks above now cover the new edge in a signed fixture. Keep both §7213 approval readings and the two
+§7214 alternatives pending. Each pair describes a single occurrence.
+
+## Keep §7213 approval scope open
+
+LIR-07 and LIR-10. The retained §7213 occurrence and a synthetic change
+of approver previously compiled in both modes with the approval text
+buried in the action. Formula export marked the record proof-ready.
+Projection v11 now preserves the approval phrase at local character
+offsets [141, 192) separately. Strict and explicit partial compilation
+both abstain on this single unsupported rule. Decoder preflight stops
+before inference. The §7214 count and recipient checks still pass.
+
+The 22 focused cases had 16 failures on the previous implementation.
+A subsequent control exposed stale offsets inside an old action.
+These cases passed in the expanded local source-withheld suite of
+2,210 tests, including the decoder preflight and span decoder tests.
+The converter suite kept its earlier 12 failures. One skipped async
+case passed with its plugin enabled. No new Lean or model run was used.
+
+Next, compare the two unsigned §7213 hypotheses against the retained
+source with independent reviewers. Resolve where permission applies
+relative to approval and which §101 definition and edition govern it.
+Both §7214 alternatives describe one occurrence. Keep them pending
+until the count, recipient and governing terms are resolved. Source
+coverage and a conservative refusal supply no statutory admission.
+
+## Counted actions in the flat compiler
+
+LIR-07 and LIR-10. On the retained §7214 occurrence beginning at
+character 407 and byte 408, the flat compiler dropped the quantity and
+recipient. The original and two synthetic changes to the cap and recipient
+all returned the same permission with an empty object. Both strict and
+explicit partial requests now abstain. Formula export withholds proof
+readiness. This refusal preserves an unresolved clause for review.
+It supplies no interpretation or decision on either worksheet.
+
+All 2,006 local source-withheld cycle cases passed, including ten new
+controls. An initial import error affected 18 temporal inventory cases
+before the parser import was corrected. The separate converter suite
+retained 124 passes, 12 failures and one skip with identical outcomes
+before and after the change. The skipped async case passed when selected
+with the installed plugin. The remaining failures include older expected
+field shapes, a cross-reference warning and inspection events.
+
+Governing-definition, edition and authority decisions remain pending.
+
+## Reviewed definitions and retained evidence
+
+LIR-09, LIR-14 and LIR-21. The mixed preservation regression follows two
+signed fictional choices of governing definition through the graph, the
+complete IR and the generated child manifest. The source occurrence and
+typed formula stay fixed. The selected parent, complete IR digest and
+instance module change. Replaying the previous project fails. The
+single-definition profile still refuses the multi-definition project.
+
+The retained type reader rejects located errors in either selected input
+on stdout or stderr. The official V2 observation index rechecks the entry,
+store acknowledgment and readback against the selected packet. It repeats
+review validation even on a miss. The release coordinator syncs every
+parent directory on the way to a nested artifact, including on retry.
+
+Local checks passed 892 distinct cases. Of 29 added cases, 22 failed
+before the fixes. Nine retained CLI cases initially failed to import a
+tracked script absent from the sparse checkout. They passed after the
+exact script was restored from Git. Four build cases and a preparation
+control failed in setup when the fixture tried copying a cryptographic
+signing key. The V2 fixtures now copy the mutable records while retaining
+their original signer handles. Two acknowledgment controls were corrected
+to exercise the original response across a nested lookup. They reproduced
+both failures on the earlier index and passed on the corrected owner.
+
+The [index guide](guides/legal_corpus_definition_use_preservation_index_v2.md)
+describes the store contract. The existing preservation CI step selects
+all 29 new cases.
+
+These checks used fictional signatures and retained software fixtures.
+They establish no fresh Lean execution or proof of cross-unit semantic
+equivalence. The two §7214 worksheets still describe alternatives for one
+occurrence. The governing edition, definition choices and independent
+legal reviews remain pending. Keep the original worksheet and producer
+identities when those inputs arrive.
+
+## Verify the formalization before using proof feedback
+
+LIR-14 and LIR-22. An obligation could be changed to a permission
+while retaining the current sample's modal hash. A new receipt for
+that altered artifact then reached both training paths. Positive
+feedback now requires the existing LegalIR adapter to reproduce
+the formalization from the selected sample. This also checks source
+revision and spans, graph content, symbols and cross-view links.
+
+The old owner accepted all 16 substituted artifacts. Three additional
+tests detected the missing replay step. All 31 focused tests passed
+after the fix. They are included in 1,049 local Hammer and feedback
+passes. The ten separate adapter tests passed too. The example uses
+a fictional proof of `True` and simulated kernel evidence. No native
+Lean check or statutory admission follows from these results.
+
+The signed fictional correction above links training and project
+preparation. The [indirect duty](#joining-the-indirect-duty-to-a-live-project)
+also has a planned kernel request. LIR-22 still needs an exact protocol receipt
+for the intended obligation and independent permission for proof use.
+A prepared project cannot supply that receipt. The Title 10 alternatives
+remain pending.
+
+## Replay checked proof receipts against the selected source
+
+LIR-14 and LIR-22. A wrapper could substitute its own proof IDs or
+premise labels for those of the route it supplied. A cache hit could
+also turn an empty translation status or trust root into a success.
+Historical replay now verifies the wrapper and saves the route's
+receipts for a positive result. A direct cache write with a live
+route is refused. Detached executor results keep their existing
+contract.
+
+Use `strict-proof-boolean-authority-v7` for fresh execution. Keep
+earlier cache files with their original profiles. Do not relabel them.
+Replay checks the obligation address before lookup. For generated
+graph edges it preserves the document hash and triple position.
+A changed document or a different returned goal prevents reuse.
+An older edge without a source pin still cannot establish identity.
+
+The earlier owner failed 63 of 82 focused checks. All 82 passed in
+the 1,027 local Hammer and feedback cases, including all 949 prior
+cases. Reading back the files confirmed that direct and wrapped
+proofs saved identical cache and feedback bytes. Six cached refusals
+remained refusals. These checks used local fixtures with Z3 and
+native Lean disabled. They grant no statutory or training permission.
+
+Next, check whether a reviewed training item can supply an independently
+verified proof receipt for the same source, typed interpretation,
+obligation and permitted use. Keep feedback ineligible when any binding
+is missing.
+
+## Hammer proof identity at route boundaries
+
+LIR-14 and LIR-22. A matching statement alone did not identify a
+proof. Two documents could contain the same first edge and generate
+the same obligation ID. An injected producer could also return the
+proof of a different goal. A later reconstruction reporting only
+success could hide the mismatch.
+
+The router checks the selected goal against every returned proof
+before handing it to another route. It checks the portfolio evidence
+again after reconstruction. Each runner receives a separate copy of
+the selected metadata. The batch runner checks direct and injected
+results before issuing guidance or reconstruction receipts. Candidate
+annotations cannot replace the selected obligation IDs.
+
+For generated graph obligations, a different document now raises
+`ValueError` before the pipeline can try a solver on the wrong source.
+A change during a proof also prevents a verdict. A caller with an
+older hashless obligation keeps the earlier behavior and cannot infer
+a document match from it.
+
+The original code failed 26 of 39 focused cases. The revised code
+passed all 39 within 949 local Hammer and feedback checks with Z3.
+The virtual environment initially skipped one Z3 case. That case
+passed separately and in the complete rerun. The contracts job
+now includes the pipeline suite alongside the router. No new Lean
+check, hosted run or statutory admission is claimed here.
+
+## Checked proof feedback and strategy selection
+
+LIR-14, LIR-15 and LIR-22 now connect verified Lean proposals and checked
+proof-cache feedback to the [existing strategy policy](ARCHITECTURE.md#checked-proof-strategies).
+The former target check could accept a consistent TRAIN record keyed to a
+different sample. Both training paths now reject this mismatch and the
+target rechecks feedback content after reading the selected sample.
+
+Local software checks passed 2,095 distinct cases across the kernel, in-memory
+cache and feedback selections. One optional Z3 test skipped. The mock
+compiler control uses the real disk cache and verifies refusal of mock
+evidence. Separate checks loaded both historical training records and
+confirmed that v7 withholds reuse. The [experiment history](TRAINING_HISTORY.md#proof-length-and-held-out-generation)
+keeps the original v5 results separate.
+
+Next, run the existing pinned Lean 4.34.1 job under the resource owner.
+It now includes the distinct-source policy comparison and the cold-cache
+comparison. Verify the current proof bindings and zero additional compiler
+calls during cache learning. Both new native cases and managed SQL remain
+unrun in this qualification. The pending statutory worksheets and their
+independent review requirements are unchanged.
+
+## Lean policy and independent review evidence
+
+LIR-14 and LIR-15 use `lean-kernel-verification/v7` and
+`bound-v2-coherent-coverage/v5` for new proof credit. Previously a capability
+probe could change the policy used to check the submitted source. A runner
+could also withdraw an approval while a proof was in flight and still
+receive a successful result. The backend snapshots one policy before the
+first callback, uses it throughout verification and checks for changes
+before dispatch and publication. The theorem reader now handles binders
+immediately after the name, including implicit and instance arguments.
+
+Both lists of approved dependencies must appear explicitly in the
+toolchain metadata, even when empty. The [fictional v6 receipt](../../../../tests/fixtures/legal_ir/proof_cache/verifier_v6/fictional_bound_proof_record.json)
+records the previous behavior. The verifier read object keys as approved
+imports even though their values were false. The existing storage path can
+still read this record. It cannot authorize current proof reuse. Keep the
+original receipts and aggregate rows under their recorded identities.
+
+For LIR-05 and LIR-06, the [review contract](ARCHITECTURE.md#proof-and-review-input-integrity)
+now excludes standalone producer inventories and both current and prior
+unsigned declarations as sole evidence of independent review. A separate
+record may still cite those materials. The two §7214 worksheets remain
+alternatives for one occurrence. No new governing edition, interpretation,
+definition or review decision was supplied.
+
+The 61 focused proof cases had 22 failures before the changes, including
+the retirement controls. The 48 signed review cases had eight. All 109
+passed after the changes. Six isolated local software selections passed
+2,869 distinct tests, including those cases. One optional Z3 case skipped.
+These runs used pytest without project conftests. The next checks are the
+existing native proof-cache round trip and managed persistence tests when
+their respective resources are selected. The earlier sliced registry
+run retains its original inputs and result.
+
+## Lean verifier v6 and independent review evidence
+
+This section records the previous qualification.
+
+LIR-14 and LIR-15 required `lean-kernel-verification/v6` for new
+accepted receipts and `bound-v2-coherent-coverage/v4` for current aggregate
+proof coverage. An escaped import could disappear during scanning. A
+theorem inside an unrecognized namespace or syntax quotation could be
+mistaken for a declaration at the root. V6 refuses these ambiguous
+inputs. Use explicit module names on one import line and ordinary scope
+commands on separate lines. The verifier checks the original receipt
+before constructor defaults can repair missing digests. It also checks
+the exact scalar types in the outcome and rejects conflicting diagnostics.
+
+Keep verifier v2 through v5 receipts and older coverage rows under their
+original identities. The new [v5 fixture](../../../../tests/fixtures/legal_ir/proof_cache/verifier_v5/fictional_bound_proof_record.json)
+replays a fictional pre-change receipt with an omitted quoted import.
+Its archival read and refusal of current authority are software checks.
+The separate 17-obligation sliced registry run predates v6. Run the
+existing pinned native and managed persistence checks on the new version
+when their owners select the resources. Retain the earlier limit failure.
+
+For LIR-05 and LIR-06, a valid signature over review inputs alone could
+let them count as independent process evidence. Both reviewed profiles
+now require a separate attachment for each obligation. The
+[review contract](ARCHITECTURE.md#proof-and-review-input-integrity) still
+allows supplemental subject material and independent records that cite it.
+The consumer also checks ordinary JSON types at callback exit.
+
+Six local software selections passed 2,825 distinct cases. One Z3 check
+skipped because the module was unavailable. The selections include 30
+fictional signed attachment cases and four callback shape controls.
+The checks used isolated pytest without project conftests. Neither pending
+§7214 worksheet changed. Independent review of the governing edition,
+definition and distinct uses remains open.
+
 ## What the Lean receipts establish
 
 For LIR-14 and LIR-22, a successful shell command used to give an audit
@@ -27,11 +712,13 @@ roundtrips. The [qualification record](https://github.com/endomorphosis/lift_cod
 separates earlier failures from the final runs.
 
 These checks establish properties of generated formulas and software
-fixtures. They supply no statutory interpretation, training permission
-or model-quality measurement. For the next proof check, exercise the
-installed verifier on a multi-formula fixture split across slices and
-compare its theorem IDs with the unsliced registry. The independent
-Title 10 review below remains open.
+fixtures. A separate installed Lean 4.34.1 run checked two fictional
+rules. The unsliced registry and the two slices of eight and nine
+obligations contain the same 17 theorem IDs, including one graph theorem
+in each complete run. All 34 compilations reported empty axiom
+dependencies, and the original source and resource custody closed. The
+earlier resource-limit failure remains in the qualification history. The
+independent Title 10 review below remains open.
 
 ## Title 10 §7214 source replay and unsigned review
 
@@ -56,6 +743,25 @@ selecting a reading. Keep the unsigned worksheets outside signing, proof
 and corpus admission. Current V2 and V3 admissions also reject empty
 attachments and recognized blank forms as independent review evidence.
 
+The existing response owner now supports unsigned responses and collections
+for documentary mixed worksheets. It checks the exact prepared candidate,
+review questions and documentary producer evidence before retaining an answer.
+Each collection keeps one exact alternative attached to the shared occurrence
+and carries explicit pending status for missing or conflicting answers. The
+[response guide](guides/legal_norm_content_responses_v1.md) describes the
+separate mixed wire profiles. The three new local cases and all 122
+existing response cases passed. The new cases use the documentary
+selection with authored responses. Both alternatives remain unresolved,
+with zero independent reviews and both use masks at zero. The semantic
+admission shard selects these same three cases.
+
+The shared v2 and v3 admission check now excludes unsigned Object and
+mixed parent responses, collections, and their supporting manifests and
+projections from independent process evidence. Twelve signed fictional
+controls reproduced the previous acceptance when these documents were
+the only process evidence. A separate independent process record still
+passes the same check.
+
 The local admission workflow selections passed 746 cases. Normal pytest
 passed 666 cases, including all 273 tests in the review and response
 modules. The selections share 32 IDs, for 1,380 distinct passes. The
@@ -63,6 +769,103 @@ installed-Lean relational test was deselected.
 The [qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/mixed-parent-review.json.DATA)
 identifies the tested sources, failures, local dependencies and worksheet
 hashes. No native Lean or model execution was part of this qualification.
+
+## Local checks on proof dispatch and review evidence
+
+For LIR-07, LIR-14 and LIR-23, a fourth condition or exception could
+disappear from a capped formula and the bridge could still route a simpler
+obligation. [Dispatch now honors proof refusals](ARCHITECTURE.md#from-proof-eligibility-to-dispatch)
+across parser, IR and export views. Forty [routing and export checks](../../../../tests/unit/logic/test_deontic_formula_omission_integration.py)
+include the real converter, blocked and eligible siblings, alternate adapters
+and legacy formula packets. The 75 selected bridge controls also passed.
+
+For LIR-05, LIR-06 and LIR-22, the [input checks](ARCHITECTURE.md#proof-and-review-input-integrity)
+cover padded identities, backward review times, malformed evidence sequences
+and conflicting manifest pins. The 41 focused proof cases failed on the
+preceding code and passed after correction. The split-profile fixture now
+keeps its valid threshold so malformed profiles reach the consumer.
+
+Nine local selections yielded 5,785 distinct passes and one skip for
+missing Z3. The 40 dispatch cases also ran in the 1,996-case source-withheld
+selection and count once. All 224 span checks, 409 signed-review checks
+and 117 graph checks passed. Keep the prior Lean and 43-case admission
+records with their original code. Both §7214 alternatives still require
+independent review. The managed SQL check still needs the operator binding
+and independent digest.
+
+## Local integration of proof, review and scoring changes
+
+The LIR-14, LIR-15 and LIR-22 proof checks now compare the original
+statement and formula identity with the goal returned by Hammer. A syntax
+or contract flag cannot prove a generated graph edge. The graph route
+needs the source triple at the exact integer position. Historical replay
+compares positive summaries with their attached typed routes before
+caching. That integration used `strict-proof-boolean-authority-v5`.
+Keep older receipts with the sources and profiles that produced them.
+
+For LIR-20 and LIR-21, admission checks the same split snapshot used
+to rank a query. The release check compares both the outer viewer row ID
+and the embedded source ID before ignoring an unrelated row. For LIR-23,
+compare proof IDs on each rule occurrence, including repeated rules.
+Simultaneous declarations have to agree. Panel scoring uses detached
+construction results. Cycle reports retain a closed sample manifest and
+a digest for each observation, including repeated measurements.
+
+Local checks on the combined changes included 676 cache tests, 102
+retrieval tests and 1,286 cases in the expanded source-withheld CI
+selection. The proof-feedback selection passed 880 cases and skipped
+one missing Z3 dependency. These groups overlap. The original 43-case
+admission receipt remains separate. The physical viewer and signed
+process controls used fictional inputs. Neither statutory worksheet
+has acquired a review.
+
+The earlier broader checks recorded 23 formula and two export failures.
+Preserve that result with its sources. The follow-up reproduced all 25,
+then exercised the [formula and queue safeguards](ARCHITECTURE.md#temporal-qualifiers-and-proof-readiness)
+on complete parser rows, sparse legacy rows and source-backed clauses.
+A hard formula blocker now prevents a legacy proof candidate even when a
+saved parser flag allows promotion. A bare penalty still requires review.
+
+The 63 focused cases passed after the calendar, duration, procedure,
+validation and confirmation changes. Seven previously shadowed formula
+tests now have distinct names. The source-withheld CI step runs both full
+[formula](../../../../tests/unit_tests/logic/deontic/test_deontic_formula_builder.py)
+and [export](../../../../tests/unit_tests/logic/deontic/test_deontic_exports.py)
+modules, including the unresolved-reference warnings and cap controls.
+These local software checks do not change either statutory worksheet,
+supply independent reviews or establish a new Lean result.
+
+For LIR-23, the decoder now renders a shared receipt and trigger once.
+Four regressions reproduced duplicate wording. The same 148 procedure
+and source-fidelity checks passed after the fix. A separate comparison
+found the same three older decoder failures before and after that change.
+The revised fixtures retain the deadline comparator and provenance-only
+recipient. Removing the deadline alone still leaves its independent
+event anchor. Removing both removes the full qualification.
+
+## Proof reuse across callers and invalidation
+
+For LIR-14, LIR-15 and LIR-22, check the [cache rules](ARCHITECTURE.md#proof-cache-identity-and-authority)
+before counting a hit as evidence. A trusted lookup used to accept a fresh
+advisory answer. A second request could also reuse a proof after whitespace
+changed inside a quoted literal. New text keys require the original UTF-8
+bytes. Retain old keys with their original receipts. Recompute any text
+obligation that has only a normalized historical key.
+
+The final local selection passed the same 676 distinct tests with the
+repository configuration and with the workflow's isolated pytest flags.
+This includes 290 legal cache tests, four checks of the native fixture
+loader and the original structured Leanstral key. The first collection
+used a stale package path. Repeating it against this checkout reproduced
+25 failures. Further tests exposed malformed flags, duplicate JSON fields,
+changed literals and publication after invalidation.
+
+The next persistence check needs the existing validation launcher and
+an operator-selected binding with its independent SHA-256. Run the
+[SQL persistence suite](../../../../tests/unit/logic/test_duckdb_proof_store_persistence.py)
+and the genuine SQL legal shadow test through that route. The local results
+cover in-memory stores and JSON files. They give no new SQL, installed
+Lean, model or statutory review result.
 
 ## Proof selection after a restart and split fingerprint checks
 
@@ -107,6 +910,15 @@ profiles and retains the content-hash check for earlier manifests.
 An explicit grouped profile still needs its similarity threshold when a
 projection drops the original builder metadata.
 
+The reviewed TRAIN pair route now reconciles each split jurisdiction with the
+replayed endpoint. On a fictional V4 ledger, changing or omitting jurisdiction
+moved the four protected rows to TRAIN under the same split config digest.
+Both changes reached ready masks after the ledger was signed again. Both now
+refuse, and a matched-jurisdiction control keeps its expected masks. The saved
+split schema still reads legacy records. A legacy row with unknown jurisdiction
+needs a new independently pinned split before it can supply current reviewed
+pair labels.
+
 The [split payload reader](../../../optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py)
 preserves saved refusals and operation restrictions in both the outer payload
 and the nested manifest after checking current split evidence. A pass in one
@@ -132,11 +944,22 @@ keeps the original failures and the added checks separate. Preserve earlier
 source and checkpoint identities. These fixtures grant no training or
 review authority and establish no model-quality result.
 
+## Verify held-out query fingerprints before reviewed ranking
+
+The [reviewed retriever](../../../optimizers/logic_theorem_optimizer/legal_joint_retrieval.py)
+captures the digest-selected split view before admission and uses it for ranking. It
+checks the query text against the split's token-set or Unicode fingerprint
+before scoring candidates. Four fictional signed cases exposed overlap
+that a missing or substituted fingerprint had concealed. A separate
+control reproduced a change to the split view between admission and ranking.
+The same digest-selected view now governs both steps. Existing checkpoints
+retain their original producer identities.
+
 ## Governing-definition dependency controls and Unicode payload identity
 
-The V3 span-consumer regression independently varies the dependency bytes and matching digest, the version, or both. Each rejects the old binding before callbacks and accepts a fresh fictional binding over the unchanged selected source and typed IR. All 22 selected ordinary tests passed, including 19 retained cases. [Consumer qualification](/tmp/LegalIR-80168-governing-definition-controls22-98ycciz8/actual-current-80168-definition-split-controls-ordinary22-qualified-closed.json)
+The V3 span-consumer regression independently varies the dependency bytes and matching digest, the version, or both. Each rejects the old binding before callbacks and accepts a fresh fictional binding over the unchanged selected source and typed IR. All 22 selected ordinary tests passed, including 19 retained cases. [Consumer qualification](<TEMP>/LegalIR-80168-governing-definition-controls22-98ycciz8/actual-current-80168-definition-split-controls-ordinary22-qualified-closed.json)
 
-The exact-payload metric rejects surrogate code points in strings and dictionary keys before taking its JSON snapshot. Two distinct inputs previously scored as exact matches, and four focused rejection controls reproduced the gap on the baseline. Valid supplementary characters retain the same comparison and wire digest. All 139 owning tests passed after the fix. [Metric qualification](/tmp/LegalIR-80168-Phase8-current-review-TAAFk00S/actual-current-80168-metric-unicode-ordinary139-qualified-closed.json)
+The exact-payload metric rejects surrogate code points in strings and dictionary keys before taking its JSON snapshot. Two distinct inputs previously scored as exact matches, and four focused rejection controls reproduced the gap on the baseline. Valid supplementary characters retain the same comparison and wire digest. All 139 owning tests passed after the fix. [Metric qualification](<TEMP>/LegalIR-80168-Phase8-current-review-TAAFk00S/actual-current-80168-metric-unicode-ordinary139-qualified-closed.json)
 
 ## Authenticated checkpoint continuation — local software implementation
 
@@ -154,11 +977,13 @@ The same input mode accepts `--operation-event` instead of `--observation`, or n
 
 `summarize_agent_turn_recovery_v1` derives `continuation` from the validated V2 frontier. Each candidate/poll/cleanup/policy-key group reports its exact total and explicit truncation, default 32 items and a maximum 64. Saved selection fields are never trusted. Live/unavailable owners remain unresolved even if a supplied cleanup flag is true. The summary exposes no original error/evidence body and does not fetch a receipt, poll a process, call a provider or start a worker. Fresh authoritative observations plus the existing atomic claim/admission are required before use. Policy holds, aliases, protected scopes, dependencies, pauses, unknown custody and charged attempts remain intact. Metadata cannot authorize retries, replacement of held owners, goal resume or legal admission.
 
-The current published `31ee4383` baseline passed 143 tests and 258 subtests. The extended isolated owner/CLI passed **157 tests and 297 subtests, zero failures/errors/skips** under the existing profile of one CPU, 60 CPU/wall seconds and 512 MiB address space. [Exact result](/tmp/legal-agent-operation-handoff-t08md0qs/checkpoint-input-o7ml759q/worktree/workspace/test-logs/agent-operation-handoff/final-checkpoint-chain-157/qualification.json). The initial two missing-interface failures and three edge-case assertions remain preserved. Namespace bootstrap qualifies metadata software only; package initialization, live dispatcher integration, provider recovery, Native work and statutory meaning remain unqualified. Existing provider policy stops remain held.
+The current published `31ee4383` baseline passed 143 tests and 258 subtests. The extended isolated owner/CLI passed **157 tests and 297 subtests, zero failures/errors/skips** under the existing profile of one CPU, 60 CPU/wall seconds and 512 MiB address space. [Exact result](<TEMP>/legal-agent-operation-handoff-t08md0qs/checkpoint-input-o7ml759q/worktree/workspace/test-logs/agent-operation-handoff/final-checkpoint-chain-157/qualification.json). The initial two missing-interface failures and three edge-case assertions remain preserved. Namespace bootstrap qualifies metadata software only; package initialization, live dispatcher integration, provider recovery, Native work and statutory meaning remain unqualified. Existing provider policy stops remain held.
 
-Current qualification on the `af675c91` base passed 157 checkpoint unit tests and 297 subtests. The isolated direct CLI accepted authenticated read-only planning and refused a wrong digest. Live deployment remains pending. The separate V3 consumer regression passed all 20 selected ordinary tests with the current fixture helper. It verifies that changing a governing-definition dependency invalidates an old binding before callbacks, while a freshly signed fictional binding consumes the same selected source and typed IR. [Checkpoint unit results](/tmp/LegalIR-af675-checkpoint-continuation-Ljco6KAw/exact-function-v02/worktree/workspace/test-logs/agent-operation-handoff/current-af675-checkpoint-continuation-157/qualification.json) [Direct CLI results](/tmp/LegalIR-af675-checkpoint-continuation-Ljco6KAw/exact-function-v02/direct-cli-fixture/actual-direct-authenticated-checkpoint-CLI-closed.json) [Consumer qualification](/tmp/LegalIR-af675-governing-definition-consumer20-hdmetc00/actual-current-af675-definition-consumer-ordinary20-qualified-closed.json)
+Current qualification on the `af675c91` base passed 157 checkpoint unit tests and 297 subtests. The isolated direct CLI accepted authenticated read-only planning and refused a wrong digest. Live deployment remains pending. The separate V3 consumer regression passed all 20 selected ordinary tests with the current fixture helper. It verifies that changing a governing-definition dependency invalidates an old binding before callbacks, while a freshly signed fictional binding consumes the same selected source and typed IR. [Checkpoint unit results](<TEMP>/LegalIR-af675-checkpoint-continuation-Ljco6KAw/exact-function-v02/worktree/workspace/test-logs/agent-operation-handoff/current-af675-checkpoint-continuation-157/qualification.json) [Direct CLI results](<TEMP>/LegalIR-af675-checkpoint-continuation-Ljco6KAw/exact-function-v02/direct-cli-fixture/actual-direct-authenticated-checkpoint-CLI-closed.json) [Consumer qualification](<TEMP>/LegalIR-af675-governing-definition-consumer20-hdmetc00/actual-current-af675-definition-consumer-ordinary20-qualified-closed.json)
 
 ## Requesting-lane recovery
+
+An operation registered before launch can keep its original null handle. After the runtime returns a typed handle, the same live owner can append a `record_handle` operation event using the existing checkpoint command. The first handle observation requires the original registration in retained history and the live owner's current observation in the input frontier. The event's `handle_observation` object uses `legal-ir-owned-operation-handle-observation/v1` and binds `operation_id`, `generation`, `handoff_sha256`, and the returned `handle` with its `kind` and `id`. The checkpoint retains the original handoff unchanged and exposes the returned handle in the existing operation status. A second agent can identify the recorded operation from that status. Exact event replay is idempotent, and a new handle changes the lane wake key. Independent closeout and owner cleanup still use their existing checks.
 
 The existing agent-turn recovery command can plan for a known requesting
 task. A lane with a live or unavailable owned operation gets its original
@@ -190,23 +1015,86 @@ unstable wake key before passing on the integrated code. Direct CLI checks
 confirmed a stable wait key across repeated observations, authenticated
 planning for the original owner, and refusal of a wrong checkpoint digest.
 Live service activation remains separate.
-[Local qualification](/tmp/LegalIR-1ee8-supervisor-lane-handoff-D3qYXi93/actual-current-lane-handoff-171-closed.json)
+[Local qualification](<TEMP>/LegalIR-1ee8-supervisor-lane-handoff-D3qYXi93/actual-current-lane-handoff-171-closed.json)
+
+## Temporal meaning and saved output checks
+
+The [canonical compiler](../../legal_ir/canonical_compiler.py) now requires
+the complete observed phrase for typed temporal qualifiers. The existing
+atom-projection revision records this change. A nearby number, trigger,
+calendar or actor cannot substitute for the observed one. The
+[deontic parser](../../deontic/utils/deontic_parser.py) keeps a following
+exception or condition separate from the consultation target. Formula
+export preserves just the complete composite deadline when its shorter
+`within` record describes the same alternatives. A trigger that shares
+only a prefix remains a separate predicate. The parser keeps “absent
+members” in a consultation target and separates “absent a quorum”.
+An overlong numeric year or a year with a word suffix causes abstention
+even when the vocabulary contains a truncated date.
+
+The [semantic recompilation gate](../../bridge/recompilation.py) preserves
+explicit partial disclosures from either compile stage and withholds a
+fidelity receipt even when the two reduced IRs match. The original stage
+results remain available for diagnostics.
+
+[Family export](../family_qualification.py) refuses a duration sidecar
+that reverses an explicit temporal relation. A normalized minimum binds
+to one exact compatible atom and retains that atom's wording. Underscores
+are expanded only for the comparison. The original temporal atom is kept.
+
+The [saved V11 generator verifier](../../../optimizers/logic_theorem_optimizer/autoencoder_inference.py)
+replays the request-pinned tokenizer on nonempty EOS bodies before scoring.
+V11 and V12 share the text replay check. The retained metadata-only
+comparison keeps its historical scope.
+
+Saved V11 and V12 source-only evaluations also require empty retrieved and permitted example lists in the producer arguments. The reader rejects supplied examples even when the retained generation receipt and evaluation agree on their argument digest. The check applies to saved evidence replay. The local regression uses fictional inputs.
+
+The [review attachment check](../legal_norm_content_adjudication_v1.py)
+recognizes both source-bound preparation versions. The signed fictional
+controls distinguish the preparation alone from the same preparation
+accompanied by independent process evidence. The real Title 10
+worksheets still require independent review.
 
 ## Complete Lean version responses
 
-The generic Lean backend rejects a truncated version response before caching the Lean identity or launching compilation. The reproduced false acceptance now returns UNAVAILABLE. The nine focused cases and all 462 ordinary backend cases passed. Four installed-Lean cases remain separate from that ordinary run. [Qualification](/tmp/LegalIR-Lean-version-truncation-VojNTSqz/actual-isolated-Lean-version-truncation-red-green-and-ordinary462-closed.json)
+The generic Lean backend rejects a truncated version response before caching the Lean identity or launching compilation. The reproduced false acceptance now returns UNAVAILABLE. The nine focused cases and all 462 ordinary backend cases passed. Four installed-Lean cases remain separate from that ordinary run. [Qualification](<TEMP>/LegalIR-Lean-version-truncation-VojNTSqz/actual-isolated-Lean-version-truncation-red-green-and-ordinary462-closed.json)
 
 ## Ordered release replay and mixed TDFOL validation
 
-All 53 release CLI cases passed in one ordered run on `d0354907` on the existing one-CPU profile. Collection, calls, and JUnit order matched. The run took 490.53 seconds of wall time including launcher overhead. The four earlier CPU-limited attempts remain in the history. [Ordered release qualification](/tmp/LegalIR-d035-ordered53-H16vGKVL/actual-current-d035-ordered53-closed.json)
+All 53 release CLI cases passed in one ordered run on `d0354907` on the existing one-CPU profile. Collection, calls, and JUnit order matched. The run took 490.53 seconds of wall time including launcher overhead. The four earlier CPU-limited attempts remain in the history. [Ordered release qualification](<TEMP>/LegalIR-d035-ordered53-H16vGKVL/actual-current-d035-ordered53-closed.json)
 
-The existing managed R5 route then used the same frozen Datasets checkout and the pinned Accelerate runtime to build the fictional three-unit mixed TDFOL project. The original Lean build checked 10 modules and reported empty axiom dependencies for 30 obligations. The selected unit-3 theorem was checked under explicit quantified premises. The same live handle and caller reached the checked release consumer without a second build. Missing current review, a different exact request, and a revoked reviewer were each refused. The fixture yielded no promoted proof receipt, statutory admission, training eligibility, or release. [Native evidence](/tmp/LegalIR-d035-ordered53-H16vGKVL/current-mixed-r5/actual-current-d035-conditional-mixed-TDFOL-R5-closed.json)
+The existing managed R5 route then used the same frozen Datasets checkout and the pinned Accelerate runtime to build the fictional three-unit mixed TDFOL project. The original Lean build checked 10 modules and reported empty axiom dependencies for 30 obligations. The selected unit-3 theorem was checked under explicit quantified premises. The same live handle and caller reached the checked release consumer without a second build. Missing current review, a different exact request, and a revoked reviewer were each refused. The fixture yielded no promoted proof receipt, statutory admission, training eligibility, or release. [Native evidence](<TEMP>/LegalIR-d035-ordered53-H16vGKVL/current-mixed-r5/actual-current-d035-conditional-mixed-TDFOL-R5-closed.json)
 
 ## Lean result binding and Native CI
 
-The Lean backend checks the runtime on both version and compiler result records before accepting evidence. Three substituted-runtime cases moved from false acceptance to refusal. All 461 ordinary backend cases passed after updating the fixture pin for the appended proof-cache selector tests. Four installed-Lean cases were outside that ordinary run. [Backend qualification](/tmp/LegalIR-Lean-runtime-result-binding-m0ux83ps/actual-isolated-Lean-fixture-pin-ordinary461-closed.json)
+### Exit codes and mixed input depth
 
-The existing CI workflow now triggers for canonical CID utility changes. Its Native preservation JUnit gate checks all 19 preservation cases and both whole-norm cases exactly once. All 18 offline checks passed. The hosted run for `d0354907` stopped before any Native job step because GitHub reported an account billing lock. [Offline qualification](/tmp/LegalIR-P8-native-ci-roster-xYDd3j7E/actual-native-ci-cid-trigger-and-roster-private-closed.json) [GitHub Actions run](https://github.com/endomorphosis/ipfs_datasets_py/actions/runs/46361777118)
+LIR-14 and LIR-22. A zero exit code must be a built-in integer. Four
+synthetic builds previously passed with Boolean or floating-point zero.
+The corrected [process runner](../../backends/process.py) reports a
+malformed status as an error. It preserves the raw value for diagnostics.
+A separate test exposed a valid mixed request with 29 nested negations
+that failed before verification. The [native reader](../legal_native_ast_preservation_native.py)
+now uses the preparation limit for both the report and the request.
+
+The same 22 regression cases went from 12 failures to 22 passes. The
+broader local run passed 610 preservation, 170 process and 561 kernel
+software cases. The kernel suite skipped its nine installed-tool cases.
+Six workspace tests also failed on the original runner because the
+fixture replaced the launcher. The fixture now checks allowed Python
+commands before launch and keeps the real process class.
+
+Separately, Lean 4.34.1 passed the 19 preservation and two whole-norm
+cases selected by the existing workflow. The local runs yielded 161
+theorem observations across 156 distinct names. All dependency lists
+were empty. No legal review, corpus entry or training permission follows
+from these checks. Hosted CI was not run for this change.
+
+### Previous checks
+
+The Lean backend checks the runtime on both version and compiler result records before accepting evidence. Three substituted-runtime cases moved from false acceptance to refusal. All 461 ordinary backend cases passed after updating the fixture pin for the appended proof-cache selector tests. Four installed-Lean cases were outside that ordinary run. [Backend qualification](<TEMP>/LegalIR-Lean-runtime-result-binding-m0ux83ps/actual-isolated-Lean-fixture-pin-ordinary461-closed.json)
+
+The existing CI workflow now triggers for canonical CID utility changes. Its Native preservation JUnit gate checks all 19 preservation cases and both whole-norm cases exactly once. All 18 offline checks passed. The hosted run for `d0354907` stopped before any Native job step because GitHub reported an account billing lock. [Offline qualification](<TEMP>/LegalIR-P8-native-ci-roster-xYDd3j7E/actual-native-ci-cid-trigger-and-roster-private-closed.json) [GitHub Actions run](https://github.com/endomorphosis/ipfs_datasets_py/actions/runs/46361777118)
 
 ## Durable owned-operation handoffs — isolated implementation
 
@@ -226,35 +1114,35 @@ Inspection authenticates raw bytes, checks saved event/frontier commitments and 
 
 Closeout schema `legal-ir-owned-operation-closeout/v1` binds the exact handoff digest, generation and receipt descriptor, with independent operation/owner/Source/compute/storage checks. The existing operation owner/verifier authenticates those bytes and checks before submission. This adapter validates supplied metadata, not receipt truth. Status is `closure_metadata_recorded`; separate provider cleanup evidence is still required. Partial closeouts retain occupancy. Policy holds, dependencies, original errors, charged attempts and admission remain effective. Retry, owner resume, goal mutation, budget reset and dispatch flags stay false.
 
-Isolated qualification passed **143 tests and 258 subtests, zero failures/errors/skips**, against the published `d0354907` owner/helper/CLI with namespace bootstrap. [Exact local result](/tmp/legal-agent-operation-handoff-t08md0qs/worktree/workspace/test-logs/agent-operation-handoff/final-143-adversarial/qualification.json). The original missing-handoff and cross-task collision failures, and the later parser-test assumption failure, remain recorded. Package initialization, live scheduler/provider integration and canonical adoption remain unqualified. The earlier unknown Native custody is not reclassified; the full eight-phase objective remains active.
+Isolated qualification passed **143 tests and 258 subtests, zero failures/errors/skips**, against the published `d0354907` owner/helper/CLI with namespace bootstrap. [Exact local result](<TEMP>/legal-agent-operation-handoff-t08md0qs/worktree/workspace/test-logs/agent-operation-handoff/final-143-adversarial/qualification.json). The original missing-handoff and cross-task collision failures, and the later parser-test assumption failure, remain recorded. Package initialization, live scheduler/provider integration and canonical adoption remain unqualified. The earlier unknown Native custody is not reclassified; the full eight-phase objective remains active.
 
 ## Canonical CID parsing for corpus digest checks
 
-Legal corpus digest checks reuse the result of canonical CID parsing for the independent SHA-256 comparison. The parser still checks spelling, codec, hash and digest width. The original string return and dependency and field error order are preserved. Both owning test files passed 57 cases. The existing loaded-owner registry test also passed. Archived span audit pins retain their original source revisions. [Software qualification](/tmp/LegalIR-canonical-cid-reuse-LON73xX9/actual-cid-final-compatibility-qualification-closed.json)
+Legal corpus digest checks reuse the result of canonical CID parsing for the independent SHA-256 comparison. The parser still checks spelling, codec, hash and digest width. The original string return and dependency and field error order are preserved. Both owning test files passed 57 cases. The existing loaded-owner registry test also passed. Archived span audit pins retain their original source revisions. [Software qualification](<TEMP>/LegalIR-canonical-cid-reuse-LON73xX9/actual-cid-final-compatibility-qualification-closed.json)
 
-One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop CPU time was 141.08 and 135.38 seconds. Wall time was 143.07 and 136.90 seconds. The ordered release suite requires its own qualification. [Timing evidence](/tmp/LegalIR-case41-cid-comparison-tcKrX9QG/actual-final-cid-case41-timing-closed.json)
+One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop CPU time was 141.08 and 135.38 seconds. Wall time was 143.07 and 136.90 seconds. The ordered release suite requires its own qualification. [Timing evidence](<TEMP>/LegalIR-case41-cid-comparison-tcKrX9QG/actual-final-cid-case41-timing-closed.json)
 
 ## Reconcile durable proof-cache selectors on reload
 
 Reload refuses conflicting explicit selections for the same source and profile before replacing any verified indexes. A single explicit selection in a partial legacy index also supplies its matching inferred selector. Other source selections and exact historical CID reads retain their behavior.
 
-The same 22 guarded local ordinary cases went from 18 passes and four expected failures to 22 passes. The four failures covered both explicit conflict orientations and both partial legacy selector layouts. Collection, call and JUnit order matched, with unchanged source fences and closed custody. [Qualification](/tmp/LegalIR-current-proof-index-consistency-VxbP2dUS/actual-proof-cache-index-consistency-ordinary22-local-closed.json)
+The same 22 guarded local ordinary cases went from 18 passes and four expected failures to 22 passes. The four failures covered both explicit conflict orientations and both partial legacy selector layouts. Collection, call and JUnit order matched, with unchanged source fences and closed custody. [Qualification](<TEMP>/LegalIR-current-proof-index-consistency-VxbP2dUS/actual-proof-cache-index-consistency-ordinary22-local-closed.json)
 
 The reviewed graph adapter detaches its inputs once, then recomputes the same bounded commitment at both custody checkpoints without constructing more input copies. The source-bound input and producer checks remain separate. In a fictional V3 replay, the observed full-envelope snapshot count fell from five to one. Eight software cases passed across V2, V3 and source-bound V4, including the five existing custody mutations. The mixed release suite and its elapsed time remain unqualified.
 
 ## Graph dependency invalidation observation consistency
 
-Graph invalidation now computes stale and reusable artifacts from the same validated observation copies that it records. The owning suite passed 38 cases, including new late artifact and policy-pin changes. All 13 counted and parent review cases passed against the updated dependency pin. The negative controls use the original reviewed dependency bytes from the retained historical source. [Local qualification](/tmp/Guide690-P2-graph-invalidation-observation-y1wim5u8/actual-graph-invalidation-snapshot-38-and-review13-qualified.json)
+Graph invalidation now computes stale and reusable artifacts from the same validated observation copies that it records. The owning suite passed 38 cases, including new late artifact and policy-pin changes. All 13 counted and parent review cases passed against the updated dependency pin. The negative controls use the original reviewed dependency bytes from the retained historical source. [Local qualification](<TEMP>/Guide690-P2-graph-invalidation-observation-y1wim5u8/actual-graph-invalidation-snapshot-38-and-review13-qualified.json)
 
 ## Shareable recovery checkpoint status
 
-The existing recovery CLI can emit a limited status after durably writing an observation checkpoint. The status distinguishes a retained policy hold from cleanup confirmation without exposing the original error or evidence references. The local owning suite passed 105 tests and 194 subtests, including refused syncs and checkpoint replacement. [Local qualification](/tmp/Guide690-agent-recovery-checkpoint-status-yq8b7jos/green-checkpoint-status-qualification.json)
+The existing recovery CLI can emit a limited status after durably writing an observation checkpoint. The status distinguishes a retained policy hold from cleanup confirmation without exposing the original error or evidence references. The local owning suite passed 105 tests and 194 subtests, including refused syncs and checkpoint replacement. [Local qualification](<TEMP>/Guide690-agent-recovery-checkpoint-status-yq8b7jos/green-checkpoint-status-qualification.json)
 
 ## Local structured policy-error recovery hardening — 2026-11-28
 
 The existing recovery classifier now recognizes the provider's exact `codexErrorInfo: "cyberPolicy"` selector even with an absent, null or localized message. Original errors, holds, operation aliases, goal restrictions, cleanup requirements and spent attempts remain intact. Independent tasks retain their existing authorization and admission checks. No new dispatcher or permission path is introduced.
 
-The owning suite passed **103 tests and 191 subtests**, including saved-observation CLI checkpoint/fsync checks. The preserved baseline had 16 failed assertions and two missing-hold index errors; structured refusals could lose their hold across aliases or accepted later history. See [local qualification](/tmp/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json). The tests use real owner/CLI bodies with namespace bootstrap and do not qualify package initialization, live provider recovery, Native execution or legal meaning.
+The owning suite passed **103 tests and 191 subtests**, including saved-observation CLI checkpoint/fsync checks. The preserved baseline had 16 failed assertions and two missing-hold index errors; structured refusals could lose their hold across aliases or accepted later history. See [local qualification](<TEMP>/legal-policy-stop-recovery-7n41wzei/green-cli-structured-policy-qualification.json). The tests use real owner/CLI bodies with namespace bootstrap and do not qualify package initialization, live provider recovery, Native execution or legal meaning.
 
 ## Provider-turn continuation checkpoint — local software change
 
@@ -264,14 +1152,14 @@ Observation mode requires an exclusive checkpoint output. Success follows file a
 
 All 95 local owning unit/CLI tests and 171 subtests passed, zero failures/errors/skips: 67 retained tests plus 28 new controls. Source hashes remained unchanged and the Source READ closed. Limits were one CPU, 60 CPU/wall seconds and 512MiB address space. Independent static review found three issues fixed before qualification: digesting mutable input twice, allowing refusal-evidence rewrites, and missing post-directory-sync identity checks. The tests cover those findings, duplicate events, wrong owners, unknown cleanup, failed syncs and retained budget/policy barriers. The exact runtime/test source was requalified against current main `25bbaf0ed1ff45b4dee97b77b58c2349b5351990` during normal-main integration: 95 tests and 171 subtests passed again under the same bounded local profile, with the Source READ closed. This software change does not execute a live provider request, replay a rejected operation, change a host goal, or qualify Native Lean, statutory meaning, model training or corpus admission. The earlier 67-test record and broader failed runs remain historical.
 
-Local evidence: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-agent-turn-observation-checkpoint-local95-v01.json` (2438 bytes / SHA256 `7287b4e19cebb8d8fea57f6fc23246d3e2f9a0d54586f8a901fdc76906c7089d`).
+Local evidence: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-agent-turn-observation-checkpoint-local95-v01.json` (2438 bytes / SHA256 `7287b4e19cebb8d8fea57f6fc23246d3e2f9a0d54586f8a901fdc76906c7089d`).
 
 
 ## Agent-owner continuation recovery — local software change
 
 The current supervisor owner adds versioned goal-control reconciliation and independent scheduling through `agent-turn-recovery`. The original private turn-only draft ignored supplied pause metadata; this was reproduced before modification. V1 now rejects goal-aware fields, and V2 requires the same-goal authority/order domain, retained operation and reconciliation histories, an exact observed owner and explicit run-wide execution-hold data. Older paused state under a newer active directive can yield one owner reconciliation request without suppressing independent authorized work. Explicit pause, blocked/unknown/completed state, policy holds and usage restrictions remain barriers. No owner restart, runtime, legal, model or corpus authority is granted.
 
-Staged local unit/CLI qualification passed 67 tests with zero failures/errors/skips, including 39 retained controls and 28 added controls. The local run used one CPU, 60 CPU/wall seconds and 512MiB address-space bounds; the shared Source READ closed. Independent static review found and prompted fixes for lost policy holds, directive/pause-cycle replay, stale blocked-state handling, spent-count regression and incomplete request guards. Final current-checkout qualification passed all 67 owning unit/CLI cases and 151 subtests in 0.98s, with zero failures/errors/skips and closed Source READ. The broader regression attempts are preserved: the first had 147 passes and 23 failures, principally missing the Accelerate package; explicit current-checkout resolution then reached a 512MiB MemoryError before broader completion. Limits were not raised, and those runs supply no broader-suite qualification. The original supervisor byte prefix and the complete pre-change CLI byte inverse match exactly. Exact evidence: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-agent-owner-goal-control-recovery-local67-v01.json` (3809 bytes / SHA256 `63edb176fb3c13612c7a82b23fcfaab7350cdd008dd5e1836d9bb2672311ea6d`). This is not a live Codex goal mutation, Native Lean test, statutory review, runtime integration deployment or completion of the eight-phase mission.
+Staged local unit/CLI qualification passed 67 tests with zero failures/errors/skips, including 39 retained controls and 28 added controls. The local run used one CPU, 60 CPU/wall seconds and 512MiB address-space bounds; the shared Source READ closed. Independent static review found and prompted fixes for lost policy holds, directive/pause-cycle replay, stale blocked-state handling, spent-count regression and incomplete request guards. Final current-checkout qualification passed all 67 owning unit/CLI cases and 151 subtests in 0.98s, with zero failures/errors/skips and closed Source READ. The broader regression attempts are preserved: the first had 147 passes and 23 failures, principally missing the Accelerate package; explicit current-checkout resolution then reached a 512MiB MemoryError before broader completion. Limits were not raised, and those runs supply no broader-suite qualification. The original supervisor byte prefix and the complete pre-change CLI byte inverse match exactly. Exact evidence: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-agent-owner-goal-control-recovery-local67-v01.json` (3809 bytes / SHA256 `63edb176fb3c13612c7a82b23fcfaab7350cdd008dd5e1836d9bb2672311ea6d`). This is not a live Codex goal mutation, Native Lean test, statutory review, runtime integration deployment or completion of the eight-phase mission.
 
 ## Current frontier — milestone480, 2026-11-21
 
@@ -306,7 +1194,7 @@ Current policy preparation retained an ordinary metadata failure: collector53902
 
 Actual same-parent Native execution, installed Lean build, new-generation retained packet and immediate physical facade replay remain **PENDING**. Current policy preparation uses fresh Source metadata, genuine existing disk ledger/named roots and normal namespace profiles, without requiring a historical A-v10 recipe. User-authorized operating headroom is900s wall/840s CPU for the measured ordinary retry, the same scheduler's base16/effective32 child slots, and monotone Source caps1.5 GiB total/1.25 GiB internal. All Source/disk and failed-attempt charges remain; this documentation changes no limits and creates no namespace, grant or dispatch.
 
-The [private grouped bridge index](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/physical-definition-realization-bridge-four-guide-proposal-v02/physical-definition-realization-bridge-evidence-index-v02.json) (32,191 bytes/SHA256 `9e7b7b535cd30456926e1aa2231d5756aea7fa5bcb41df19b3e78bb37b329338`) retains exact reports, raw JUnits/diagnostic, source generations and existing owner APIs. Private/tmp navigation is not portable published proof. The separate real statutory3-document/4-occurrence/64-question pilot stays4 pending groups with0 authenticated evidence/reviews, null governing edition/applicability, false authority and zero masks. Earlier418/ad788 and old Native93/4127 remain separate; no422 union is claimed. No statutory meaning, native AST admission, model/pretrained quality, training/convergence, gold/corpus release or programme completion is established. All24 task contracts/states and126 component identities/statuses remain unchanged.
+The [private grouped bridge index](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/physical-definition-realization-bridge-four-guide-proposal-v02/physical-definition-realization-bridge-evidence-index-v02.json) (32,191 bytes/SHA256 `9e7b7b535cd30456926e1aa2231d5756aea7fa5bcb41df19b3e78bb37b329338`) retains exact reports, raw JUnits/diagnostic, source generations and existing owner APIs. Private/tmp navigation is not portable published proof. The separate real statutory3-document/4-occurrence/64-question pilot stays4 pending groups with0 authenticated evidence/reviews, null governing edition/applicability, false authority and zero masks. Earlier418/ad788 and old Native93/4127 remain separate; no422 union is claimed. No statutory meaning, native AST admission, model/pretrained quality, training/convergence, gold/corpus release or programme completion is established. All24 task contracts/states and126 component identities/statuses remain unchanged.
 
 ## Official occurrences: complete pending source pilot and owning tests — 2026-11-20
 
@@ -318,7 +1206,7 @@ A separate **real retained-source pilot on the same Source epoch** completed pre
 
 Preserve the incomplete 94-stdout-pass/240-CPU cutoff without final JUnit, the 144-pass/9-failure fixture cohort, pilot v03's missing unknown-observation-map refusal and caller v04's static stale-pin refusal with no runtime dispatch. The corrected fixture lists every declared dependency artifact and pin as unknown (`null`), without invented observations. The first corrected pilot v05 succeeded separately at Source`8d4ef3dc…`; it is not retagged as the final`33cface9…` pilot. All original failures and receipts remain retained.
 
-One [grouped evidence index](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/official-source-occurrence-four-guide-proposal-v01/official-source-occurrence-evidence-index-v01.json) (16,956 bytes/SHA256 `841078dbea7e22831a917b66d3cfbd2a9f04a5ea8c454440369157101f1ff7d2`) links exact software and pending-source scopes, raw outputs and preserved histories. Private receipts are optional navigation, not portable published proof. The earlier 418 pending parent/official groups at Source`ad788f8c…` retain their separate population; no 422-group union is claimed. LIR-02/LIR-05/LIR-06 retain their statuses, criteria and dependencies. The §101-inclusive pending source roster is now mechanically available; governing-source/edition/applicability decisions, independent meaning review, native AST admission, model/training/convergence, gold/corpus release and the full eight-phase objective remain open. Current R/A physical-bridge postimages are private and unrun at this checkpoint; their genuine guard reproduction is separate from qualified bridge integration.
+One [grouped evidence index](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/official-source-occurrence-four-guide-proposal-v01/official-source-occurrence-evidence-index-v01.json) (16,956 bytes/SHA256 `841078dbea7e22831a917b66d3cfbd2a9f04a5ea8c454440369157101f1ff7d2`) links exact software and pending-source scopes, raw outputs and preserved histories. Private receipts are optional navigation, not portable published proof. The earlier 418 pending parent/official groups at Source`ad788f8c…` retain their separate population; no 422-group union is claimed. LIR-02/LIR-05/LIR-06 retain their statuses, criteria and dependencies. The §101-inclusive pending source roster is now mechanically available; governing-source/edition/applicability decisions, independent meaning review, native AST admission, model/training/convergence, gold/corpus release and the full eight-phase objective remain open. Current R/A physical-bridge postimages are private and unrun at this checkpoint; their genuine guard reproduction is separate from qualified bridge integration.
 
 ## Existing scheduler capacity and whole-norm Native checkpoint — 2026-11-19
 
@@ -340,7 +1228,7 @@ Current installed Transformers4.52.1 software is now qualified on Source4,166/`0
 
 The four earlier retention69 failures remain history: attempt01 preexecution workspace-placeholder refusal, attempt02 missing requested lazy provider, attempt03 all69 setup errors at the buffer-only `original_inv_freq` fixture assumption, and attempt04 all69 setup errors in the unchanged product (36 Llama `rope_parameters`,33 Qwen2 `layer_types`). A fixture-only correction preserved the installed plain attribute; the later reviewed worker compatibility/state/cache correction is a different generation. Current21/69 success neither erases those failures nor migrates their checkpoints or qualification.
 
-One [milestone evidence index](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/qualified-resource-capacity-and-whole-norm-native-four-guide-proposal-v03/milestone-evidence-index-v03.json) (22,229 bytes / SHA256 `e2bf3dbe51e72bc579fd3e836340c8daceb8b746d5e31825e3960ca1c223bb41`) binds the separate43/47-case resource scopes, public capacity32 transition, original failed transport, corrected Native93 packet, current42-file source replay, later current21+69 software qualification and all four earlier failed retention69 attempts. Private `/tmp` receipts are optional navigation, not portable published proof. Keep Source4,127 Native,4,162 scheduler43,4,166/`ad788f8c…` raw replay and4,166/`0830938b…` scheduler47/failed69 and4,166/`0658fcc4…` currentworker21+69 distinct from earlier cohorts. Statutory source/edition/meaning reviews, the §101-inclusive pilot, model/training convergence, gold/corpus/release authority and the full eight-phase goal remain open; no task state or acceptance criterion is promoted.
+One [milestone evidence index](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/qualified-resource-capacity-and-whole-norm-native-four-guide-proposal-v03/milestone-evidence-index-v03.json) (22,229 bytes / SHA256 `e2bf3dbe51e72bc579fd3e836340c8daceb8b746d5e31825e3960ca1c223bb41`) binds the separate43/47-case resource scopes, public capacity32 transition, original failed transport, corrected Native93 packet, current42-file source replay, later current21+69 software qualification and all four earlier failed retention69 attempts. Private `/tmp` receipts are optional navigation, not portable published proof. Keep Source4,127 Native,4,162 scheduler43,4,166/`ad788f8c…` raw replay and4,166/`0830938b…` scheduler47/failed69 and4,166/`0658fcc4…` currentworker21+69 distinct from earlier cohorts. Statutory source/edition/meaning reviews, the §101-inclusive pilot, model/training convergence, gold/corpus/release authority and the full eight-phase goal remain open; no task state or acceptance criterion is promoted.
 
 ## Complete source-context review: current software qualification — 2026-11-19
 
@@ -348,9 +1236,9 @@ Reuse `corpus_source_review.py` and its `complete-parent-official-source-context
 
 Seven existing cases in `tests/unit/logic/autoformal/test_corpus_source_review.py` passed once: one genuine synthetic-signature/full-assessment-validator case, two malformed-output early refusals, and four resealed authority/pending/blocker/membership refusals. Their real local Parquet/JSON/AST and HTML inputs are authored fixtures; synthetic signatures grant no legal review. Collection/run took 0.476001s/25.621291s, with exactly seven JUnit cases and zero failures/errors/skips. All four 4,131-entry source maps matched epoch `5c95b300192b068ea1806d48932c525f4bc79b37a06babb8b9c8f581c94338e8`; both SDK lifecycles, readers, workspaces and Source READs closed. Runtime R/A HEADs remain `ebab0edfa5b5630a3acd8ad7e133447a51d49252`/`534a5362996fa4bf4fb453fbc09fe896fea35c7c`, with code bound separately to feature `34e0feacb54172d3494b6666c4a42e3be70c0829`. No Source epoch adoption is implied by publication.
 
-[Closed ordinary receipt](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/LIR03-focused-assessment-validator-seven-ordinary-controls-v01/selected-source-review-seven-ordinary-output-v01/closed-LIR03-seven-ordinary-assessment-validator-result-v01.json) is 20,115 bytes / SHA256 `2e1318a37a3b04dd24c921b8cdfb975022fa6bcbdf39f894979e7fc7f82c4cad`; it binds the complete 8,017,945-byte raw report (`134ca8ea…`), original Mapping-backed JUnit bytes (1,591 / `e0912804…`) and exact collection. No product implementation changed for this run. The inert v1 report-metadata correction and cache-only post-run checker assumptions remain preparation history, not failed tests or reruns. Private receipts are retained diagnostics, not portable published proof.
+[Closed ordinary receipt](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/LIR03-focused-assessment-validator-seven-ordinary-controls-v01/selected-source-review-seven-ordinary-output-v01/closed-LIR03-seven-ordinary-assessment-validator-result-v01.json) is 20,115 bytes / SHA256 `2e1318a37a3b04dd24c921b8cdfb975022fa6bcbdf39f894979e7fc7f82c4cad`; it binds the complete 8,017,945-byte raw report (`134ca8ea…`), original Mapping-backed JUnit bytes (1,591 / `e0912804…`) and exact collection. No product implementation changed for this run. The inert v1 report-metadata correction and cache-only post-run checker assumptions remain preparation history, not failed tests or reruns. Private receipts are retained diagnostics, not portable published proof.
 
-The [whole-flow static review](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/LIR03-current-generation-whole-flow-static-review-v01.json) is 58,004 bytes / SHA256 `7d6e16de1c1f4a24796c39ec314f31cb42f4c1c3b12ebfbb56570f5306499cc8`. All 25 current producers are bound; nine differ from the old replay. Fresh catalog relocation is supported by AST-literal extraction from the byte-identical current source; preserve old paths, catalogs and reports unchanged. From original inputs through preparation, assessment and independent final validation, the static successful path has 41 selected-parent operations plus one preflight: 84 full-file hashes / 31,439,323,608 parent hash-read bytes, before page/footer and witness I/O. A coarse parent-I/O ceiling is 69,377,326,750 bytes. These are static counts, not measured runtime/RSS or a resource grant.
+The [whole-flow static review](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/LIR03-current-generation-whole-flow-static-review-v01.json) is 58,004 bytes / SHA256 `7d6e16de1c1f4a24796c39ec314f31cb42f4c1c3b12ebfbb56570f5306499cc8`. All 25 current producers are bound; nine differ from the old replay. Fresh catalog relocation is supported by AST-literal extraction from the byte-identical current source; preserve old paths, catalogs and reports unchanged. From original inputs through preparation, assessment and independent final validation, the static successful path has 41 selected-parent operations plus one preflight: 84 full-file hashes / 31,439,323,608 parent hash-read bytes, before page/footer and witness I/O. A coarse parent-I/O ceiling is 69,377,326,750 bytes. These are static counts, not measured runtime/RSS or a resource grant.
 
 Next use the existing caller resource/Source/retention owners to bind a finite current-generation replay; retain every validator and full-file fence. Do not repin old outputs or assume the new population is 418. The original roster has 20 span records, six parent rows and ten official documents, including §§7213/7214 but no §101; it does not complete the statutory definition-and-two-use pilot. Real source/edition/meaning reviews, Native/proof/corpus admission, numerical convergence and the full eight-phase goal remain open. Original Native session42018 remains raw-held and unverified; this ordinary result neither resolves nor adopts it.
 
@@ -385,7 +1273,7 @@ Recorded postimages:
 
 The A owner recognizes only the two independently Source-declared/compiled realization wrappers in its existing Native bootstrap; complete population, code, closure and identity guards remain. The existing A cross-domain control checks both closed-shape and independently pinned packet-population refusals. The R fixture explicitly calls the direct V3 API and checks its direct-packet profile; public chunk transport remains separate. No new implementation owner, child, controller or DATA bootstrap is introduced.
 
-Root audit `d423c5` binds the retained aggregate `/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/ordinary1690-two-source-epochs-qualified-scope-aggregate-v01.json` (35,069 bytes / SHA256 `76ea1a82d4b2a1e7bec2e71c5f6519605f4f796078956ac2f56dca067c63213f`), exact-case crosswalk (401,587 / `45901be81414ecb57211c06189d5da5769768442b91d31f9188751ab3c60295b`) and failure/timeout history index (7,608 / `9933ee26c4729605fc4849ab83ce5e82a328e799824236c9e4765f1cbe140122`). These artifacts are private, retained under `/tmp` and hash-pinned; they are **not public or portable published proof**. This guide update adds no generated runtime archive, database, checkpoint, dataset or model payload. The aggregate itself performs zero Source body reads; this proposal uses immutable private inputs. Original canonical R `3f1691d59cc0a310750c0b441b51d3528b17eb85` and A `81b5e11f3c6063486a7cadc6c3d4c6ea50e85bb2` checkouts/HEADs remain unchanged.
+Root audit `d423c5` binds the retained aggregate `<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/ordinary1690-two-source-epochs-qualified-scope-aggregate-v01.json` (35,069 bytes / SHA256 `76ea1a82d4b2a1e7bec2e71c5f6519605f4f796078956ac2f56dca067c63213f`), exact-case crosswalk (401,587 / `45901be81414ecb57211c06189d5da5769768442b91d31f9188751ab3c60295b`) and failure/timeout history index (7,608 / `9933ee26c4729605fc4849ab83ce5e82a328e799824236c9e4765f1cbe140122`). These artifacts are private, retained under `/tmp` and hash-pinned; they are **not public or portable published proof**. This guide update adds no generated runtime archive, database, checkpoint, dataset or model payload. The aggregate itself performs zero Source body reads; this proposal uses immutable private inputs. Original canonical R `3f1691d59cc0a310750c0b441b51d3528b17eb85` and A `81b5e11f3c6063486a7cadc6c3d4c6ea50e85bb2` checkouts/HEADs remain unchanged.
 
 The existing 24 ordered tasks, their statuses/frontiers/acceptance criteria, 125 components and 466 previous evidence records remain intact; the single new catalog evidence ID is `ordinary-main-compatibility-two-source-epochs-20261119`. Existing COMPLETE statuses retain only their historical scopes. This milestone does not complete all eight phases or the overall goal. Actual Native build/resource or toolchain admission, legal/statutory meaning or release authority, model training/inference/convergence, and immutable remote readback remain pending.
 
@@ -443,11 +1331,11 @@ This bounded fixture result remains separate from GREEN140, GREEN141, RED failur
 
 A separate ordinary software case is now qualified: one collected / one PASS, zero failures, errors or skips (Root `748b15` / `bd7bdb`), with collection SDK 0.974848455s, run SDK 9.555180792s and JUnit suite 9.254s. It prepares the same three fictional units and full nine-field IR, refuses a swapped admitted target with fresh valid commitments before any callback, then makes one detached inspection callback using the original signed admission inputs. The 30 obligations are declared preparation only, not 30 kernel-checked proofs. No Native/compiler/model command or legal, gold, corpus/release authority follows.
 
-The test postimage is `340,694 bytes / SHA256 19bb4e18021e3ef8b510b113f1599e86dcb0d8fe3729dda3d2643a7a07076ab3`, locally recorded by code commit `34eba72e839a06dd7c7639eb37faf4631e39d3f3` (parent `ebab0edfa5b5630a3acd8ad7e133447a51d49252`), not a promise about the branch's future HEAD. Runtime used R HEAD `ebab0edfa5b5630a3acd8ad7e133447a51d49252` with that dirty test postimage, A HEAD `534a5362996fa4bf4fb453fbc09fe896fea35c7c`, and Source epoch `ab58972d819b2308d570943e57fa00bb0d253ea560f6c77acff02328997e4aad`. All four 4,127-entry full9 maps were identical; ordinary SDK/process/readers/workspace and ordinary Source leases closed. This neither adopts a new Source epoch nor reruns or verifies the strongest Native coupling: original `42018` remains raw-held and unverified. [Closed ordinary receipt](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase2-whole-norm-source-use-onebuild-preparation-v01/ordinary-consumer-collect-run-controls-v01/selected-ordinary-output-v01/closed-ordinary-pure-consumer-result-v01.json) is `8,124 bytes / SHA256 c09d65a9b281aaab72c685a95f75908ddc5dca97fbb5b98e9da1525155714359`; it links the full raw report, exact roster and JUnit. Earlier `5135` unexecuted Native-node changes and the Native/repair histories below retain their own scopes.
+The test postimage is `340,694 bytes / SHA256 19bb4e18021e3ef8b510b113f1599e86dcb0d8fe3729dda3d2643a7a07076ab3`, locally recorded by code commit `34eba72e839a06dd7c7639eb37faf4631e39d3f3` (parent `ebab0edfa5b5630a3acd8ad7e133447a51d49252`), not a promise about the branch's future HEAD. Runtime used R HEAD `ebab0edfa5b5630a3acd8ad7e133447a51d49252` with that dirty test postimage, A HEAD `534a5362996fa4bf4fb453fbc09fe896fea35c7c`, and Source epoch `ab58972d819b2308d570943e57fa00bb0d253ea560f6c77acff02328997e4aad`. All four 4,127-entry full9 maps were identical; ordinary SDK/process/readers/workspace and ordinary Source leases closed. This neither adopts a new Source epoch nor reruns or verifies the strongest Native coupling: original `42018` remains raw-held and unverified. [Closed ordinary receipt](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase2-whole-norm-source-use-onebuild-preparation-v01/ordinary-consumer-collect-run-controls-v01/selected-ordinary-output-v01/closed-ordinary-pure-consumer-result-v01.json) is `8,124 bytes / SHA256 c09d65a9b281aaab72c685a95f75908ddc5dca97fbb5b98e9da1525155714359`; it links the full raw report, exact roster and JUnit. Earlier `5135` unexecuted Native-node changes and the Native/repair histories below retain their own scopes.
 
-Local, unexecuted regression: code commit `5135b951de81ffa388d21d84290ae5bf99f0ea1c` (parent `12bc3b6a`) on local branch `codex/lir14-same-unit-consumer-regression` changes only the existing Native owning test to `338,620 bytes / 9b888ce7`. Its source-use branch checks the same three units and complete nine-field admitted IR, rejects a wrong admitted target with freshly valid row/exposure commitments, then inspects one detached callback using the original review arguments; it adds no Native build or Native-handle authority join. [Local commit receipt](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase2-whole-norm-source-use-onebuild-preparation-v01/same-unit-consumer-local-feature-commit-v01/actual-local-feature-commit-receipt-v01.json) is `764,633 bytes / 81e3025c540257fa5d2b4d2687f2b74078769d9ef76420e0c059c8b0fcad6d08` (Root `e6bc3c` / `c16a09`).
+Local, unexecuted regression: code commit `5135b951de81ffa388d21d84290ae5bf99f0ea1c` (parent `12bc3b6a`) on local branch `codex/lir14-same-unit-consumer-regression` changes only the existing Native owning test to `338,620 bytes / 9b888ce7`. Its source-use branch checks the same three units and complete nine-field admitted IR, rejects a wrong admitted target with freshly valid row/exposure commitments, then inspects one detached callback using the original review arguments; it adds no Native build or Native-handle authority join. [Local commit receipt](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase2-whole-norm-source-use-onebuild-preparation-v01/same-unit-consumer-local-feature-commit-v01/actual-local-feature-commit-receipt-v01.json) is `764,633 bytes / 81e3025c540257fa5d2b4d2687f2b74078769d9ef76420e0c059c8b0fcad6d08` (Root `e6bc3c` / `c16a09`).
 
-The original attempt `42018` (PID `2823859`, birth `408564485`) remains raw-held and unverified: the wrapper's dict guard rejected the actual SDK `MappingProxyType`. The [closed custody checkpoint](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase2-whole-norm-source-use-onebuild-preparation-v01/live-original-caller-retention-custody-checkpoint-v02.json) (`2,587 bytes / 45e7fa6959f5f2904c9d8ee2ed7af9debeafe9dd6fc026165e48896bd3338877`) records the live caller, original result, Source READs and resource lease still held, not Source or result closure. The prepared helper correction (17,106 bytes; SHA256 prefix `42373ff7`) and future operator (108,670 bytes; SHA256 prefix `5177cedd`) are unselected. The human-terminal read-only probe remains pending. The normal attach attempt closed with `ENOTTY`, and the actual `sudo -n` attempt closed with an authentication-required refusal; neither establishes a cure. This attempt supplies no new PASS, Source-closure, model, legal/statutory, corpus/release or gold authority. Earlier owning89, Native3 and Native2 remain separate source-scoped history.
+The original attempt `42018` (PID `2823859`, birth `408564485`) remains raw-held and unverified: the wrapper's dict guard rejected the actual SDK `MappingProxyType`. The [closed custody checkpoint](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase2-whole-norm-source-use-onebuild-preparation-v01/live-original-caller-retention-custody-checkpoint-v02.json) (`2,587 bytes / 45e7fa6959f5f2904c9d8ee2ed7af9debeafe9dd6fc026165e48896bd3338877`) records the live caller, original result, Source READs and resource lease still held, not Source or result closure. The prepared helper correction (17,106 bytes; SHA256 prefix `42373ff7`) and future operator (108,670 bytes; SHA256 prefix `5177cedd`) are unselected. The human-terminal read-only probe remains pending. The normal attach attempt closed with `ENOTTY`, and the actual `sudo -n` attempt closed with an authentication-required refusal; neither establishes a cure. This attempt supplies no new PASS, Source-closure, model, legal/statutory, corpus/release or gold authority. Earlier owning89, Native3 and Native2 remain separate source-scoped history.
 
 Existing Shared `5af16d0a`, Native `eb5f4ac8` and incremental `680af4fa`, with owning tests `25ed3e6a` / `6410b39a` / `7ac45dff`, support independent identity and `whole-norm-definition-expansion/v1` application selectors. Legacy realization remains 26 obligations; selected application has 30, preserving complete typed expansion and conditional equivalence for each of two distinct fictional norm uses. Arbitrary original interpretations are quantified under explicit `hSourceDefinition`; neither that premise nor statutory applicability is established by empty axiom dependencies.
 
@@ -737,7 +1625,7 @@ This is an engineering score-integrity correction. It grants no legal equivalenc
 
 Seven separately selected ordinary V4 software cases passed with zero failures/errors/skips (Root `6ea6cb` / `fc30d1` / `4ba0f2`): one coherent fictional-to-statutory pair-ledger relabel refusal and six direct aggregate-consumer controls. These retain all six TRAIN rows in two V3 components while selecting only one component; changed source in the unselected component refuses before dispatch or at callback exit, as do a fresh foreign admission-qualified reference, callback removal from the committed TRAIN union and an undersized complete aggregate byte allowance. The guarded fixture path observed no Torch import attempt. This establishes no numerical fit, vector-runtime evidence, model quality, Native proof, statutory meaning, gold or corpus/release admission.
 
-SDK collection/run took 0.525911s/37.797182s; JUnit reports 37.463s. Runtime R HEAD `ebab0edfa5b5630a3acd8ad7e133447a51d49252` and A HEAD `534a5362996fa4bf4fb453fbc09fe896fea35c7c` used dirty tested postimages declaration `61,464 bytes / SHA256 prefix 5f62c074` and structured tests `75,176 bytes / SHA256 prefix a8ee0be2`. New Source epoch `5c95b300192b068ea1806d48932c525f4bc79b37a06babb8b9c8f581c94338e8` has 4,131 entries; all four full9 maps matched and ordinary SDK/process/readers/workspace/Source custody closed. [Closed seven-case receipt](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/seven-case-normal-ordinary-controls-v01/selected-seven-case-ordinary-output-v01/closed-seven-ordinary-phase4-result-v01.json) is `10,116 bytes / SHA256 b1a9363f49f11ee2fbea3f74fe1aad268dffa1350653c3de9d8b425e0726f27d` and links the exact roster, JUnit and full raw output. Canonical local CODE COMMIT `63a0cb95363c030a0650400f0e00432ac3489d8f` (parent `832f43ef88de26975386a32dcf88830534001ce9`) records the two tested files; the ordinary result remains bound to its earlier dirty Source epoch. The [failed commit receipt](/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/canonical-local-seven-ordinary-tested-files-commit-v01/actual-canonical-two-tested-files-commit-receipt-v01.json) remains `424,340 bytes / SHA256 87a3cb6ca0d445212ea7a7ce600467a4e5691afe9534cea238e71e02b1a85689`; WRITE was never acquired and no Git object/index/ref mutation occurred. Earlier ordinary1/`ab58972d`, code `34eba72e` and docs `832f43ef` remain separate. Original Native `42018` remains raw-held, unpolled and unverified; ordinary closure transfers no result or authority to it.
+SDK collection/run took 0.525911s/37.797182s; JUnit reports 37.463s. Runtime R HEAD `ebab0edfa5b5630a3acd8ad7e133447a51d49252` and A HEAD `534a5362996fa4bf4fb453fbc09fe896fea35c7c` used dirty tested postimages declaration `61,464 bytes / SHA256 prefix 5f62c074` and structured tests `75,176 bytes / SHA256 prefix a8ee0be2`. New Source epoch `5c95b300192b068ea1806d48932c525f4bc79b37a06babb8b9c8f581c94338e8` has 4,131 entries; all four full9 maps matched and ordinary SDK/process/readers/workspace/Source custody closed. [Closed seven-case receipt](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/seven-case-normal-ordinary-controls-v01/selected-seven-case-ordinary-output-v01/closed-seven-ordinary-phase4-result-v01.json) is `10,116 bytes / SHA256 b1a9363f49f11ee2fbea3f74fe1aad268dffa1350653c3de9d8b425e0726f27d` and links the exact roster, JUnit and full raw output. Canonical local CODE COMMIT `63a0cb95363c030a0650400f0e00432ac3489d8f` (parent `832f43ef88de26975386a32dcf88830534001ce9`) records the two tested files; the ordinary result remains bound to its earlier dirty Source epoch. The [failed commit receipt](<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/canonical-local-seven-ordinary-tested-files-commit-v01/actual-canonical-two-tested-files-commit-receipt-v01.json) remains `424,340 bytes / SHA256 87a3cb6ca0d445212ea7a7ce600467a4e5691afe9534cea238e71e02b1a85689`; WRITE was never acquired and no Git object/index/ref mutation occurred. Earlier ordinary1/`ab58972d`, code `34eba72e` and docs `832f43ef` remain separate. Original Native `42018` remains raw-held, unpolled and unverified; ordinary closure transfers no result or authority to it.
 
 The existing relation-declaration, mask-handoff and joint-retriever owners now offer an explicit V4 relation-review domain with unchanged mixed-sort V3 endpoint admission. Distinct reviewed interpretations can share one relation ledger only after fresh pair review covers the exact sorted context union and every endpoint's membership. The new signing subject binds its context-set digest and a sixth review obligation. Existing single-context V2/V3 contracts retain their domains and checks; no relation or legal applicability is inferred from context overlap.
 
@@ -990,6 +1878,27 @@ With CPU profiling enabled, native prefill takes 106.154 seconds and the cached 
 This is one complete diagnostic frame and two forwards, not a shortened generation benchmark or a replacement for the three-query/full 3500-output tests. The loader's current-admission value is empty DATA; no reviewed-producer, real legal or corpus authority is issued. Complete-frame and immutable checkpoint lineage remain exact. The existing model, backend and all production sources stay byte-identical to the import and CLI qualifications. Original Source, Native, process and genuine-wait custody close, with the 32 MiB promise released durably. The explicit Root envelope is CPU 1/12288 MiB/600 seconds, with a 420-second diagnostic deadline and 1200-second observation wait. Existing global policies and old failed claims stay unchanged.
 
 Next: compare the native SDPA attention implementation against eager on this same complete frame as an explicitly unqualified diagnostic, recording numerical/greedy differences and restoring the original configuration before pair checks. Do not promote an attention/runtime profile from this CPU trace alone. Reconcile existing Qwen retention qualification and keep complete-output quality, fair A–F evaluation, admitted fitting and real statutory/corpus/Lean gates open. [Exact evidence](../../../../workspace/test-logs/federal-corpus-audits/legal-ir-peer-revision-reconciliation-20261109-v01/legal-Qwen25-native-prefill-qualification-v01/qualification-summary.json).
+
+## Bind richer-panel scores to their selected inputs
+
+The [richer experiment](../../formalization/autoencoder/alignment_richer_experiment.py)
+checks the whole panel and every construction input before reading any
+reference for scoring. It matches the source and request IDs, input
+digests, frozen training vocabulary, and required context against the
+selected rows. A construction that uses different inputs cannot receive
+credit under a matching row ID. The runner refuses a panel changed during
+construction or scoring before creating the report directory.
+
+The runner snapshots construction rows before checking their source bindings.
+Scoring and artifact writing use those same rows. A regression replaces a
+later construction through a retained producer reference during the first score.
+The saved row and score now match the original selected source.
+
+Seven local regressions reproduced substitutions that previously scored
+and published. The positive run retains all 34 authored rows, preserves
+context-required abstentions, and keeps validation references outside
+construction. This is exposed-development software evidence. Independent
+legal fidelity and pretrained decoder quality remain pending.
 
 ## Fixed Qwen population comparison and bounded CPU linear diagnostic — 2026-11-14
 
@@ -1279,6 +2188,19 @@ This is cooperative stopping, not a hard execution grant or kernel interruption:
 Twenty original missing-API failures reproduce the gap; all149 selected positive cases pass with original Source/native/process/genuine-wait closure and durable release of the successful32MiB estimate. The failed original32MiB remains retained. New controls cover per-row reset and whole-source inputs under both raw/ChatML and full-prefix/cached profiles, disabled-clock compatibility, full-capacity refusal before timing, original post-forward permission/native-resource denial, EOS from an overrunning cooperative forward, pre-first-forward expiry, and real T5/GPT2 state preservation. Deterministic test clocks replace only the worker module alias, not resource-owner clocks. Existing tests and every other production owner body remain AST-identical. Existing CI selects eight new test functions with measured weights.
 
 Next: explicitly import the original pinned pretrained weights into a fresh source-pinned pair, then run each complete frozen fixture source with ChatML,3500 output positions and the same declared20s per-row loop budget under original hard resource bounds. Independently bind the actual native frames/tokens and complete producer dispositions before evaluating quality. This software qualification is not actual timed/framed pretrained execution, reviewed producer/CLI adoption, rich-context qualification, fitting, fair A–F gains or statutory/corpus/Lean admission. Preserve all old checkpoints, failures and legal-review gaps. [Exact original red/green evidence](../../../../workspace/test-logs/federal-corpus-audits/legal-ir-peer-revision-reconciliation-20261109-v01/legal-generation-time-source-v01/qualification-summary.json).
+
+## Keep the complete decoder capacity check current during generation
+
+The existing Torch source-conditioned generator rechecks the exact context
+limit captured at entry whenever it replays its execution guard. If the
+limit changes after preflight, generation stops before the next forward or
+withholds its result when the change occurs after a forward. The complete
+source and requested BOS-to-EOS output budget must still fit as a whole.
+
+Two authored causal-decoder cases reproduced successful returns under a
+narrowed limit. After the fix, both refuse the change while preserving numeric
+state restoration. The focused local source-only transport and capacity suite
+passed 22 cases. Actual pretrained generation remains outside this evidence.
 
 ## Qualified completed-ledger recovery installed; original storage claim closed — 2026-11-14
 
@@ -2285,6 +3207,21 @@ The original parent planning flag remains **false**: control bytes exceeded its 
 
 The existing numerical worker's `generate_batch` accepts closed source-only records, six-field governing context and three-field source binding, with a separate three-field interpretation selector, and generates from BOS without labels; nested target/gold context refuses. Tests cover EOS/budgets, malformed/incomplete transport, state/gradients/RNG/modes, optimizer identity and restoration failures. Explicit marshal2 and tensor-byte checkpoint checks preserve guards and old bindings; changed fingerprints perform no silent migration. These non-pretrained tiny fixtures and authored logits qualify transport and custody, not learned statutory meaning, pretrained fit, corpus quality, Lean or convergence. Whole owning-module qualification remains open. CI now selects these 97 cases and tested HF pins, with worker/input-test path filters and existing Lean 4.34.1, ten-minute limit and job controls preserved; hosted CI is unverified.
 
+## Keep the selected decoder scoring cohort intact across validation
+
+The [source-fidelity scorer](../../formalization/autoencoder/decoder_source_fidelity.py)
+captures all selected reference rows, parsed prediction evidence, the codec
+identity and the control assignment before invoking the rule validator.
+An originally missing output stays in the denominator. Removing a row or
+adding a prediction during a callback cannot change coverage or turn a
+partial input batch into a complete evaluation.
+
+Six synthetic cases reproduced changes to the selected evidence through
+the ordinary scoring API. All 123 local scorer and benchmark-contract
+cases passed with the fix. The existing report preserves EOS and invalid
+generation counts independently of input coverage. This run qualifies the
+scoring contract with fixtures. Learned decoder quality remains pending.
+
 ## Reviewed retrieval: historical exposure reported; full295 qualified, 2026-11-09
 
 The [historical-exposure evidence](../../../../docs/autoformalization/evidence/legal-ir-reviewed-retrieval-historical-exposure-20261109.json) records the actual complete four-suite qualification: **295 passed, zero failures, errors, skips or deselections** (225.011 seconds), including the new checkpoint-history regression. The cohort contains 62 declaration, 105 mask, 59 joint-retrieval and 69 structured-report cases. The 29 frozen legacy-fixture import-metadata warnings remain preserved. Original parent Popen/wait, Source, native and sampled process custody closed without source drift. The original owner durably released the 2 MiB claim, retaining all ten ordinary files (889,071 bytes); 227 critical source pins and current product readback matched. This does not attest the complete transitive executed-import graph, a public tree or hosted CI.
@@ -2551,7 +3488,7 @@ The existing original R physical-v2 validation owner/plugin supervised normal W 
 
 **Watchdog recovery correction adopted, 2026-10-28:** the [existing dual-namespace evidence](../../../../docs/autoformalization/evidence/legal-ir-dual-namespace-watchdog-20261027.json) preserves the original activation with 92 cases and 139 engineering cards and separately records the correction at Accelerate `d861eacc`. Three separate cohorts passed 110 classification cases (330 phases), 55 cases for the physical quota adapter and retry deadlines (165 phases), and six unchanged original route cases (18 phases). Three baseline generic cooldown failures and refused broader native-fixture/service/subprocess attempts remain outside passing credit. The fix distinguishes validated live cooldown waits from genuinely stalled independent work, selects the physical strict-quota adapter/private `-P` pipe and preserves durable deadlines and mandatory cumulative caps. No full generic-suite or live provider/service repair success is inferred.
 
-Both dedicated units now run the clean reviewed worktree `/home/barberb/lift_coding/.worktrees/legal-ir-watchdog-recovery-contract-20261028` at `d861eacc`, retaining standalone release `2b499e94d6c23f14cd72`. Genuinely fresh post-start observations show 141 completed engineering cards and 64 blocked scientific tasks, cursor 214/generation 19. LIR-9001 revision 13/attempt 2 remains UNKNOWN with automatic retry refused. Retained job attempts of three, durable daily actions of three (three total), scientific budget-file absence and all holds were preserved; healthy-state consecutive bookkeeping at zero does not refund either budget. No native task or provider work ran. Independent metadata/process-environment review supplies no whole-process import attestation.
+Both dedicated units now run the clean reviewed worktree `<LOCAL_HOME>/lift_coding/.worktrees/legal-ir-watchdog-recovery-contract-20261028` at `d861eacc`, retaining standalone release `2b499e94d6c23f14cd72`. Genuinely fresh post-start observations show 141 completed engineering cards and 64 blocked scientific tasks, cursor 214/generation 19. LIR-9001 revision 13/attempt 2 remains UNKNOWN with automatic retry refused. Retained job attempts of three, durable daily actions of three (three total), scientific budget-file absence and all holds were preserved; healthy-state consecutive bookkeeping at zero does not refund either budget. No native task or provider work ran. Independent metadata/process-environment review supplies no whole-process import attestation.
 
 [PR 304](https://github.com/endomorphosis/ipfs_accelerate_py/pull/304) is published at `d861eacc` and remains open/blocked: required `documentation-gates` did not start under the reported account billing lock, and normal merge was refused by base-branch policy. Public-main and parent Accelerate gitlink adoption remain pending, without bypass. Retain the active source worktree until a reviewed successor replaces it; canonical ownership remains with existing Accelerate modules. Peer model diagnosis and its maintained optimizer-recipe next step below are unchanged.
 
@@ -2740,6 +3677,10 @@ The current numerical warning is concrete: the CP128 warm-start diagnostic has *
 Phases 3–4 may use reviewed manual targets before Phase 5 succeeds. Model-generated candidates enter the same source and meaning review route; decoder confidence or compiler agreement cannot skip it. Generalization claims require multiple independent source/dependency groups; one connected pilot is an end-to-end feasibility component, not a held-out benchmark by itself.
 
 ## Supervisor goals, parallel execution and full-USCode closure
+
+The current checkpoint can be retired only through a lifecycle operation that updates the current pointer. A generic transition cannot supersede, roll back, or quarantine a promoted checkpoint and leave the pointer on that retired manifest.
+
+The existing hyperparameter scheduler treats an explicit trial selection as a unique subset of its current ready work. An empty selection admits no work. Ordinary capacity refusal returns the complete bundles already admitted. If admission raises, the scheduler releases the evaluation, trainer and proof leases that this call has not handed to a worker. Deadline rollback uses the original cleanup window through the resource scheduler. The local controls use private ledgers and simulated GPU readings.
 
 The objective covers the entire pinned US Code source population. The norm/definition/two-use component and 20–40 connected provisions are progressive qualification milestones, not the final corpus boundary. Reuse the existing native `LIR-G000` hierarchy:34 goals,64 tasks,33 parent links and115 task dependencies, including all24 programme parent mappings. The [task-catalog guide](guides/legal_ir_supervisor_task_catalog_20261016.md) owns its activation contract. `BACKLOG.json.supervisor_programme` and each task's `supervisor_execution` provide historical alias/CID links, not a second board or a live task-status projection. Preserve native revisions, dependencies, claims, retries and failed attempts; reading an old initial-ready frontier does not rearm it.
 
@@ -3133,7 +4074,7 @@ Frozen Root factual cutoff: **2026-11-21T14:28:56.257302+00:00**. The goal remai
   "all_actual_custody_closed": true,
   "actual_result_references": [
     {
-      "path": "/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/continuation-20261120-policy-and-current-metadata-v01/combined-R-A-physical-definition-realization-CAS-preparation-v01/installed-reviewed-digest-omitted-codec82-component39-plus1-three-lane-preparation-v02/actual-closed-normal-Source41-codec82-three-lane-qualification-v01.json",
+      "path": "<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/continuation-20261120-policy-and-current-metadata-v01/combined-R-A-physical-definition-realization-CAS-preparation-v01/installed-reviewed-digest-omitted-codec82-component39-plus1-three-lane-preparation-v02/actual-closed-normal-Source41-codec82-three-lane-qualification-v01.json",
       "bytes": 20380,
       "sha256": "080eb866072b1b69aac9f2a795649bb298008fd550282b78bd7fdf265cae72f6"
     }
@@ -3289,7 +4230,7 @@ The next user-goal Phase 5 work is existing-owner measurement of incomplete-outp
 
 ## Retained Source65 section — C, W and remote identity
 
-C (`/home/barberb/lift_coding/external/ipfs_datasets`) contains the preserved old Source-variant/user guide versions. W is the separately selected runtime worktree; its four tracked guide paths were physically absent at the identity receipt. This477 update starts from the exact476 compact postimages; their frozen Main-union475 archives and separate C/W identity receipts remain unchanged. Remote Main publication/readback is a third identity and is not inferred from local Source tests or this private preparation. Do not blindly overwrite C or retag its old guides as Main.
+C (`<LOCAL_HOME>/lift_coding/external/ipfs_datasets`) contains the preserved old Source-variant/user guide versions. W is the separately selected runtime worktree; its four tracked guide paths were physically absent at the identity receipt. This477 update starts from the exact476 compact postimages; their frozen Main-union475 archives and separate C/W identity receipts remain unchanged. Remote Main publication/readback is a third identity and is not inferred from local Source tests or this private preparation. Do not blindly overwrite C or retag its old guides as Main.
 
 Exact C/W identities, immutable published C snapshot refs and result locators are in the [single milestone476 index](history/milestone476-grouped-evidence-index.json). Earlier receipts, failures, pending statements and Source epochs retain their own scope; counts are not pooled.
 
@@ -3458,7 +4399,7 @@ The installed HomeA owner is 28,607B / SHA256 `bf84858bd0f32d8660765921720c43d56
 
 Exact four Source62 postimage SHA256s: decompiler `c84339a7e865a84e2909ed79ad9b58770800109962b3dffbf72f9292fee44186`; compiler `e220c147813cc5bfed1adbb6e14d6aa899601d793ae414ed6a0adbb0b7647d9d`; reconstruction `abc722a20445b499b7800969ff832133bf240a587fd79a1bab8538e85ce3bae6`; owning test `841b97b1f06a474cf56dfdd4a59d728911846a69388759b9c08933320c2aebeb`. Source contexts, owned resources, readers/workspaces and child processes closed; the CAS preserved other 6,390 files, decoder Source5 and guide preimages. Fictional observer 10 and isolated metadata 8 controls remain separate harness evidence. No new Native proof, independent legal review, gold label, training permission or learned-model accuracy follows.
 
-**Exact retained evidence.** In the references below, `N` is `/tmp/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/continuation-20261120-policy-and-current-metadata-v01/combined-R-A-physical-definition-realization-CAS-preparation-v01`. CLI normal primary: `N/LIVE_HOME-installed-Codex-thread-CLI-owning36-existing-owner-preparation-v01/output-v01/complete-installed-home-Codex-thread-CLI36-existing-owner-report.json`, 573,916B / SHA256 `26cb263d4536dac864afe5dcc2cee085ad618933fe13faafe757f66b1865e6b2`; same-directory `home-Codex-thread-CLI36-run-result0-output1.bin`, 5,824B / `5693771a97d396dedb58489c63618e2b0da6c93c29909ed4376682de3d31d32a`. Phase 6 normal primary: `N/installed-Phase6-parametric-counted-prose9-normal-Source62-existing-owner-preparation-v01/output-v01/complete-installed-parametric-counted-prose9-existing-owner-report.json`, 181,534B / `04c1538ebd74326be655ce6d13d05434ee4464cbcd5043f56a4dc9a391a63f35`; same-directory `parametric-counted-prose9-run-result0-output1.bin`, 2,008B / `bc105929aafe0df423e6e8a8c844a92bf523000d3170cf6e6d1d13dd1cfc20b1`. The one 492 catalog record binds canonical-write receipts, Source epochs, exact inputs and remaining scope.
+**Exact retained evidence.** In the references below, `N` is `<TEMP>/codex-origin-main-reconciliation-20261118-gytue816/ordinary-main-epoch-v01/Phase4-current-source-owner-review-v01/continuation-20261120-policy-and-current-metadata-v01/combined-R-A-physical-definition-realization-CAS-preparation-v01`. CLI normal primary: `N/LIVE_HOME-installed-Codex-thread-CLI-owning36-existing-owner-preparation-v01/output-v01/complete-installed-home-Codex-thread-CLI36-existing-owner-report.json`, 573,916B / SHA256 `26cb263d4536dac864afe5dcc2cee085ad618933fe13faafe757f66b1865e6b2`; same-directory `home-Codex-thread-CLI36-run-result0-output1.bin`, 5,824B / `5693771a97d396dedb58489c63618e2b0da6c93c29909ed4376682de3d31d32a`. Phase 6 normal primary: `N/installed-Phase6-parametric-counted-prose9-normal-Source62-existing-owner-preparation-v01/output-v01/complete-installed-parametric-counted-prose9-existing-owner-report.json`, 181,534B / `04c1538ebd74326be655ce6d13d05434ee4464cbcd5043f56a4dc9a391a63f35`; same-directory `parametric-counted-prose9-run-result0-output1.bin`, 2,008B / `bc105929aafe0df423e6e8a8c844a92bf523000d3170cf6e6d1d13dd1cfc20b1`. The one 492 catalog record binds canonical-write receipts, Source epochs, exact inputs and remaining scope.
 
 All 24 task IDs/states/dependencies/criteria, 126 component records and 491 earlier evidence objects are preserved. Existing model-comparison and graph/runtime owners retain their separate current bindings; this software entry adds no scientific comparison result or live service qualification. Historical missing-entry, malformed-result, output-loss, observer/setup and overstrict-valid-JSON fixture failures remain retained.
 
@@ -3493,9 +4434,9 @@ Separately, the existing Source writer genuinely installed five Phase6 capacity 
 
 ### Evidence bindings and remaining unverified scope
 
-Exact small readbacks: P0 `/tmp/Root-Source62-P0-closed-fit-Q3-independent-metadata-readback-v01.json` (2,283B, SHA256 `903aba02629949edd28e1e8e53765b85a093893290408df32935f3730cdc9078`); TRAIN3 `/tmp/Root-Source62-TRAIN3-closed-fit-Q3-independent-metadata-readback-v01.json` (2,304B, `cd16d970cb1e97513545ec12380277bf032be15721dcb3663b676dfc6cf185ff`); WORLD `/tmp/Root-WORLD-two-documentary-files-independent-readback-v01.json` (2,104B, `491102322d03971b4d3391d61ad4b06bd4095d53e60bb7f8330b302b8cd4ba01`); Home22 `/tmp/Root-Home-provisional-normal22-independent-readback-v01.json` (2,011B, `207e512033ca8b5fc11f312db95ff03f8156098ab2c54f952be0a5769f9dfebd`). Each retains its actual owner report and source/cleanup provenance. The P0 and TRAIN3 source-fence SHA256 was `ddf25cd35f37e2ce97c7bc1d89c37239f54feb101b15e3a5354796df1b3d8b5f` across 4,229 records.
+Exact small readbacks: P0 `<TEMP>/Root-Source62-P0-closed-fit-Q3-independent-metadata-readback-v01.json` (2,283B, SHA256 `903aba02629949edd28e1e8e53765b85a093893290408df32935f3730cdc9078`); TRAIN3 `<TEMP>/Root-Source62-TRAIN3-closed-fit-Q3-independent-metadata-readback-v01.json` (2,304B, `cd16d970cb1e97513545ec12380277bf032be15721dcb3663b676dfc6cf185ff`); WORLD `<TEMP>/Root-WORLD-two-documentary-files-independent-readback-v01.json` (2,104B, `491102322d03971b4d3391d61ad4b06bd4095d53e60bb7f8330b302b8cd4ba01`); Home22 `<TEMP>/Root-Home-provisional-normal22-independent-readback-v01.json` (2,011B, `207e512033ca8b5fc11f312db95ff03f8156098ab2c54f952be0a5769f9dfebd`). Each retains its actual owner report and source/cleanup provenance. The P0 and TRAIN3 source-fence SHA256 was `ddf25cd35f37e2ce97c7bc1d89c37239f54feb101b15e3a5354796df1b3d8b5f` across 4,229 records.
 
-The closed consolidation inputs are pinned by `/tmp/Root-Main-493-actual-paired-capacity-and492-close-addendum-v01.json` (3,603 B, SHA256 `4cfa8ad047e0a4589d5a5046f4065487dfd5ffbaf40e79aa4af107ff40d34c62`). Its exact references are: paired API readback 18,023 B / `d8770bbb005e4c5c6830e4de40009370097ad9ada722ba180cffeeda4088ef0b`; capacity CAS readback 22,617 B / `e2e0f3c18059afbe830bc4fbafae44a4a39deb9f2a4baa6546979137c9185945`; normal16 readback 30,380 B / `9867d407c49d1f276e759c5c7ac9ee69e6b84cc2887b49eb6ddf70365c0b62a3`; closed492 readback 12,641 B / `9c4fb3979b7eb67c857f4200ff0d4a440cc016e1b8f15fdcf098776315c07a51`. The normal16 JUnit is 3,476 B / `41ce3f1f28f0e3f7874fc370473ac2044e008cdf0a967d1d477355dcf71b5e3a`. Full paths and string-valued physical identity fields are retained in the private packet and original receipts; none were reconstructed from current Source reads.
+The closed consolidation inputs are pinned by `<TEMP>/Root-Main-493-actual-paired-capacity-and492-close-addendum-v01.json` (3,603 B, SHA256 `4cfa8ad047e0a4589d5a5046f4065487dfd5ffbaf40e79aa4af107ff40d34c62`). Its exact references are: paired API readback 18,023 B / `d8770bbb005e4c5c6830e4de40009370097ad9ada722ba180cffeeda4088ef0b`; capacity CAS readback 22,617 B / `e2e0f3c18059afbe830bc4fbafae44a4a39deb9f2a4baa6546979137c9185945`; normal16 readback 30,380 B / `9867d407c49d1f276e759c5c7ac9ee69e6b84cc2887b49eb6ddf70365c0b62a3`; closed492 readback 12,641 B / `9c4fb3979b7eb67c857f4200ff0d4a440cc016e1b8f15fdcf098776315c07a51`. The normal16 JUnit is 3,476 B / `41ce3f1f28f0e3f7874fc370473ac2044e008cdf0a967d1d477355dcf71b5e3a`. Full paths and string-valued physical identity fields are retained in the private packet and original receipts; none were reconstructed from current Source reads.
 
 Hosted current-revision native Lean success remains **unverified/null**. Root reports that the latest hosted check `135533859610` never started because of an account-billing lock; that cause is scoped to this particular check. Existing Lean4.34.1 lane code is not proof of a successful CI run. No account mutation, new CI job, rerun, service action or extra readiness gate is selected by this entry. Actual 493 installation remains subject to Root's separate existing-writer selection and exact current preimage checks.
 
@@ -3527,7 +4468,7 @@ Source68 installs the existing worker's closed terminal-generation source proof:
 
 Actual normal package collection and RUN passed eight unique parent tests, zero subreports and zero failures/errors/skips; raw JUnit reports8 cases in3.074s. Nine source-owner audits and eight maintained compile hashes matched; rewritten-test compiled SHA remains unobserved. Owned Source/resource/process/readers/workspace/parent cleanup closed. The wrong-label preview refusal happened before any SDK job and is preserved. Private37 source controls,19 metadata controls and earlier Source66 normal32 remain separate cohorts.
 
-This closes the exact source-proof software gap, not checkpoint eligibility or generation equivalence. Original-parent configuration-marker/pipeline/backend/admission/license/dependency checks remain mandatory; the actual original configuration-marker body is still unread. Already-migrated parents remain unsupported. No model, checkpoint migration, registry, DB, Native, Git or service action was performed. P0/TRAIN3 and GEN37 identities/results remain unchanged; the WORLD eight-phase goal remains open. Exact receipts and the retained arithmetic erratum are bound in `/tmp/Root-milestone495-Source68-closed-source-proof-normal8-one-guide-wave-facts-v01.json`. Next: establish the original parent's configuration/pipeline prerequisites through the existing owner before any separately admitted derivative.
+This closes the exact source-proof software gap, not checkpoint eligibility or generation equivalence. Original-parent configuration-marker/pipeline/backend/admission/license/dependency checks remain mandatory; the actual original configuration-marker body is still unread. Already-migrated parents remain unsupported. No model, checkpoint migration, registry, DB, Native, Git or service action was performed. P0/TRAIN3 and GEN37 identities/results remain unchanged; the WORLD eight-phase goal remains open. Exact receipts and the retained arithmetic erratum are bound in `<TEMP>/Root-milestone495-Source68-closed-source-proof-normal8-one-guide-wave-facts-v01.json`. Next: establish the original parent's configuration/pipeline prerequisites through the existing owner before any separately admitted derivative.
 
 
 
@@ -3540,7 +4481,7 @@ Actual normal package qualification passed9 unique parents,0 subreports and0 fai
 
 The original7aa checkpoint's saved6ba configuration and920 pipeline now join exactly in public tokenizer contract, six-field binding, IDs and vocabulary hash; the original configuration marker key is absent. Pipeline920 is a content-matched reconstruction, not a historical capture. Complete old/current source/marshal/config/backend/admission/license/dependency checks and current eligibility remain unresolved; no migration or model run occurred. Original P0/TRAIN3/GEN37 results remain unchanged.
 
-This is installed software qualification, not loaded-service activation or trusted metadata dispatch. Next use the existing prompt.prompt_workflow catalog and trusted context for bounded metadata-only resolution with durable reservation and a partial-progress result; existing retry/replay actions cannot be relabelled. Receipt facts: `/tmp/Root-milestone496-Home-normal9-and-original-pipeline-one-guide-wave-facts-v01.json`. Full WORLD goal remains open.
+This is installed software qualification, not loaded-service activation or trusted metadata dispatch. Next use the existing prompt.prompt_workflow catalog and trusted context for bounded metadata-only resolution with durable reservation and a partial-progress result; existing retry/replay actions cannot be relabelled. Receipt facts: `<TEMP>/Root-milestone496-Home-normal9-and-original-pipeline-one-guide-wave-facts-v01.json`. Full WORLD goal remains open.
 
 
 ## V3 original-parent bridge: same-thread A-to-D control verified; binding cleared — 2026-11-15
@@ -3690,7 +4631,7 @@ The owned process exited 0 after both Source contexts, resources and parent work
 
 This result qualifies only those authored ordinary software fixtures. It supplies no genuine A-issued Native-positive, real compiler/service/model operation, statutory/legal or corpus acceptance, training/convergence benefit, or full eight-phase completion. Those existing gates remain open.
 
-Closed software evidence: `/tmp/Reader-D27-actual-fixture-reasoning-closure-private-v01/known1181-literal-preparation-private-v01/actual-Root-selected-known1181-metered-bindings-v15/actual1181-qualified27-owned-terminal-ledger-companion-v15.json` (4418 bytes; SHA-256 `3275a5c7a80c96960ede22630781ee4af232cf8b8ebbfa0fa8e07dae70c108be`). The single joint catalog evidence ID is `published-ci-and-original-parent-v3-ordinary27-20261123`.
+Closed software evidence: `<TEMP>/Reader-D27-actual-fixture-reasoning-closure-private-v01/known1181-literal-preparation-private-v01/actual-Root-selected-known1181-metered-bindings-v15/actual1181-qualified27-owned-terminal-ledger-companion-v15.json` (4418 bytes; SHA-256 `3275a5c7a80c96960ede22630781ee4af232cf8b8ebbfa0fa8e07dae70c108be`). The single joint catalog evidence ID is `published-ci-and-original-parent-v3-ordinary27-20261123`.
 
 
 ## 2026-11-24: current proof-cache ordinary35 qualification and retained Native boundary
@@ -3705,7 +4646,7 @@ The separate current-D Native receipt remains scoped to the existing three compi
 
 This qualification covers authored software fixtures with fictional typed proof receipts. It establishes no statutory meaning review, real Title 10 admission, corpus release, learned quality or convergence improvement, hosted Native CI result, service activation, whole Phase 1 completion, or full eight-phase completion. The 24 task records, their statuses/dependencies/acceptance fields, all 126 components, prior 506 catalog records, and earlier Phase 5 scientific evidence remain unchanged.
 
-Closed ordinary report: `/tmp/Reader-P1-current-published-Source-and-assets-read-preparation-private-v01/Phase1.2-current-proofcache-ordinary-binding-private-v01/actual-Root-selected-proofcache35-current1199-ordinary-v20/complete-published-D-phase2-bridge27-existing-owner-report.json` (1,413,045 bytes; SHA256 `aa9ada377f58a5220a83ef001e9b9881d0e593a25a98f427073a610a551d8d02`). JUnit is 6,164 bytes, SHA256 `dd8a6d0ec63ad942845d3b04257b383f343314388d9fa8f22cc850a49246c5ee`. Independent closed readback is 5,745 bytes, SHA256 `34ce9f1411c4612f752e04415c7fce99351fc6f4abfd56b83ad869f4ef7834cd`. Separate Native receipt: `/tmp/Reader-P1-current-published-Source-and-assets-read-preparation-private-v01/Native3-current-D4cd-1191-binding-v01/actual-current-D4cd-Native3-owned-terminal-small-v01.json` (8,099 bytes; SHA256 `5bc470ccbfbd841e4a20aac552c7802ca86591a905a71e4fa362ee321dae4598`).
+Closed ordinary report: `<TEMP>/Reader-P1-current-published-Source-and-assets-read-preparation-private-v01/Phase1.2-current-proofcache-ordinary-binding-private-v01/actual-Root-selected-proofcache35-current1199-ordinary-v20/complete-published-D-phase2-bridge27-existing-owner-report.json` (1,413,045 bytes; SHA256 `aa9ada377f58a5220a83ef001e9b9881d0e593a25a98f427073a610a551d8d02`). JUnit is 6,164 bytes, SHA256 `dd8a6d0ec63ad942845d3b04257b383f343314388d9fa8f22cc850a49246c5ee`. Independent closed readback is 5,745 bytes, SHA256 `34ce9f1411c4612f752e04415c7fce99351fc6f4abfd56b83ad869f4ef7834cd`. Separate Native receipt: `<TEMP>/Reader-P1-current-published-Source-and-assets-read-preparation-private-v01/Native3-current-D4cd-1191-binding-v01/actual-current-D4cd-Native3-owned-terminal-small-v01.json` (8,099 bytes; SHA256 `5bc470ccbfbd841e4a20aac552c7802ca86591a905a71e4fa362ee321dae4598`).
 
 
 ## 2026-11-24 — Scoped autonomous coordination qualification (evidence 508)
@@ -3725,17 +4666,17 @@ The next legal pipeline work remains with the existing statutory-admission and p
 
 ## Evidence 509 — closed engineering consolidation (2026-11-24)
 
-D3 qualified **48 unique cases** at D `bb982846f24cc116d5d86ac93f1533f94cae4389`: 43 statutory-context cases and five operative-versus-note association cases, with zero failures, errors or skips. The explicit GovInfo body-block continuation stays with its existing labeled owner while whole extracted views, offsets, notes and ambiguity refusals remain preserved. Its closed qualification is `/tmp/Root-ordinary48-complete-import-closure-actual-v117/Root-D3-ordinary48-qualified-Source-resource-closed-small-v119.json` (2775 bytes, SHA256 `cc6ac234542388f33de6fa7794e5557cda23c72c2871cae4a6d41274ee1c09a3`), with publication receipt `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-D3-ordinary48-three-FF-publication-small-v119.json`.
+D3 qualified **48 unique cases** at D `bb982846f24cc116d5d86ac93f1533f94cae4389`: 43 statutory-context cases and five operative-versus-note association cases, with zero failures, errors or skips. The explicit GovInfo body-block continuation stays with its existing labeled owner while whole extracted views, offsets, notes and ambiguity refusals remain preserved. Its closed qualification is `<TEMP>/Root-ordinary48-complete-import-closure-actual-v117/Root-D3-ordinary48-qualified-Source-resource-closed-small-v119.json` (2775 bytes, SHA256 `cc6ac234542388f33de6fa7794e5557cda23c72c2871cae4a6d41274ee1c09a3`), with publication receipt `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-D3-ordinary48-three-FF-publication-small-v119.json`.
 
-The CLI qualified **27 unique cases** at D `0f13cbc9b6c76926015e0b00d976e81f67397e0c`, also with zero failures, errors or skips. Narrow actual-owner/live-frame refusal metadata lets the existing parent recognize an initial resource-entry refusal after genuine wait while retaining existing cleanup and refusal boundaries. The public controls use the canonical CLI hook and real resource classes, with explicit constructor, lock, scheduler, request-shape and Source-guard unit boundaries. The separate private owned-wait control is outside this count. Its qualification is `/tmp/Root-CLI27-complete-ancestor-ordinary-actual-v128/Root-actual-public-CLI27-qualified-Source-resource-closed-small-v129.json` (2253 bytes, SHA256 `1e2d1aec4c318aa9185408719cf775d888a53e9caaa5fe174789d2455e3d43b2`). Keep these two qualification counts attached to their two tested revisions.
+The CLI qualified **27 unique cases** at D `0f13cbc9b6c76926015e0b00d976e81f67397e0c`, also with zero failures, errors or skips. Narrow actual-owner/live-frame refusal metadata lets the existing parent recognize an initial resource-entry refusal after genuine wait while retaining existing cleanup and refusal boundaries. The public controls use the canonical CLI hook and real resource classes, with explicit constructor, lock, scheduler, request-shape and Source-guard unit boundaries. The separate private owned-wait control is outside this count. Its qualification is `<TEMP>/Root-CLI27-complete-ancestor-ordinary-actual-v128/Root-actual-public-CLI27-qualified-Source-resource-closed-small-v129.json` (2253 bytes, SHA256 `1e2d1aec4c318aa9185408719cf775d888a53e9caaa5fe174789d2455e3d43b2`). Keep these two qualification counts attached to their two tested revisions.
 
-The constructor evidence records **three SourceVersions and five unreviewed SourceOccurrences** over documentary **2024** snapshots. Whole raw HTML, complete normalized views and exact selected character/UTF8 geometry remain bound; graph IDs and corpus CIDs remain distinct types, and the old 3858-byte Parquet source is not retagged. The §101(b) introduction is documentary context, not a norm. The §101(b)(2) “includes” wording is unchanged and is neither forced into an iff nor counted as a separate surface use. Constructor refs: `/tmp/Root-actual-7214-corpus-source-constructor-v105/actual-output/actual-corpus-source-constructor-result.json` (11159 bytes, SHA256 `5201dc89783239dba5b7ded963672d42a213f449b51457da852fd117efb1639d`) and `/tmp/Root-remaining4-corpus-source-actual-v111/Root-actual-remaining4-corpus-constructors-small-v115.json` (8831 bytes, SHA256 `464d8a356b70ca7471e01f73afb3b262d6e3b2d82648530d0f012ef84c23fcc5`). All legal, training and gold masks remain zero; no review, registry, signing or meaning-admission operation was invoked.
+The constructor evidence records **three SourceVersions and five unreviewed SourceOccurrences** over documentary **2024** snapshots. Whole raw HTML, complete normalized views and exact selected character/UTF8 geometry remain bound; graph IDs and corpus CIDs remain distinct types, and the old 3858-byte Parquet source is not retagged. The §101(b) introduction is documentary context, not a norm. The §101(b)(2) “includes” wording is unchanged and is neither forced into an iff nor counted as a separate surface use. Constructor refs: `<TEMP>/Root-actual-7214-corpus-source-constructor-v105/actual-output/actual-corpus-source-constructor-result.json` (11159 bytes, SHA256 `5201dc89783239dba5b7ded963672d42a213f449b51457da852fd117efb1639d`) and `<TEMP>/Root-remaining4-corpus-source-actual-v111/Root-actual-remaining4-corpus-constructors-small-v115.json` (8831 bytes, SHA256 `464d8a356b70ca7471e01f73afb3b262d6e3b2d82648530d0f012ef84c23fcc5`). All legal, training and gold masks remain zero; no review, registry, signing or meaning-admission operation was invoked.
 
-The later code publication is closed with clean remote joins: D `0f13cbc9b6c76926015e0b00d976e81f67397e0c`, A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88`, H `e91c6b2a54f7d5f6bb00c78c235d4b4f8ee4ebdc`, Root `fcae986b1e8c89cf339462d9c3cf9af5e5b241cf`. Receipt: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-CLI2-ordinary27-three-FF-publication-small-v129.json` (4256 bytes, SHA256 `4f7eab9939db4951455a9689bfd0e314f368056683afcebf63ccb2f097758d76`). The observed 280 GB versus 250 GB storage-policy mismatch was not repaired or mutated; the Phase4 V4 prefixed RED1 was not reached and live V4 was not executed.
+The later code publication is closed with clean remote joins: D `0f13cbc9b6c76926015e0b00d976e81f67397e0c`, A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88`, H `e91c6b2a54f7d5f6bb00c78c235d4b4f8ee4ebdc`, Root `fcae986b1e8c89cf339462d9c3cf9af5e5b241cf`. Receipt: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-CLI2-ordinary27-three-FF-publication-small-v129.json` (4256 bytes, SHA256 `4f7eab9939db4951455a9689bfd0e314f368056683afcebf63ccb2f097758d76`). The observed 280 GB versus 250 GB storage-policy mismatch was not repaired or mutated; the Phase4 V4 prefixed RED1 was not reached and live V4 was not executed.
 
 Actual review principals and governing-source closure remain required; these engineering facts introduce no human-only review restriction. No new model/training, paid-model, prover, Native-backend or hosted-CI result follows. Prior failures, costs and full Source envelopes remain retained, and physical I/O accounting remains incomplete. The 24 task statuses/dependencies/acceptance criteria, 126 components and all 508 prior evidence records stay unchanged; the full eight-phase goal remains open.
 
-This single consolidated entry crosslinks catalog `statutory-context-source-constructors-cli-entry-refusal-engineering-milestone509-20261124` (ordinal 509), `BACKLOG.json` → `migration` → `current_user_goal_statutory_context_source_constructors_cli_entry_refusal_milestone509_20261124`, and the exact closed-facts capsule `/tmp/Root-one-closed-engineering-guide-facts-v130.json` (5600 bytes, SHA256 `4ece89351c09571a1ec17dd7958342160dc74c517f68a5492e2e7c073a097e83`).
+This single consolidated entry crosslinks catalog `statutory-context-source-constructors-cli-entry-refusal-engineering-milestone509-20261124` (ordinal 509), `BACKLOG.json` → `migration` → `current_user_goal_statutory_context_source_constructors_cli_entry_refusal_milestone509_20261124`, and the exact closed-facts capsule `<TEMP>/Root-one-closed-engineering-guide-facts-v130.json` (5600 bytes, SHA256 `4ece89351c09571a1ec17dd7958342160dc74c517f68a5492e2e7c073a097e83`).
 
 ## Managed-disk software and unreviewed §7213 typed wire — closed engineering consolidation (2026-11-24)
 
@@ -3743,13 +4684,13 @@ The existing resource owner now exposes the explicit `DaemonResourceReservation.
 
 At D `48a1df131fb7f2a66b7b57bfb98647b91dbd308a`, the genuine public owning cohort passed **37 unique physical cases across 14 functions**, with zero failures, errors, skips or subreports (JUnit 0.791s). Actual COLLECT, RUN-called and JUnit order agree; SDK leaders/readers/workspaces, both Source exits and parent release closed. The earlier collection-only refusal executed zero tests and receives zero credit. The separate private 37-case cohort is not pooled with this result. The first Source CAS installed only the owner before a companion Git threaded-lstat refusal; a closed one-test continuation then installed the test while protecting the owner, without rollback or replay. Invocation-only serial Git options preserve existing resource limits and config files.
 
-Exact ordinary evidence: `/tmp/Root-managed-disk-ordinary37-scope-map-corrected-actual-v155/actual-output/complete-published-D-managed-disk-lowering37-existing-owner-report.json` (1081672 bytes, SHA256 `c86e7a98aef62f7b25b7ab830f6d161397bb2e98f269d1d427c832271e0f51d7`); raw `managed-disk-lowering37-run-result0-output1.bin` in the same directory (7940 bytes, SHA256 `d8e276984e5a28774508d205b26ba55a52ec827a548bd4e4f8308887cdd9aded`). Independent saved-evidence proof: `/tmp/managed-disk-ordinary37-independent-recovered-v156-uikm2wx5/sealed-independent-ordinary37-XML-roster-cleanup-proof-v156.json` (7662 bytes, SHA256 `79a4a75ba6952b6aacd87817aa1ef1e454b3b48859af76b51942e3d833d90ffb`). Root verified the normal FF publication, clean remote joins and gitlinks at D `48a1df131fb7f2a66b7b57bfb98647b91dbd308a`, H `9883cf1806122d070750edd351475480b3f11fbb` and Root `2f292b5e90b52176410a1f27ac5346d8769aaf40`; the 5140-byte publication receipt has SHA256 `3fa5158de8003a43200b8e52460ba64b1bc6a24959934965c7e620fc32e49820` (pathname is not supplied here).
+Exact ordinary evidence: `<TEMP>/Root-managed-disk-ordinary37-scope-map-corrected-actual-v155/actual-output/complete-published-D-managed-disk-lowering37-existing-owner-report.json` (1081672 bytes, SHA256 `c86e7a98aef62f7b25b7ab830f6d161397bb2e98f269d1d427c832271e0f51d7`); raw `managed-disk-lowering37-run-result0-output1.bin` in the same directory (7940 bytes, SHA256 `d8e276984e5a28774508d205b26ba55a52ec827a548bd4e4f8308887cdd9aded`). Independent saved-evidence proof: `<TEMP>/managed-disk-ordinary37-independent-recovered-v156-uikm2wx5/sealed-independent-ordinary37-XML-roster-cleanup-proof-v156.json` (7662 bytes, SHA256 `79a4a75ba6952b6aacd87817aa1ef1e454b3b48859af76b51942e3d833d90ffb`). Root verified the normal FF publication, clean remote joins and gitlinks at D `48a1df131fb7f2a66b7b57bfb98647b91dbd308a`, H `9883cf1806122d070750edd351475480b3f11fbb` and Root `2f292b5e90b52176410a1f27ac5346d8769aaf40`; the 5140-byte publication receipt has SHA256 `3fa5158de8003a43200b8e52460ba64b1bc6a24959934965c7e620fc32e49820` (pathname is not supplied here).
 
-A distinct existing-API §7213 run at D `8aa66fac886a1f6a916372ec89729334e6740aee` completed an exact canonical `TypedExpression` constructor/from_dict/to_dict wire roundtrip. Its actual request is 18543 bytes, SHA256 `d476c4930f17d1d539f87b3a63e60d70a1ff1fbce63e8c9da971c052edb09499`; the closed compact is `/tmp/Root-7213-existing-canonical-typed-roundtrip-actual-v144/Root-actual-7213-existing-typed-roundtrip-qualified-Source-resource-closed-small-v145.json` (4010 bytes, SHA256 `a033fb9e1357067d850c6adcc294f4fc32cd54df13240318dd29f5f7de0e53f1`). The authored candidate retains four assignment/transfer × to/from alternatives under one P, approval as a necessary-only condition, a distinct Officer predicate, a shared Corps referent and no invented assigning actor. These remain unreviewed modal, quantifier/event, definition and applicability choices. `source_binding=None`, all review/meaning/legal/training/gold/proof flags remain false, and both masks remain zero. No relational lowering, Native prover or model was invoked; the 0.666s SDK child and Source/resource custody closed. This is typed serialization, not a source-bound norm or semantic approval.
+A distinct existing-API §7213 run at D `8aa66fac886a1f6a916372ec89729334e6740aee` completed an exact canonical `TypedExpression` constructor/from_dict/to_dict wire roundtrip. Its actual request is 18543 bytes, SHA256 `d476c4930f17d1d539f87b3a63e60d70a1ff1fbce63e8c9da971c052edb09499`; the closed compact is `<TEMP>/Root-7213-existing-canonical-typed-roundtrip-actual-v144/Root-actual-7213-existing-typed-roundtrip-qualified-Source-resource-closed-small-v145.json` (4010 bytes, SHA256 `a033fb9e1357067d850c6adcc294f4fc32cd54df13240318dd29f5f7de0e53f1`). The authored candidate retains four assignment/transfer × to/from alternatives under one P, approval as a necessary-only condition, a distinct Officer predicate, a shared Corps referent and no invented assigning actor. These remain unreviewed modal, quantifier/event, definition and applicability choices. `source_binding=None`, all review/meaning/legal/training/gold/proof flags remain false, and both masks remain zero. No relational lowering, Native prover or model was invoked; the 0.666s SDK child and Source/resource custody closed. This is typed serialization, not a source-bound norm or semantic approval.
 
-One actual maintenance call then naturally refused after 117.199s with rc2 and `DaemonResourceError: storage reservation capacity exceeded`. A fresh canonical locked post-read verified the exact prior raw hash `a640b378b4ee84ba2fdd20eb5b5ee83afe596f9f04425b9f48bacf0d0951aacb`, full9, 280,000,000,000-byte stored cap and all 3424 records unchanged. All 204 Source guards remained without drift and both Source exits returned before the original 420s boundary. No Original, test/model, reservation, retry or rollback occurred. This was **not** a successful 280→250GB reconciliation; the generic capacity message does not identify the cap-versus-free-space subbranch. Parent/result evidence is under `/tmp/Root-managed-disk-lowering-actual-v164-u9u4g7bx/`: `parent-closeout.json` (11398 bytes, SHA256 `99c99974f4127cbfa00e17d693f6983a446401a56286874ddd56c42b6ac7ad87`) and `maintenance-result.json` (5302 bytes, SHA256 `bacf3f14f1c57e97d76da1cd325979692be9d131baf76f64750e98526d8f1976`). The Phase4 V4 prefixed RED1 and productive live V4 remain unrun in this evidence.
+One actual maintenance call then naturally refused after 117.199s with rc2 and `DaemonResourceError: storage reservation capacity exceeded`. A fresh canonical locked post-read verified the exact prior raw hash `a640b378b4ee84ba2fdd20eb5b5ee83afe596f9f04425b9f48bacf0d0951aacb`, full9, 280,000,000,000-byte stored cap and all 3424 records unchanged. All 204 Source guards remained without drift and both Source exits returned before the original 420s boundary. No Original, test/model, reservation, retry or rollback occurred. This was **not** a successful 280→250GB reconciliation; the generic capacity message does not identify the cap-versus-free-space subbranch. Parent/result evidence is under `<TEMP>/Root-managed-disk-lowering-actual-v164-u9u4g7bx/`: `parent-closeout.json` (11398 bytes, SHA256 `99c99974f4127cbfa00e17d693f6983a446401a56286874ddd56c42b6ac7ad87`) and `maintenance-result.json` (5302 bytes, SHA256 `bacf3f14f1c57e97d76da1cd325979692be9d131baf76f64750e98526d8f1976`). The Phase4 V4 prefixed RED1 and productive live V4 remain unrun in this evidence.
 
-All prior failures, costs and full operation envelopes remain retained; physical I/O accounting is incomplete. These separate engineering cohorts supply no statutory meaning, governing-definition applicability, independent interpretation approval, training/gold, new Native/compiler/model/hosted-CI qualification or whole-phase/eight-phase completion. The 24 task statuses/dependencies/acceptance criteria, 126 components and all 509 prior catalog records are preserved. This single entry crosslinks catalog `managed-disk-lowering37-and-typed7213-engineering-milestone510-20261124` (ordinal 510), `BACKLOG.json` → `migration` → `current_user_goal_managed_disk_lowering37_and_typed7213_engineering_milestone510_20261124`, and `/tmp/guide509-existing-four-private-compose-v131-irg3i1ib/guide510-private-parent-author/one-existing-guide510-combined-closed-facts-capsule.json` (4924 bytes, SHA256 `1f88ec42dafea3c23b9f28b041ed2fd2ce14ad8600fa7dc800930c1213de0b02`).
+All prior failures, costs and full operation envelopes remain retained; physical I/O accounting is incomplete. These separate engineering cohorts supply no statutory meaning, governing-definition applicability, independent interpretation approval, training/gold, new Native/compiler/model/hosted-CI qualification or whole-phase/eight-phase completion. The 24 task statuses/dependencies/acceptance criteria, 126 components and all 509 prior catalog records are preserved. This single entry crosslinks catalog `managed-disk-lowering37-and-typed7213-engineering-milestone510-20261124` (ordinal 510), `BACKLOG.json` → `migration` → `current_user_goal_managed_disk_lowering37_and_typed7213_engineering_milestone510_20261124`, and `<TEMP>/guide509-existing-four-private-compose-v131-irg3i1ib/guide510-private-parent-author/one-existing-guide510-combined-closed-facts-capsule.json` (4924 bytes, SHA256 `1f88ec42dafea3c23b9f28b041ed2fd2ce14ad8600fa7dc800930c1213de0b02`).
 
 
 ## Evidence 511 — V4 fixture dispatch and LIR-20 lexical abstention (2026-11-24)
@@ -3760,24 +4701,24 @@ The LIR-20 reviewed lexical baseline now abstains when the existing tokenization
 
 A NEW SAME12 private cohort exercised the actual full retrieve and BM25 ASTs: 7 passed/5 failed before, then 12 passed/0 failed. Checkpoint-integrity, lane, split, current-index/mask replay and vector-array boundaries were fictional, with a Torch tensor sentinel and no project or Torch imports. Standard-library BM25 score sanity was exercised: an empty-token query tied at zero, and an ASCII match ranked positively. Neural tensor projection, ranking, fitting and numerical model qualification were not run. The older eight controls remain historical and were neither rerun nor added to these twelve. The private 9 and 12 cohorts remain separate; current public owning-file/Torch/V4 qualification is unrun.
 
-The exact two-file Source CAS closed with both posts staged before the first effect, all stage FDs closed, no remaining stages or uncertain FDs, D-WRITE/A-READ exits returned, owned module cleanup complete and errors empty. It reported 16,473,908 explicit bytes/89 captures. The full 64 MiB envelope and all earlier costs/failures remain retained; physical I/O accounting is incomplete. Source closeout: /tmp/Root-LIR20-lexical-existing-Source2-CAS-actual-v178-izwwqdmp/Root-LIR20-two-installed-Source-closed-small-v178.json (3738 bytes, SHA256 0dd31f12c942df850fc7deb7e5892babce2645666509148d37903fd00e3c39f9).
+The exact two-file Source CAS closed with both posts staged before the first effect, all stage FDs closed, no remaining stages or uncertain FDs, D-WRITE/A-READ exits returned, owned module cleanup complete and errors empty. It reported 16,473,908 explicit bytes/89 captures. The full 64 MiB envelope and all earlier costs/failures remain retained; physical I/O accounting is incomplete. Source closeout: <TEMP>/Root-LIR20-lexical-existing-Source2-CAS-actual-v178-izwwqdmp/Root-LIR20-two-installed-Source-closed-small-v178.json (3738 bytes, SHA256 0dd31f12c942df850fc7deb7e5892babce2645666509148d37903fd00e3c39f9).
 
-Three normal FF pushes then closed rc0: D 2d3d1475b3aebfc22efe26370a0c015b02ff145b (tree d9207d9c0b34726b9e46a64c89e62e6d077da6a1), H 7a7192f116d610f89071db882bf1ec4ed9664c7d and Root f7e9e19dd9856e937a36e27ee1f2b1a8adb35e82; A 88c0d9f82f66aaddbb01344c9f85236e92a5dc88 and other gitlinks were preserved. All four materialized stores were clean and gitlinks joined. Publication invoked no new Source/SDK/test/CI/model/runtime phase. Receipt: /tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-LIR20-two-code-three-FF-publication-small-v178.json (4985 bytes, SHA256 a44f46d32b43b00df5e65a6c5f7f1d30ad37a866d35e5a283637c4df50f6b7c0).
+Three normal FF pushes then closed rc0: D 2d3d1475b3aebfc22efe26370a0c015b02ff145b (tree d9207d9c0b34726b9e46a64c89e62e6d077da6a1), H 7a7192f116d610f89071db882bf1ec4ed9664c7d and Root f7e9e19dd9856e937a36e27ee1f2b1a8adb35e82; A 88c0d9f82f66aaddbb01344c9f85236e92a5dc88 and other gitlinks were preserved. All four materialized stores were clean and gitlinks joined. Publication invoked no new Source/SDK/test/CI/model/runtime phase. Receipt: <TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-LIR20-two-code-three-FF-publication-small-v178.json (4985 bytes, SHA256 a44f46d32b43b00df5e65a6c5f7f1d30ad37a866d35e5a283637c4df50f6b7c0).
 
 Whole-owner checkpoint identity remains enforced. The owner changed from SHA256 0ccc01562f0e54ceaeb4145a4fad1585a8870e7e1cd77d3e3b412ef115d400fd to b60874c3e8260f926cbd5eab18018c183417b594b9937a167854dbe45fcf9bac, intentionally invalidating old implementation pins. No checkpoint was read, rewritten, relabeled, restored or numerically requalified.
 
-The retained-claim summary covers 589 nonreleased reservations totaling 77,055,315,136 bytes: 23 active claims of 17,769,168,896 bytes and 566 retained claims of 59,286,146,240 bytes. These are unchanged locked-ledger claims, not current filesystem usage or measurements from the prior 117.199-second capacity refusal. The metadata supplies no process-liveness, original-custody or release authority; no ledger mutation or UUID retirement occurred. Original custody/effect evidence remains unclosed, and the original capacity policy has not been displaced by these engineering fixtures. Exact summary: /tmp/Phase4-managed-disk-lowering-private-v143/actual-retained-claims-attribution-summary-v170.json (31,978 bytes, SHA256 46e8615eaaee9fd81114431dbcdc911ea3dde69ab2b51bee30e192cc7af614f6).
+The retained-claim summary covers 589 nonreleased reservations totaling 77,055,315,136 bytes: 23 active claims of 17,769,168,896 bytes and 566 retained claims of 59,286,146,240 bytes. These are unchanged locked-ledger claims, not current filesystem usage or measurements from the prior 117.199-second capacity refusal. The metadata supplies no process-liveness, original-custody or release authority; no ledger mutation or UUID retirement occurred. Original custody/effect evidence remains unclosed, and the original capacity policy has not been displaced by these engineering fixtures. Exact summary: <TEMP>/Phase4-managed-disk-lowering-private-v143/actual-retained-claims-attribution-summary-v170.json (31,978 bytes, SHA256 46e8615eaaee9fd81114431dbcdc911ea3dde69ab2b51bee30e192cc7af614f6).
 
-All 24 task statuses, dependencies and acceptance fields, all 126 components and all 510 earlier catalog records are preserved. This supplies no new legal meaning, definition applicability, independent review, training/gold, Native/compiler/prover/model/hosted-CI qualification, admission, phase completion or eight-phase completion. This single entry crosslinks catalog v4-fixture-and-lexical-tokenless-engineering-milestone511-20261124 (ordinal 511), BACKLOG.json -> migration -> current_user_goal_v4_fixture_and_lexical_tokenless_engineering_milestone511_20261124, and closed-facts capsule /tmp/guide511-single-existing-private-rhobh1aj/one-existing-guide511-closed-facts-and-claim-context.json (9987 bytes, SHA256 f4b8323dedaebe67cb711d2aaca90284970f64d03992339fe4035ab4cf7ca33c).
+All 24 task statuses, dependencies and acceptance fields, all 126 components and all 510 earlier catalog records are preserved. This supplies no new legal meaning, definition applicability, independent review, training/gold, Native/compiler/prover/model/hosted-CI qualification, admission, phase completion or eight-phase completion. This single entry crosslinks catalog v4-fixture-and-lexical-tokenless-engineering-milestone511-20261124 (ordinal 511), BACKLOG.json -> migration -> current_user_goal_v4_fixture_and_lexical_tokenless_engineering_milestone511_20261124, and closed-facts capsule <TEMP>/guide511-single-existing-private-rhobh1aj/one-existing-guide511-closed-facts-and-claim-context.json (9987 bytes, SHA256 f4b8323dedaebe67cb711d2aaca90284970f64d03992339fe4035ab4cf7ca33c).
 
 
 ## Explicit retained-ledger header binding: qualified ordinary resource fixtures (512) — 2026-11-24
 
 Catalog evidence `generic-recovery-expected-ledger-limit-ordinary21-engineering-milestone512-20261124` and BACKLOG migration `current_user_goal_generic_recovery_expected_ledger_limit_ordinary21_engineering_milestone512_20261124` record one software foundation change in the existing recovery owner. The public `reconcile_retained_reservation` API accepts an optional `expected_ledger_limit_bytes` only for `administrative_closeout`. An explicit value pins the actual existing ledger header through the genuine daemon reader. `None` preserves the legacy default. The selected change leaves `MAX_STORAGE_BYTES = 250000000000`, the administrative census, record/root/custody/liveness/inventory checks and all unrelated fields unchanged. It performs no automatic reconciliation and does not enable the four dedicated wrappers or generalize the historical fixed-160GB/two-ID operations.
 
-The actual ordinary cohort qualified **21 unique physical public tests, 0 failures, 0 errors, 0 skips and no duplicate IDs**, matching its independent 21-method roster. These are constructed ledger resource fixtures. The earlier private 21-method RED/GREEN process is separate evidence and is not added to the public denominator; older owning cases were not executed in this cohort. Actual ordinary compilation bound recovery core `d2b7abf195e1e9d656392b477ebad25d28963669e6f1b0fac1e1ad0bade9dfed`; the selected owning test had the actual source/AST/code/execution rewrite witness for `ed337607e173ea972bd00bee74d9e1bcfa5ee98954504212c67cbedbc0ce3384`. Source exits, SDK resource cleanup and the validation parent release returned. The actual compact is `/tmp/Root-LIR23-ordinary21-actual-READ-selected-v185-ad23tifd/Root-LIR23-ordinary21-qualified-Source-resource-closed-small-v185.json` (3146 bytes, SHA256 `c3849d1ec516bacbc17d36bebbcca36dd09faff4831774f026bea6c6ad946da3`); its literal JUnit and full-report references retain the original evidence.
+The actual ordinary cohort qualified **21 unique physical public tests, 0 failures, 0 errors, 0 skips and no duplicate IDs**, matching its independent 21-method roster. These are constructed ledger resource fixtures. The earlier private 21-method RED/GREEN process is separate evidence and is not added to the public denominator; older owning cases were not executed in this cohort. Actual ordinary compilation bound recovery core `d2b7abf195e1e9d656392b477ebad25d28963669e6f1b0fac1e1ad0bade9dfed`; the selected owning test had the actual source/AST/code/execution rewrite witness for `ed337607e173ea972bd00bee74d9e1bcfa5ee98954504212c67cbedbc0ce3384`. Source exits, SDK resource cleanup and the validation parent release returned. The actual compact is `<TEMP>/Root-LIR23-ordinary21-actual-READ-selected-v185-ad23tifd/Root-LIR23-ordinary21-qualified-Source-resource-closed-small-v185.json` (3146 bytes, SHA256 `c3849d1ec516bacbc17d36bebbcca36dd09faff4831774f026bea6c6ad946da3`); its literal JUnit and full-report references retain the original evidence.
 
-The existing publisher subsequently completed the genuine three-repository fast-forward publication. D is `e1f27b2f6a19e3a56b1624babbf57b0a7b15b152` (tree `c730faca8a6e568a78af044781b036f969879e86`), H is `60021e8ea19a85b2e5caf6de4ad0bf053581958d`, Root is `38e8e0c9a5140ab5d16efdf35cdc38797a9ca92d`, and A remains `88c0d9f82f66aaddbb01344c9f85236e92a5dc88`. Remote readbacks, clean repositories and exact Git links were joined in `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-LIR23-corecap-ordinary21-three-FF-publication-small-v185.json` (4876 bytes, SHA256 `4b907e4cc586610fe296ba4eb912bcde772821d6c80e3ed10acb2b09b116c088`). Only the selected recovery core and owning test changed in that code publication.
+The existing publisher subsequently completed the genuine three-repository fast-forward publication. D is `e1f27b2f6a19e3a56b1624babbf57b0a7b15b152` (tree `c730faca8a6e568a78af044781b036f969879e86`), H is `60021e8ea19a85b2e5caf6de4ad0bf053581958d`, Root is `38e8e0c9a5140ab5d16efdf35cdc38797a9ca92d`, and A remains `88c0d9f82f66aaddbb01344c9f85236e92a5dc88`. Remote readbacks, clean repositories and exact Git links were joined in `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-LIR23-corecap-ordinary21-three-FF-publication-small-v185.json` (4876 bytes, SHA256 `4b907e4cc586610fe296ba4eb912bcde772821d6c80e3ed10acb2b09b116c088`). Only the selected recovery core and owning test changed in that code publication.
 
 This qualification made no live managed-ledger, storage-cap or claim change and supplied no eligibility proof for record `3f19`. The previously observed 280GB-header/default-250GB mismatch is not a finding that storage is now available. Genuine custody/effect evidence remains necessary for any selected retained-claim action. The earlier natural capacity refusal, partial CAS installation/completion, failed collections, wrapper and metadata preflight failures, original receipts and full costs remain preserved. LIR20's private lexical controls remain distinct from public Torch qualification; the original V4 and public Torch routes remain unrun under the original storage policy. This entry supplies no Native Lean/compiler/model result, legal review, training/gold/proof admission, task completion or whole-goal completion. The original 24 tasks, 126 components and all prior evidence records retain their statuses.
 
@@ -3788,53 +4729,53 @@ Catalog evidence `real-single-claim-closeout-and-independent-postcensus-engineer
 
 The API's two prewrite censuses include a projected release accounting. That projection was not an actual postwrite measurement. After the write and its Source contexts had closed, a fresh, separately selected read-only postcheck performed the existing administrative census and verified the actual write-closeout/receipt, row, header and other-row digest joins. This independent operation also finished rc0/reaped with Source closed and no drift, in 103.135 seconds. It observed apparent bytes **184,621,049,182** plus outstanding full claims **76,921,097,408**, giving charged bytes **261,542,146,590** against the unchanged global 250,000,000,000-byte policy: **11,542,146,590 bytes still over the limit**. Minimum observed filesystem free bytes were 431,087,820,800. Capacity was not satisfied. The ledger's preserved history grew by 3,225 bytes, so actual charged reduction was 134,214,503 bytes; the API's prewrite projected charged total was 261,542,143,365 bytes.
 
-The exact closed-facts capsule is `/tmp/Root-LIR23-real-one-claim-and-independent-postcensus-closed-v198-rilskx98/Root-single-c56-actual-write-and-independent-postcensus-small.json` (7390 bytes, SHA256 `609cbd6aa6df8aeca61a67818540282b743f9c15be504fe1219c9af4c15914bb`). Its literal references retain the actual write196 and independent postcheck197 closeouts, complete file inventory, actual post-row/raw/header/other-record hashes and two distinct census observations. The earlier preflight193 stopped before inventory or a ledger write when the required explicit pycache-prefix launch setting was absent. The corrected invocation used an empty owned0700 cache directory and explicit `-I -B -X pycache_prefix`; that failure, the subsequent actual inventory/census194 and all original Source envelopes and spend remain recorded. There is no refund or complete physical-I/O accounting claim.
+The exact closed-facts capsule is `<TEMP>/Root-LIR23-real-one-claim-and-independent-postcensus-closed-v198-rilskx98/Root-single-c56-actual-write-and-independent-postcensus-small.json` (7390 bytes, SHA256 `609cbd6aa6df8aeca61a67818540282b743f9c15be504fe1219c9af4c15914bb`). Its literal references retain the actual write196 and independent postcheck197 closeouts, complete file inventory, actual post-row/raw/header/other-record hashes and two distinct census observations. The earlier preflight193 stopped before inventory or a ledger write when the required explicit pycache-prefix launch setting was absent. The corrected invocation used an empty owned0700 cache directory and explicit `-I -B -X pycache_prefix`; that failure, the subsequent actual inventory/census194 and all original Source envelopes and spend remain recorded. There is no refund or complete physical-I/O accounting claim.
 
 The preceding public21 software qualification remains separate historical evidence; this real one-claim operation adds no test count, Native Lean/compiler/model result, legal review, training/gold/proof admission or task/whole-goal completion. Original Torch/V4 execution remains unrun. Record `3f19` remains ineligible. The earlier 31-row generic metadata screen cannot by itself cover the remaining pressure or establish authority. Sampled-profile reconciliation still needs explicit current-header wrapper integration and genuine original trusted request/terminal/producer/custody proofs; metadata, age or absent PIDs alone do not authorize retirement. V2 followup, Phase6 work and Main's sampled-header change remain private and unadopted; they supply no current software qualification. The original 24 tasks, 126 components, dependencies, acceptance fields and statuses remain unchanged.
 
 
 ### Scoped V3 ordinary qualification and publication within the same513 entry
 
-The installed reviewed-V3 unit-dependency cycle correction now has a distinct actual ordinary qualification: **28 unique physical tests, 0 failures, 0 errors, 0 skips and no duplicate IDs**, with called and collected rosters equal. The run used frozen local D `5fae066b5871d3fdf0b63dfbc4339c199ca6ffc1` (tree `60d337fdefb53e7f8d47bd08eafafbc963316d9f`). Actual source-to-AST-to-code observations bound owner `65e8182c945669b0f891b03ab12b1d3bee27697d4443bd8df32861af7a931b05` and owning test `6982e1f557db2ff140804287d9be4ba1ba0b72242038d058b9fcbdce3a009a05`. Normal configuration, all three required conftests, Source exits, validation parent release, SDK resource cleanup and process reap closed. The exact compact is `/tmp/Root-V3-ordinary28-matching-bootstrap-manifest-selected-v204-k4jibidt/Root-V3-ordinary28-qualified-Source-resource-closed-small-v204.json` (3768 bytes, SHA256 `ea6e11eb31ef94cfbd30569e30efa7a2e6ce95a5268b89f98a34cfefc8b35378`), with literal full-report, binding, roster and JUnit references. The failed203 attempt stopped before collection on a Root bootstrap/manifest DATA mismatch and contributed zero tests; its complete Source envelope and failure remain retained, without classifying it as product-test RED.
+The installed reviewed-V3 unit-dependency cycle correction now has a distinct actual ordinary qualification: **28 unique physical tests, 0 failures, 0 errors, 0 skips and no duplicate IDs**, with called and collected rosters equal. The run used frozen local D `5fae066b5871d3fdf0b63dfbc4339c199ca6ffc1` (tree `60d337fdefb53e7f8d47bd08eafafbc963316d9f`). Actual source-to-AST-to-code observations bound owner `65e8182c945669b0f891b03ab12b1d3bee27697d4443bd8df32861af7a931b05` and owning test `6982e1f557db2ff140804287d9be4ba1ba0b72242038d058b9fcbdce3a009a05`. Normal configuration, all three required conftests, Source exits, validation parent release, SDK resource cleanup and process reap closed. The exact compact is `<TEMP>/Root-V3-ordinary28-matching-bootstrap-manifest-selected-v204-k4jibidt/Root-V3-ordinary28-qualified-Source-resource-closed-small-v204.json` (3768 bytes, SHA256 `ea6e11eb31ef94cfbd30569e30efa7a2e6ce95a5268b89f98a34cfefc8b35378`), with literal full-report, binding, roster and JUnit references. The failed203 attempt stopped before collection on a Root bootstrap/manifest DATA mismatch and contributed zero tests; its complete Source envelope and failure remain retained, without classifying it as product-test RED.
 
-After qualification, the existing sole publisher completed all three fast-forwards and verified clean repositories and exact Git links: D `5fae066b5871d3fdf0b63dfbc4339c199ca6ffc1`, H `eb981c0201aaed687b37668c6e88c642cc71b39a`, Root `b2f400bbd4c804e84d7fedc7da6134575ff1e93b`, with A unchanged at `88c0d9f82f66aaddbb01344c9f85236e92a5dc88`. The actual publication receipt is `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-V3-reviewed-unit-cycle-ordinary28-three-FF-publication-small-v204.json` (6517 bytes, SHA256 `09e1e15f917dea120e6c6e23563ea4f585989c2f32f4e2101f8946d7cc9f6206`). This scoped software28 result is separate from the earlier public21 resource fixtures and from the real C56 administrative operation; the counts are not pooled. It supplies no statutory review, legal/Lean/training/gold admission, Native proof or hosted-CI result. It does not repair the independently measured 11,542,146,590-byte storage overage or qualify original Torch/V4 execution. The same513 evidence/migration holds both closed scopes; no additional evidence ID or status transition is introduced.
+After qualification, the existing sole publisher completed all three fast-forwards and verified clean repositories and exact Git links: D `5fae066b5871d3fdf0b63dfbc4339c199ca6ffc1`, H `eb981c0201aaed687b37668c6e88c642cc71b39a`, Root `b2f400bbd4c804e84d7fedc7da6134575ff1e93b`, with A unchanged at `88c0d9f82f66aaddbb01344c9f85236e92a5dc88`. The actual publication receipt is `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-V3-reviewed-unit-cycle-ordinary28-three-FF-publication-small-v204.json` (6517 bytes, SHA256 `09e1e15f917dea120e6c6e23563ea4f585989c2f32f4e2101f8946d7cc9f6206`). This scoped software28 result is separate from the earlier public21 resource fixtures and from the real C56 administrative operation; the counts are not pooled. It supplies no statutory review, legal/Lean/training/gold admission, Native proof or hosted-CI result. It does not repair the independently measured 11,542,146,590-byte storage overage or qualify original Torch/V4 execution. The same513 evidence/migration holds both closed scopes; no additional evidence ID or status transition is introduced.
 
 
 ## Sampled-header, Lean outcome and typed-feedback software qualification (514) — 2026-11-24
 
 Catalog evidence `sampled-header-lean-outcome-typed-feedback-ordinary-engineering-milestone514-20261124` and BACKLOG migration `current_user_goal_sampled_header_lean_outcome_typed_feedback_ordinary_engineering_milestone514_20261124` record three **separate** ordinary software cohorts. Their denominators are not pooled, and none promotes a task or phase status.
 
-The four existing sampled-profile wrappers now accept and forward an optional explicit expected ledger header to the genuine reader, including the constructed **280,000,000,000-byte** fixture header. `None` preserves the legacy default. The global **250,000,000,000-byte** maximum, administrative census, proof/custody and original record checks remain unchanged. Actual ordinary qualification passed **16 unique physical cases, 0 failures/errors/skips/duplicates**, with collected and called rosters equal and Source/resource/parent closure. These are resource/admin software fixtures: no host-ledger reconciliation, storage-cap change or claim operation occurred. Qualification: `/tmp/Root-sampled-ordinary16-real-package-closure-selected-v218-o59w1lqg/Root-sampled-header-ordinary16-qualified-Source-resource-closed-small-v218.json` (4360 bytes, SHA256 `b98990b1485a07c4026f34244dae8464255af0951f667832acefb488d1ff34e1`). The v215 module-scope and v216 missing-parent-package setup refusals contributed zero tests and retain their original costs. Three normal fast-forwards closed through D `e3ffb26c42f0d5e4fe69354b299b874987073acc`, H `67ffacba428c66b5e6af0baf7c6ff723240c1364`, Root `1d976d404cf114fb64a54868132316f6b8374612`; publication receipt `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-sampled-header-ordinary16-three-FF-publication-small-v218.json` (8170 bytes, SHA256 `4cb911c70e652f528ee18190399d50a3756d63d9fa4acfe63b856a64826791e3`).
+The four existing sampled-profile wrappers now accept and forward an optional explicit expected ledger header to the genuine reader, including the constructed **280,000,000,000-byte** fixture header. `None` preserves the legacy default. The global **250,000,000,000-byte** maximum, administrative census, proof/custody and original record checks remain unchanged. Actual ordinary qualification passed **16 unique physical cases, 0 failures/errors/skips/duplicates**, with collected and called rosters equal and Source/resource/parent closure. These are resource/admin software fixtures: no host-ledger reconciliation, storage-cap change or claim operation occurred. Qualification: `<TEMP>/Root-sampled-ordinary16-real-package-closure-selected-v218-o59w1lqg/Root-sampled-header-ordinary16-qualified-Source-resource-closed-small-v218.json` (4360 bytes, SHA256 `b98990b1485a07c4026f34244dae8464255af0951f667832acefb488d1ff34e1`). The v215 module-scope and v216 missing-parent-package setup refusals contributed zero tests and retain their original costs. Three normal fast-forwards closed through D `e3ffb26c42f0d5e4fe69354b299b874987073acc`, H `67ffacba428c66b5e6af0baf7c6ff723240c1364`, Root `1d976d404cf114fb64a54868132316f6b8374612`; publication receipt `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-sampled-header-ordinary16-three-FF-publication-small-v218.json` (8170 bytes, SHA256 `4cb911c70e652f528ee18190399d50a3756d63d9fa4acfe63b856a64826791e3`).
 
-The Lean outcome adapter now binds the immutable originating `BackendRequest`, request-derived/result fields and exact source/capability/evidence/witness through all four existing factory paths. Direct construction requires `request=`; the serialized outcome and receipt wire is unchanged. External direct constructor callers were not censused. Actual ordinary qualification passed **66 unique physical cases, 0 failures/errors/skips/duplicates**, with exact roster, Source/resource/parent/workspace closure. Qualification: `/tmp/Root-Phase1-Lean-outcome66-selected-v225-csqemsg0/Root-Phase1-Lean-outcome-ordinary66-qualified-Source-resource-closed-small-v225.json` (6020 bytes, SHA256 `11416dbf31205cdbaba4faaa24196a0e86a07ca9a37c307ffa6ba4762f74c2f2`). Three normal fast-forwards closed through D `75b8c9c35297b2d69612868f457c4cd12542cf97`, H `9e4daa10d7b063e0056069a56a83993df7a3ee5f`, Root `6049d793fb5bbd5a603cc2ea19540ef959bb5c0a`; publication receipt `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase1-Lean-outcome-ordinary66-three-FF-publication-small-v225.json` (6047 bytes, SHA256 `9348275bfa63572abd406ea8ce3f3002c07ffd0e9ec6b24fba60e63265f59e97`). This is software adapter/fictional executor evidence, not a new Lean/compiler execution or Native proof result.
+The Lean outcome adapter now binds the immutable originating `BackendRequest`, request-derived/result fields and exact source/capability/evidence/witness through all four existing factory paths. Direct construction requires `request=`; the serialized outcome and receipt wire is unchanged. External direct constructor callers were not censused. Actual ordinary qualification passed **66 unique physical cases, 0 failures/errors/skips/duplicates**, with exact roster, Source/resource/parent/workspace closure. Qualification: `<TEMP>/Root-Phase1-Lean-outcome66-selected-v225-csqemsg0/Root-Phase1-Lean-outcome-ordinary66-qualified-Source-resource-closed-small-v225.json` (6020 bytes, SHA256 `11416dbf31205cdbaba4faaa24196a0e86a07ca9a37c307ffa6ba4762f74c2f2`). Three normal fast-forwards closed through D `75b8c9c35297b2d69612868f457c4cd12542cf97`, H `9e4daa10d7b063e0056069a56a83993df7a3ee5f`, Root `6049d793fb5bbd5a603cc2ea19540ef959bb5c0a`; publication receipt `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase1-Lean-outcome-ordinary66-three-FF-publication-small-v225.json` (6047 bytes, SHA256 `9348275bfa63572abd406ea8ce3f3002c07ffd0e9ec6b24fba60e63265f59e97`). This is software adapter/fictional executor evidence, not a new Lean/compiler execution or Native proof result.
 
-Typed proof feedback now binds every nonempty participating sample-ID alias, the selected ID and the resolved sample identity to the immutable record's `obligation_id` **before either existing in-memory head update**. Legacy untyped behavior and rollback ordering are preserved. Actual full owning qualification passed **72 unique physical cases: five new wrong-sample refusals plus 67 retained cases, 0 failures/errors/skips/duplicates**, across 16 owning functions, with called and collected rosters equal and Source/resource/parent/workspace closure. Qualification: `/tmp/Root-P7-typed-feedback72-modal-closed-selected-v237-llscaxax/Root-P7-ordinary72-qualified-Source-resource-closed-small-v237.json` (6488 bytes, SHA256 `f1ca7ff8b21f304d679f6e7397af6c0773a8696931ca4d6791e3dc36e12f7aba`). The qualified D is `1538e52c22f12fcad6a22aef0a0e1a4d32dac5ae` (tree `c1a9370818ea8eccf59372600159dcaa3c51a31f`). Its three normal fast-forwards closed with H `b052ea6b677a5d5dec58182881cc4f73eba44091` and Root `5f9a30fb6343c1f278feec6d023ff71be14a0503`; exact publication receipt `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P7-typed-proof-sample-ordinary72-three-FF-publication-small-v237.json` (6318 bytes, SHA256 `f4eff2a1fde9425bfde8c8ced173bd98bc5fa9d12e685e67b25093211585813d`). The earlier v229 control-hash replacement refusal occurred before Source and read zero project bodies; v233's missing modal Source import stopped before tests. The corrected fixed-read70 and two actual modal rows were subsequently captured. These setup refusals, all prior failures and all original envelopes/spend remain retained; no raw modal body is reproduced here.
+Typed proof feedback now binds every nonempty participating sample-ID alias, the selected ID and the resolved sample identity to the immutable record's `obligation_id` **before either existing in-memory head update**. Legacy untyped behavior and rollback ordering are preserved. Actual full owning qualification passed **72 unique physical cases: five new wrong-sample refusals plus 67 retained cases, 0 failures/errors/skips/duplicates**, across 16 owning functions, with called and collected rosters equal and Source/resource/parent/workspace closure. Qualification: `<TEMP>/Root-P7-typed-feedback72-modal-closed-selected-v237-llscaxax/Root-P7-ordinary72-qualified-Source-resource-closed-small-v237.json` (6488 bytes, SHA256 `f1ca7ff8b21f304d679f6e7397af6c0773a8696931ca4d6791e3dc36e12f7aba`). The qualified D is `1538e52c22f12fcad6a22aef0a0e1a4d32dac5ae` (tree `c1a9370818ea8eccf59372600159dcaa3c51a31f`). Its three normal fast-forwards closed with H `b052ea6b677a5d5dec58182881cc4f73eba44091` and Root `5f9a30fb6343c1f278feec6d023ff71be14a0503`; exact publication receipt `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P7-typed-proof-sample-ordinary72-three-FF-publication-small-v237.json` (6318 bytes, SHA256 `f4eff2a1fde9425bfde8c8ced173bd98bc5fa9d12e685e67b25093211585813d`). The earlier v229 control-hash replacement refusal occurred before Source and read zero project bodies; v233's missing modal Source import stopped before tests. The corrected fixed-read70 and two actual modal rows were subsequently captured. These setup refusals, all prior failures and all original envelopes/spend remain retained; no raw modal body is reproduced here.
 
-All three publication receipts join actual remote heads, clean stores and exact gitlinks, preserving A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and other links. The common closed-facts capsule is `/tmp/guide514-single-existing-private-5yreg2h8/one-existing-guide514-closed-software-facts.json` (7094 bytes, SHA256 `6c59d4a097d9d1e920028464f2f1ff2df7d16220e70319795a74057a9818e7e4`). Physical-I/O accounting remains incomplete. The prior513 real C56 operation and independent over-cap census, stored 280GB header and unchanged global250GB policy remain historical facts; this entry neither remeasures nor clears that overage, grants capacity, retires a claim, nor replays an operation. No new pretrained fit, model-quality, statutory review, legal/training/gold admission, Native/compiler/proof or hosted-CI qualification is claimed. Public Torch/V4 receives no added qualification. All 24 tasks, dependencies, acceptance criteria and statuses, all 126 components and all 513 prior evidence records remain unchanged; the eight-phase goal remains open.
+All three publication receipts join actual remote heads, clean stores and exact gitlinks, preserving A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and other links. The common closed-facts capsule is `<TEMP>/guide514-single-existing-private-5yreg2h8/one-existing-guide514-closed-software-facts.json` (7094 bytes, SHA256 `6c59d4a097d9d1e920028464f2f1ff2df7d16220e70319795a74057a9818e7e4`). Physical-I/O accounting remains incomplete. The prior513 real C56 operation and independent over-cap census, stored 280GB header and unchanged global250GB policy remain historical facts; this entry neither remeasures nor clears that overage, grants capacity, retires a claim, nor replays an operation. No new pretrained fit, model-quality, statutory review, legal/training/gold admission, Native/compiler/proof or hosted-CI qualification is claimed. Public Torch/V4 receives no added qualification. All 24 tasks, dependencies, acceptance criteria and statuses, all 126 components and all 513 prior evidence records remain unchanged; the eight-phase goal remains open.
 
 ## 2026-11-25 — Closed reviewed-dependency and real-inverse software evidence (515)
 
 Two separately qualified software changes are now published. Their denominators remain separate: **P2 40 unique PASS = 28 retained + 12 new**, and **Phase 6 16 unique PASS = 14 retained + 2 new**, each with zero failures, errors, skips or duplicate physical cases. This record adds one evidence entry and leaves task/component statuses unchanged.
 
-The existing reviewed V2 owner now rejects cyclic parent/governing unit dependencies and contradictory version labels for one cross-reference artifact ID/SHA. V3 retains its published cycle guard and gains the same version consistency rule. Equal labels and separately identified dependencies remain supported. The 11-function ordinary40 cohort verified both owning test modules through the existing Source/AST/code/execution witnesses at D `3409f499d7cf3b08f3fbda71f6e7e066e9c57117` (tree `7a582c0368fa39bfb00e87b99dff1ab3a54501e4`, Source epoch1297). Qualification: `/tmp/Root-P2-composed-ordinary40-selected-v247-qrabqcgd/Root-P2-composed-ordinary40-qualified-Source-resource-closed-small-v247.json` (6692 bytes, SHA256 `9546b3049130495b0d799781f8728e9e1eff92e9a073efcb8e6a68aa7b59648d`). Three normal fast-forwards and remote readbacks closed at D `3409f499d7cf3b08f3fbda71f6e7e066e9c57117`, H `a8059595e144a3bcff20593f11a29801c131f59f`, Root `55cc38eac26f13ed5f11c0b2659444dc82d47a9a`; publication: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P2-composed-ordinary40-three-FF-publication-small-v247.json` (6827 bytes, SHA256 `ea6f692d0c02c03a13c7355f9ef022eba775c2789b408ed82e4389a46b99fe60`). V2 changes rotate V3's transitive producer epoch. All older producer-bound preparations, signatures, reports and masks stay unchanged and historical; no repinning or qualification transfer is authorized. The v246 preflight refusal, private checks and full predebits remain retained.
+The existing reviewed V2 owner now rejects cyclic parent/governing unit dependencies and contradictory version labels for one cross-reference artifact ID/SHA. V3 retains its published cycle guard and gains the same version consistency rule. Equal labels and separately identified dependencies remain supported. The 11-function ordinary40 cohort verified both owning test modules through the existing Source/AST/code/execution witnesses at D `3409f499d7cf3b08f3fbda71f6e7e066e9c57117` (tree `7a582c0368fa39bfb00e87b99dff1ab3a54501e4`, Source epoch1297). Qualification: `<TEMP>/Root-P2-composed-ordinary40-selected-v247-qrabqcgd/Root-P2-composed-ordinary40-qualified-Source-resource-closed-small-v247.json` (6692 bytes, SHA256 `9546b3049130495b0d799781f8728e9e1eff92e9a073efcb8e6a68aa7b59648d`). Three normal fast-forwards and remote readbacks closed at D `3409f499d7cf3b08f3fbda71f6e7e066e9c57117`, H `a8059595e144a3bcff20593f11a29801c131f59f`, Root `55cc38eac26f13ed5f11c0b2659444dc82d47a9a`; publication: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P2-composed-ordinary40-three-FF-publication-small-v247.json` (6827 bytes, SHA256 `ea6f692d0c02c03a13c7355f9ef022eba775c2789b408ed82e4389a46b99fe60`). V2 changes rotate V3's transitive producer epoch. All older producer-bound preparations, signatures, reports and masks stay unchanged and historical; no repinning or qualification transfer is authorized. The v246 preflight refusal, private checks and full predebits remain retained.
 
-The Phase 6 change is test-only. The selected Serve-role obligation/assertion controls remain non-equivalent, and the selected unsupported past-tense input abstains. The existing eight-function real-inverse cohort passed16 at D `c023a6cb0d7b18e42e80ad0d82bedfc75e4fd8ae` (tree `fb88f59586144ce167347f1e198a14bc69562b0d`, Source epoch1307). The genuine empty `tests/unit/logic/formalization/autoencoder/__init__.py` was read and the actual owning module is `autoencoder.test_ir_legal_text_roundtrip`. Qualification: `/tmp/Root-Phase6-real-inverse16-selected-v255-upsjl7mk/Root-Phase6-real-inverse-ordinary16-qualified-Source-resource-closed-small-v255.json` (5986 bytes, SHA256 `3535d863db12c6b19c74cbb79eaa5b4bc2bb81973548fe9f2ecc9f5767b65cc8`). COLLECT terminal visibility records all four lazy owners as `not_loaded`; RUN terminal evidence separately verifies all four loaded and compiled. The initial `binding.actual_maintained_owner_origins` field is not a terminal status. The detached scorer remains unregistered and was compiled from current Source; imports were not forced to make COLLECT pass. The existing Source and execution-witness guards and legacy strict profile remain intact.
+The Phase 6 change is test-only. The selected Serve-role obligation/assertion controls remain non-equivalent, and the selected unsupported past-tense input abstains. The existing eight-function real-inverse cohort passed16 at D `c023a6cb0d7b18e42e80ad0d82bedfc75e4fd8ae` (tree `fb88f59586144ce167347f1e198a14bc69562b0d`, Source epoch1307). The genuine empty `tests/unit/logic/formalization/autoencoder/__init__.py` was read and the actual owning module is `autoencoder.test_ir_legal_text_roundtrip`. Qualification: `<TEMP>/Root-Phase6-real-inverse16-selected-v255-upsjl7mk/Root-Phase6-real-inverse-ordinary16-qualified-Source-resource-closed-small-v255.json` (5986 bytes, SHA256 `3535d863db12c6b19c74cbb79eaa5b4bc2bb81973548fe9f2ecc9f5767b65cc8`). COLLECT terminal visibility records all four lazy owners as `not_loaded`; RUN terminal evidence separately verifies all four loaded and compiled. The initial `binding.actual_maintained_owner_origins` field is not a terminal status. The detached scorer remains unregistered and was compiled from current Source; imports were not forced to make COLLECT pass. The existing Source and execution-witness guards and legacy strict profile remain intact.
 
-The separate private12 lazy-metadata controls progressed from5PASS/7FAIL to12PASS; they are not added to the public16 denominator. The v252 stale-index preflight and v253 unlisted empty-initializer refusal each contributed zero tests and retain their original costs. The subsequent publication closed three normal fast-forwards with D `c023a6cb0d7b18e42e80ad0d82bedfc75e4fd8ae`, H `e8209466cf7062005d3386eda4750f5067de0572`, Root `56c5a3cb1fc95d187e62fd7eb815bd2b113ed63c`; publication: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-inverse-ordinary16-three-FF-publication-small-v255.json` (6142 bytes, SHA256 `b28297a60e0e332f5f89c6b98a97edbe640661cf01a5b5110a3b9cff7042e6a5`). A post-run, pre-publication path-shape extractor error was corrected against the saved receipt without repeating tests. Both units closed Source, resource admission, parent leases and workspaces; actual remote readbacks, clean stores and exact gitlinks preserve A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and every unrelated link.
+The separate private12 lazy-metadata controls progressed from5PASS/7FAIL to12PASS; they are not added to the public16 denominator. The v252 stale-index preflight and v253 unlisted empty-initializer refusal each contributed zero tests and retain their original costs. The subsequent publication closed three normal fast-forwards with D `c023a6cb0d7b18e42e80ad0d82bedfc75e4fd8ae`, H `e8209466cf7062005d3386eda4750f5067de0572`, Root `56c5a3cb1fc95d187e62fd7eb815bd2b113ed63c`; publication: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-inverse-ordinary16-three-FF-publication-small-v255.json` (6142 bytes, SHA256 `b28297a60e0e332f5f89c6b98a97edbe640661cf01a5b5110a3b9cff7042e6a5`). A post-run, pre-publication path-shape extractor error was corrected against the saved receipt without repeating tests. Both units closed Source, resource admission, parent leases and workspaces; actual remote readbacks, clean stores and exact gitlinks preserve A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and every unrelated link.
 
-Common facts: `/tmp/guide515-same-wave-corrected-private-v02-_7y5v_ji/one-existing-guide515-closed-software-facts-corrected.json` (8557 bytes, SHA256 `aad14ee3d06b9df47fdbe06a70d35823b488e71279ed33ec37eb666bf7a52ac0`). Physical-I/O accounting remains incomplete. The P7 conflicting-attestation alias proposal/Source2 preparation remains private and unadopted at this snapshot. No statutory meaning, independent legal review, training/gold admission, Native/compiler/proof, model-fit/quality or hosted-CI qualification is added. No host ledger, cap, claim or census operation is performed. All24 tasks with dependencies/acceptance/statuses, all126 components and all514 prior evidence records remain unchanged, both Markdown prefixes are byte-exact, and the full eight-phase goal remains open.
+Common facts: `<TEMP>/guide515-same-wave-corrected-private-v02-_7y5v_ji/one-existing-guide515-closed-software-facts-corrected.json` (8557 bytes, SHA256 `aad14ee3d06b9df47fdbe06a70d35823b488e71279ed33ec37eb666bf7a52ac0`). Physical-I/O accounting remains incomplete. The P7 conflicting-attestation alias proposal/Source2 preparation remains private and unadopted at this snapshot. No statutory meaning, independent legal review, training/gold admission, Native/compiler/proof, model-fit/quality or hosted-CI qualification is added. No host ledger, cap, claim or census operation is performed. All24 tasks with dependencies/acceptance/statuses, all126 components and all514 prior evidence records remain unchanged, both Markdown prefixes are byte-exact, and the full eight-phase goal remains open.
 
 ## 2026-11-25 — Closed proof-feedback aliases and public corpus CLI software evidence (516)
 
 Two software changes are qualified and published with separate denominators: **P7 52 unique PASS = 44 retained + 8 new**, and **public corpus CLI 4 unique PASS across 3 natural functions** (ordered case vector 1, 2, 1). Each actual ordinary cohort has zero failures, errors, skips or duplicate physical cases. This single consolidation preserves task and component statuses.
 
-The existing proof-feedback owner now rejects contradictory supplied boolean aliases in counterexample and deterministic-contract attestations. Absent, single and agreeing aliases preserve the prior behavior and canonical wire. The full 19-function owning file passed52 at D `641c18147315a5cdfaf7ede4626bdeb72e70602e` (tree `0a2f5f21692f19804ec77a2dd2f058083be6d573`, Source epoch1308); the existing owner compiled from current Source and the normal owning-test Source/AST/code/execution witnesses were retained. Qualification: `/tmp/Root-P7-alias-ordinary52-selected-v262-gtoqnhj1/Root-P7-alias-ordinary52-qualified-Source-resource-closed-small-v262.json` (3229 bytes, SHA256 `78527a75c143dd4887728710f5556e81d5f3060df29f5fdccc6a31c641aefea1`). The private8 cohort's4PASS/4FAIL→8PASS and private29 retention PASS remain separate from public52. Private inspector syntax/truncated-output failures and all predebits remain retained. Publication: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P7-alias-ordinary52-three-FF-publication-small-v262.json` (6229 bytes, SHA256 `cf9abb23afb6763cf642255c187c7ed0112af939cf3fc3a1504a95aa06142ce0`), with D `641c18147315a5cdfaf7ede4626bdeb72e70602e`, H `93110e2851c701e315d02752e699008c2cf793d6`, Root `d3d2008a90ff7937f6288111ff3580d41228686b`.
+The existing proof-feedback owner now rejects contradictory supplied boolean aliases in counterexample and deterministic-contract attestations. Absent, single and agreeing aliases preserve the prior behavior and canonical wire. The full 19-function owning file passed52 at D `641c18147315a5cdfaf7ede4626bdeb72e70602e` (tree `0a2f5f21692f19804ec77a2dd2f058083be6d573`, Source epoch1308); the existing owner compiled from current Source and the normal owning-test Source/AST/code/execution witnesses were retained. Qualification: `<TEMP>/Root-P7-alias-ordinary52-selected-v262-gtoqnhj1/Root-P7-alias-ordinary52-qualified-Source-resource-closed-small-v262.json` (3229 bytes, SHA256 `78527a75c143dd4887728710f5556e81d5f3060df29f5fdccc6a31c641aefea1`). The private8 cohort's4PASS/4FAIL→8PASS and private29 retention PASS remain separate from public52. Private inspector syntax/truncated-output failures and all predebits remain retained. Publication: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P7-alias-ordinary52-three-FF-publication-small-v262.json` (6229 bytes, SHA256 `cf9abb23afb6763cf642255c187c7ed0112af939cf3fc3a1504a95aa06142ce0`), with D `641c18147315a5cdfaf7ede4626bdeb72e70602e`, H `93110e2851c701e315d02752e699008c2cf793d6`, Root `d3d2008a90ff7937f6288111ff3580d41228686b`.
 
-The public `validate-closure` CLI now reaches the existing source-only `reviewed-source-use-whole-norm-physical-source-replay/v1` profile. Its first actual ordinary4 attempt passed the original physical V4 API positive, module/direct CLI positives and Native-selection refusal at D `a470b0b8039dc4ca500731db5442ba1d20f7da97` (tree `0fa3cf44506d165d71eff58ba43ef75164340f82`, Source epoch1309). Real temporary law/entity Parquet and retained-cache fixtures use fictional source/review records. The existing Parquet-capable interpreter is `/home/barberb/lift_coding/.venv/bin/python`; public children use its `sys.executable`, owned temporary working directories and the existing45-second child timeout. The two positive cases each also exercise absent/wrong-profile refusal, totaling seven public child commands across the four cases. No dependency installation or Native execution is involved.
+The public `validate-closure` CLI now reaches the existing source-only `reviewed-source-use-whole-norm-physical-source-replay/v1` profile. Its first actual ordinary4 attempt passed the original physical V4 API positive, module/direct CLI positives and Native-selection refusal at D `a470b0b8039dc4ca500731db5442ba1d20f7da97` (tree `0fa3cf44506d165d71eff58ba43ef75164340f82`, Source epoch1309). Real temporary law/entity Parquet and retained-cache fixtures use fictional source/review records. The existing Parquet-capable interpreter is `<LOCAL_HOME>/lift_coding/.venv/bin/python`; public children use its `sys.executable`, owned temporary working directories and the existing45-second child timeout. The two positive cases each also exercise absent/wrong-profile refusal, totaling seven public child commands across the four cases. No dependency installation or Native execution is involved.
 
-Qualification: `/tmp/Root-Phase8-corpus-CLI-V4-ordinary4-selected-v266-zbj1of7i/Root-Phase8-public-corpus-V4-ordinary4-qualified-Source-resource-closed-small-v266.json` (4708 bytes, SHA256 `874512580c535887197eb22c743d794a7454237764d8da28f0e98eb9efe7117f`). The parent owning test has a normal Source→AST→code→execution witness. The single fixture/RUN-loaded coordinator is verified loaded and compiled at terminal RUN without forced imports. Public child script bytes and argv remain Source/fixed-Git bound; **no registered child-origin or child-specific compilation witness is claimed**. The historical ordinaryCLI27 belonged to `test_validation_run_resources.py::TestCLIInitialReadRefusalControls`; it is separate resource-entry evidence and supplies no physical-corpus fixture qualification here. The private manifest relative-path extractor correction is retained without replaying tests. Publication: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase8-corpus-CLI-V4-ordinary4-three-FF-publication-small-v266.json` (6751 bytes, SHA256 `943bb4d24f4734723e7739ac85c224062415fa1df523e580f57e35920b7c40e5`), with D `a470b0b8039dc4ca500731db5442ba1d20f7da97`, H `71b7117a76a15161991846b8718da7d7b31c8b5d`, Root `5282932521223af0f01ceaa7649e50869c339288`.
+Qualification: `<TEMP>/Root-Phase8-corpus-CLI-V4-ordinary4-selected-v266-zbj1of7i/Root-Phase8-public-corpus-V4-ordinary4-qualified-Source-resource-closed-small-v266.json` (4708 bytes, SHA256 `874512580c535887197eb22c743d794a7454237764d8da28f0e98eb9efe7117f`). The parent owning test has a normal Source→AST→code→execution witness. The single fixture/RUN-loaded coordinator is verified loaded and compiled at terminal RUN without forced imports. Public child script bytes and argv remain Source/fixed-Git bound; **no registered child-origin or child-specific compilation witness is claimed**. The historical ordinaryCLI27 belonged to `test_validation_run_resources.py::TestCLIInitialReadRefusalControls`; it is separate resource-entry evidence and supplies no physical-corpus fixture qualification here. The private manifest relative-path extractor correction is retained without replaying tests. Publication: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase8-corpus-CLI-V4-ordinary4-three-FF-publication-small-v266.json` (6751 bytes, SHA256 `943bb4d24f4734723e7739ac85c224062415fa1df523e580f57e35920b7c40e5`), with D `a470b0b8039dc4ca500731db5442ba1d20f7da97`, H `71b7117a76a15161991846b8718da7d7b31c8b5d`, Root `5282932521223af0f01ceaa7649e50869c339288`.
 
-Both units closed Source contexts, resources, parent leases, owned children and workspaces before publication. The two publication receipts record normal child-first fast-forwards, actual remote readbacks, clean stores and exact gitlinks; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and unrelated links remain preserved. The CLI publisher retained an initial D readback assertion, confirmed the remote D head afresh and then pushed the parents without repeating the D push or tests. Common facts: `/tmp/guide516-single-existing-private-8iv6kl_2/one-existing-guide516-closed-software-facts.json` (8820 bytes, SHA256 `baa9e7aa9170ea84889c9425fc4da70502ba276f13d1d821c5e480d5c9ea2e3f`).
+Both units closed Source contexts, resources, parent leases, owned children and workspaces before publication. The two publication receipts record normal child-first fast-forwards, actual remote readbacks, clean stores and exact gitlinks; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and unrelated links remain preserved. The CLI publisher retained an initial D readback assertion, confirmed the remote D head afresh and then pushed the parents without repeating the D push or tests. Common facts: `<TEMP>/guide516-single-existing-private-8iv6kl_2/one-existing-guide516-closed-software-facts.json` (8820 bytes, SHA256 `baa9e7aa9170ea84889c9425fc4da70502ba276f13d1d821c5e480d5c9ea2e3f`).
 
 These are software fixture results. No genuine statutory meaning, independent legal review, training/gold admission, proof authenticity, Native/compiler/proof, training/model-fit/quality or hosted-CI qualification is added. Physical-I/O accounting remains incomplete. Existing producer-bound preparations, signatures, reports and masks stay historical without repinning; prior P2 unreviewed-source and review limits, ledger/cap/claim limits and unrun public Torch/V4 limits remain intact. This consolidation performs no Source/runtime/Git/host-ledger operation. All24 tasks, dependencies, acceptance criteria and statuses, all126 components, all515 prior evidence records and both old Markdown byte prefixes remain exact; the full eight-phase goal remains open.
 
@@ -3842,13 +4783,13 @@ These are software fixture results. No genuine statutory meaning, independent le
 
 Two software cohorts are qualified and published with separate denominators: **coherent proof-cache ordinary166 unique PASS**, and **strict V1 initial-read-refusal ordinary54 unique PASS = 27 retained V5 + 27 new V1**. Both have zero failures, errors or skips; ordinary54 also has no duplicate physical cases and exact COLLECT/RUN/JUnit order. This single consolidation preserves task and component statuses.
 
-The six-file proof-cache change was published at D `35e56b6b34c5cd363935e5377c1946a1a53e32b1` (tree `6be75ed4c9a6448a59ab035cdaed746af66d6d7e`). Coherent grouping prevents coverage assembled across incompatible interpretation, dependency or toolchain contexts from being treated as one coherent proof context; the projectors and store retain the historical-row and retry-preservation checks. The actual ordinary166 result is software fixture evidence. It does not qualify genuine SQL persistence or a Native cache run. Qualification: `/tmp/Root-P1-local-coherent-cache-ordinary166-READ1-final-v285-vylkm1fy/Root-P1-coherent-cache-ordinary166-qualified-small-v285.json` (1587 bytes, SHA256 `03b09e1183d2cb1415a82daae2e9de6e30db71cf58924b1e838356a15101b5de`). Publication: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/P1-proof-context-aggregation-private-v01-6eRrVF/publication-ordinary166-v285-SQL51-refused-v287/P1-ordinary166-published-remote-clean-gitlink-receipt.json` (5055 bytes, SHA256 `60ed17357325882c8b2bc3fdd812bfa965a32e2fa42e6835c2e753bc8771584d`).
+The six-file proof-cache change was published at D `35e56b6b34c5cd363935e5377c1946a1a53e32b1` (tree `6be75ed4c9a6448a59ab035cdaed746af66d6d7e`). Coherent grouping prevents coverage assembled across incompatible interpretation, dependency or toolchain contexts from being treated as one coherent proof context; the projectors and store retain the historical-row and retry-preservation checks. The actual ordinary166 result is software fixture evidence. It does not qualify genuine SQL persistence or a Native cache run. Qualification: `<TEMP>/Root-P1-local-coherent-cache-ordinary166-READ1-final-v285-vylkm1fy/Root-P1-coherent-cache-ordinary166-qualified-small-v285.json` (1587 bytes, SHA256 `03b09e1183d2cb1415a82daae2e9de6e30db71cf58924b1e838356a15101b5de`). Publication: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/P1-proof-context-aggregation-private-v01-6eRrVF/publication-ordinary166-v285-SQL51-refused-v287/P1-ordinary166-published-remote-clean-gitlink-receipt.json` (5055 bytes, SHA256 `60ed17357325882c8b2bc3fdd812bfa965a32e2fa42e6835c2e753bc8771584d`).
 
-The separate SQL51 v287 attempt ran **zero tests and received no admission/grant**. Its actual configured 250,000,000,000-byte storage limit differed from the existing 280,000,000,000-byte ledger header. Identity-bound recovery closed the held Source custody; the original refusal remains retained without a retroactive typed terminal. The SQL companion and Main genuine live-shadow/SQL test remain **UNRUN**, and Native qualification remains **PENDING**. Refusal/recovery: `/tmp/Root-P1-SQL51-actual-source-resource-selection-v287-6h9nx_q8/Root-SQL51-no-grant-original-refusal-custody-recovered-small-v287.json` (1800 bytes, SHA256 `eec454b13b27a9c5fd06bc96cc7ad4fa67e48c86a92068d7f257d197463cbb02`). No ledger header, storage cap, scheduler policy, eligibility or grant authority was changed, and SQL/Native was not retried.
+The separate SQL51 v287 attempt ran **zero tests and received no admission/grant**. Its actual configured 250,000,000,000-byte storage limit differed from the existing 280,000,000,000-byte ledger header. Identity-bound recovery closed the held Source custody; the original refusal remains retained without a retroactive typed terminal. The SQL companion and Main genuine live-shadow/SQL test remain **UNRUN**, and Native qualification remains **PENDING**. Refusal/recovery: `<TEMP>/Root-P1-SQL51-actual-source-resource-selection-v287-6h9nx_q8/Root-SQL51-no-grant-original-refusal-custody-recovered-small-v287.json` (1800 bytes, SHA256 `eec454b13b27a9c5fd06bc96cc7ad4fa67e48c86a92068d7f257d197463cbb02`). No ledger header, storage cap, scheduler policy, eligibility or grant authority was changed, and SQL/Native was not retried.
 
-The strict V1 two-file change was subsequently published at D `5cb7aca73e8fc36bc8a1fa9f0cb3c648452967ab` (tree `824d985501147bb58fc9874137c548a8023c3bb6`). The existing launcher now emits and recognizes narrowly bound no-grant evidence for the genuine V1 initial-ledger-read refusal, while retaining the source/request/producer/owner identity, live-trace and no-record/no-lease/no-child/no-Native conditions. It supplies no storage-release authority and does not reclassify historical v287. All54 ordinary methods have one actual case. The normal selected-test Source/AST/code/execution witnesses, all five actual conftests and compilation of the canonical launcher SHA256 `7f8d0173f46403f1fc6ace57e6d8d5495937a07c404947d3595952e06a0f8914` were observed. Source and resource cleanup are closed. Qualification: `/tmp/Root-V1-frozen-local-modern-normal54-v293-dvxgqlkd/Root-V1-strict-refusal-ordinary54-qualified-small-v293.json` (3915 bytes, SHA256 `f0cc37b95d733143f26d78cb910824c6398bed3a0a589a371c6c2c02cb7d5930`).
+The strict V1 two-file change was subsequently published at D `5cb7aca73e8fc36bc8a1fa9f0cb3c648452967ab` (tree `824d985501147bb58fc9874137c548a8023c3bb6`). The existing launcher now emits and recognizes narrowly bound no-grant evidence for the genuine V1 initial-ledger-read refusal, while retaining the source/request/producer/owner identity, live-trace and no-record/no-lease/no-child/no-Native conditions. It supplies no storage-release authority and does not reclassify historical v287. All54 ordinary methods have one actual case. The normal selected-test Source/AST/code/execution witnesses, all five actual conftests and compilation of the canonical launcher SHA256 `7f8d0173f46403f1fc6ace57e6d8d5495937a07c404947d3595952e06a0f8914` were observed. Source and resource cleanup are closed. Qualification: `<TEMP>/Root-V1-frozen-local-modern-normal54-v293-dvxgqlkd/Root-V1-strict-refusal-ordinary54-qualified-small-v293.json` (3915 bytes, SHA256 `f0cc37b95d733143f26d78cb910824c6398bed3a0a589a371c6c2c02cb7d5930`).
 
-The strict V1 publication receipt records three normal child-first fast-forwards, fresh remote readbacks and clean stores: D `5cb7aca73e8fc36bc8a1fa9f0cb3c648452967ab`, H `76d3bb5b116325921403aad161b96f6ab4a73971`, Root `a980d038f234249a561c3200dd8fd332fce0a8ac`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and unrelated gitlinks remain preserved. Receipt: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/p1-v1-strict-refusal-local-freeze-v291/publication-ordinary54-v293/ordinary54-published-remote-clean-gitlink-receipt.json` (4640 bytes, SHA256 `0c55c1cbb5a363850c6cf24c3f6cc089c7d9dbdc0004e82cdf823e6b25b07ea2`). The frozen D index SHA256 remains `1c1e32cf5bec086e8586289c07c3cd5fd906c0306c8e7268916717d52cde4a8a`.
+The strict V1 publication receipt records three normal child-first fast-forwards, fresh remote readbacks and clean stores: D `5cb7aca73e8fc36bc8a1fa9f0cb3c648452967ab`, H `76d3bb5b116325921403aad161b96f6ab4a73971`, Root `a980d038f234249a561c3200dd8fd332fce0a8ac`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and unrelated gitlinks remain preserved. Receipt: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/p1-v1-strict-refusal-local-freeze-v291/publication-ordinary54-v293/ordinary54-published-remote-clean-gitlink-receipt.json` (4640 bytes, SHA256 `0c55c1cbb5a363850c6cf24c3f6cc089c7d9dbdc0004e82cdf823e6b25b07ea2`). The frozen D index SHA256 remains `1c1e32cf5bec086e8586289c07c3cd5fd906c0306c8e7268916717d52cde4a8a`.
 
 The separate cache-leader SAME4 checks remain private and unadopted; they add no ordinary166/54 credit. These software results add no substantive statutory meaning, independent legal review, training/gold admission, proof authenticity, Native/compiler/proof, training/model-fit/quality or hosted-CI qualification. Complete physical-I/O accounting is not claimed. All prior source/review, ledger/cap/claim and unrun Torch/V4 limits remain intact. This composition performs no Source, Git, runtime or host-ledger operation. All24 tasks, dependencies, acceptance criteria and statuses, all126 components, all516 prior evidence records and both entire Markdown byte prefixes remain exact. The full eight-phase goal remains open.
 
@@ -3858,15 +4799,15 @@ The separate cache-leader SAME4 checks remain private and unadopted; they add no
 
 The existing proof-cache caller policy is now applied to both compute leaders and the canonical shared in-memory snapshot. Authority, evidence and trust ceilings and their established precedence are normalized through the existing evaluator. The change preserves self.put dispatch, returned entry/snapshot, age and statistics, and adds no extra lookup or SQL operation. The original564-byte SQL waiter lookup branch was restored exactly; the in-memory snapshot fix does not qualify a different SQL row choice or SQL behavior.
 
-The four changed files are the protocol, store, owning test and one kernel fixture pin. The kernel change replaces only the fixture literal239d→cd92; it is not Native execution. D `7cb1e5ddc291e19ec8552f9edff11249c08d4470`, tree `0d4030b300fb47a7724353ff1262b4b2b263c664`, qualified with the three canonical conftests, repository pytest.ini, all seven maintained module roles and actual normal Source/AST/code witnesses. Source and resources closed. Qualification: `/tmp/Root-P1-complete-caller-policy-ordinary178-v298-grrhjnuq/Root-P1-complete-caller-policy-ordinary178-qualified-small-v298.json` (3702 bytes, SHA256 `4c5d7846ccb88c2809865a0abe310056f572f3282acdb2af84ce2f817ab3b4bb`).
+The four changed files are the protocol, store, owning test and one kernel fixture pin. The kernel change replaces only the fixture literal239d→cd92; it is not Native execution. D `7cb1e5ddc291e19ec8552f9edff11249c08d4470`, tree `0d4030b300fb47a7724353ff1262b4b2b263c664`, qualified with the three canonical conftests, repository pytest.ini, all seven maintained module roles and actual normal Source/AST/code witnesses. Source and resources closed. Qualification: `<TEMP>/Root-P1-complete-caller-policy-ordinary178-v298-grrhjnuq/Root-P1-complete-caller-policy-ordinary178-qualified-small-v298.json` (3702 bytes, SHA256 `4c5d7846ccb88c2809865a0abe310056f572f3282acdb2af84ce2f817ab3b4bb`).
 
-The separate private SAME12 cohort passed12 with zero failures, errors or skips. Both earlier private collection refusals ran zero cases and remain retained. An invocation-only private confcutdir correction resolved that setup boundary; the normal qualifier retained its canonical configuration and conftests. These private results are not added to the public178 denominator. Private closeout: `/tmp/P1-cache-leader-authority-four-code-private-v01/actual-private-SQL-preserved-same12-closeout-v02.json` (9842 bytes, SHA256 `7b81e9896e1a600fca0ce0c80efae90c00d1c4629e4630b68db3e2b49c799ec9`).
+The separate private SAME12 cohort passed12 with zero failures, errors or skips. Both earlier private collection refusals ran zero cases and remain retained. An invocation-only private confcutdir correction resolved that setup boundary; the normal qualifier retained its canonical configuration and conftests. These private results are not added to the public178 denominator. Private closeout: `<TEMP>/P1-cache-leader-authority-four-code-private-v01/actual-private-SQL-preserved-same12-closeout-v02.json` (9842 bytes, SHA256 `7b81e9896e1a600fca0ce0c80efae90c00d1c4629e4630b68db3e2b49c799ec9`).
 
-Publication used three normal child-first fast-forwards and actual remote readbacks: D `7cb1e5ddc291e19ec8552f9edff11249c08d4470`, H `08062a477b4d76aebe62f7a7cdeb59afc384185b`, Root `7661d31339ced280fab5de7145cc1e56353b21f9`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and unrelated gitlinks are preserved. All four stores are clean and the frozen D index SHA256 remains `0cb647dc6b8f2ca1a2b36c0fb1a6d234403792c02d36b16ba9f1681033effcef`. Receipt: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-complete-caller-policy-ordinary178-three-FF-publication-v298.json` (5938 bytes, SHA256 `79fd7e5762e4d7243ae05316d011686563d4ef887bd3d498872bd53915e648f2`).
+Publication used three normal child-first fast-forwards and actual remote readbacks: D `7cb1e5ddc291e19ec8552f9edff11249c08d4470`, H `08062a477b4d76aebe62f7a7cdeb59afc384185b`, Root `7661d31339ced280fab5de7145cc1e56353b21f9`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` and unrelated gitlinks are preserved. All four stores are clean and the frozen D index SHA256 remains `0cb647dc6b8f2ca1a2b36c0fb1a6d234403792c02d36b16ba9f1681033effcef`. Receipt: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-complete-caller-policy-ordinary178-three-FF-publication-v298.json` (5938 bytes, SHA256 `79fd7e5762e4d7243ae05316d011686563d4ef887bd3d498872bd53915e648f2`).
 
 Historical SQL51 v287 still has zero tests and no admission/grant: the configured250,000,000,000-byte limit differed from the existing280,000,000,000-byte ledger header. The original failure and identity-bound Source custody recovery remain intact, without retroactive typed-terminal credit. The SQL companion and Main genuine SQL test remain UNRUN; Native remains PENDING. No SQL51/Native retry, cap, header, scheduler policy or eligibility change is recorded.
 
-A separate coordination note concerns the existing invoke_once-only hydration workaround (19,593 bytes, SHA256 `00d26e75f8e84fe03364101fbbe1a88c32e4d4b02bd24dd92fd263adbc1da9ca`). Its24 fictional-transport tests passed and the independent static review is scoped clear. Root reports use for accepted active-steer and loaded-idle-start enqueues only; accepted enqueue does not establish processing or completion. No new live unloaded-resume experiment, provider, controller, registry, thread or authority is claimed. The retained UNKNOWN/message-custody/no-replay checks remain in force. Proposal: `/tmp/Main-existing-invoke-once-unloaded-hydration-private-v01/sealed-private-existing-invoke-once-unloaded-hydration-v01.json` (2819 bytes, SHA256 `ed9f35af2b83b098a5ff63a5fb85b3c637abfd1026eb9bbcb0de075721dfd6b4`); closed unit: `/tmp/Main-existing-invoke-once-unloaded-hydration-private-v01/closed-private-caller-workaround-and-review-v01.json` (3481 bytes, SHA256 `cf4ca5e0be0fdd02b516cfd5303e001d5124cf033877f7cceecf81aa2b61f08a`); review: `/tmp/Root-existing-handoff-hydration-static-review-v01-e2khyfuy/scoped-static-review.json` (7487 bytes, SHA256 `e02a61914b28bd7b4d3f05be331e3ce7d9a729f20823496c4bc9f1a661d1e6b5`).
+A separate coordination note concerns the existing invoke_once-only hydration workaround (19,593 bytes, SHA256 `00d26e75f8e84fe03364101fbbe1a88c32e4d4b02bd24dd92fd263adbc1da9ca`). Its24 fictional-transport tests passed and the independent static review is scoped clear. Root reports use for accepted active-steer and loaded-idle-start enqueues only; accepted enqueue does not establish processing or completion. No new live unloaded-resume experiment, provider, controller, registry, thread or authority is claimed. The retained UNKNOWN/message-custody/no-replay checks remain in force. Proposal: `<TEMP>/Main-existing-invoke-once-unloaded-hydration-private-v01/sealed-private-existing-invoke-once-unloaded-hydration-v01.json` (2819 bytes, SHA256 `ed9f35af2b83b098a5ff63a5fb85b3c637abfd1026eb9bbcb0de075721dfd6b4`); closed unit: `<TEMP>/Main-existing-invoke-once-unloaded-hydration-private-v01/closed-private-caller-workaround-and-review-v01.json` (3481 bytes, SHA256 `cf4ca5e0be0fdd02b516cfd5303e001d5124cf033877f7cceecf81aa2b61f08a`); review: `<TEMP>/Root-existing-handoff-hydration-static-review-v01-e2khyfuy/scoped-static-review.json` (7487 bytes, SHA256 `e02a61914b28bd7b4d3f05be331e3ce7d9a729f20823496c4bc9f1a661d1e6b5`).
 
 These are software and coordination results. They add no substantive statutory meaning, independent legal review, training/gold/legal admission, proof authenticity, Native/compiler/proof, training/model-fit/quality or hosted-CI qualification. Complete physical-I/O accounting is not claimed. All earlier source/review, ledger/cap/claim and unrun Torch/V4 limits remain. All24 task values, statuses, dependencies and acceptance criteria, all126 components, all517 prior evidence records and both full Markdown byte prefixes remain exact. The full eight-phase goal remains open. This composer performs no Source, Git, runtime or host-ledger operation.
 
@@ -3874,13 +4815,13 @@ These are software and coordination results. They add no substantive statutory m
 
 Public P1 ordinary183 has 183 unique passes: 178 retained plus five new cases across 68 functions, with zero failures, errors, skips or duplicate cases. The function vector and COLLECT/RUN/JUnit order agree. The existing get() now evaluates the exact refetched canonical snapshot before reuse under its existing lock/transaction. Only that store behavior, its five-case owning-test extension and one kernel fixture literal changed; get_or_compute and the original SQL waiter branch remain exact. The separate private SAME5 was 3 PASS/2 FAIL before the fix and 5 PASS afterward; those results are not added to the public denominator. SQL get remains unrun.
 
-The three source changes were installed through the existing guarded Source3 route and froze D `8aebc34eb1e430b00c2b941cb256e853fe2adc02`, tree `00cef1abedbef0ae383dc07df5f5efb22f5253bd`. The public run retained the three canonical conftests, repository pytest.ini, all seven module roles and normal Source/AST/code witnesses; Source and resource cleanup closed. Its saved JUnit SHA256 is `9dc5f03761790f897d5c9991ee40cea965f7f88fcc84df3561ec14f6cb711962`. Qualification: `/tmp/Root-P1-get-snapshot-ordinary183-v301-bknpttsl/Root-P1-get-checked-snapshot-ordinary183-qualified-small-v301.json` (3725 bytes, SHA256 `a91378b44a708e3bffe7307fc0fd8b09c75ead0d600e89c1f22991c470da25f2`). Publication: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-get-snapshot-ordinary183-three-FF-publication-v301.json` (6094 bytes, SHA256 `b22af2033775c684dd34600f297090ebf70c287610fa0fdd1920c5179bd13ecb`).
+The three source changes were installed through the existing guarded Source3 route and froze D `8aebc34eb1e430b00c2b941cb256e853fe2adc02`, tree `00cef1abedbef0ae383dc07df5f5efb22f5253bd`. The public run retained the three canonical conftests, repository pytest.ini, all seven module roles and normal Source/AST/code witnesses; Source and resource cleanup closed. Its saved JUnit SHA256 is `9dc5f03761790f897d5c9991ee40cea965f7f88fcc84df3561ec14f6cb711962`. Qualification: `<TEMP>/Root-P1-get-snapshot-ordinary183-v301-bknpttsl/Root-P1-get-checked-snapshot-ordinary183-qualified-small-v301.json` (3725 bytes, SHA256 `a91378b44a708e3bffe7307fc0fd8b09c75ead0d600e89c1f22991c470da25f2`). Publication: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-get-snapshot-ordinary183-three-FF-publication-v301.json` (6094 bytes, SHA256 `b22af2033775c684dd34600f297090ebf70c287610fa0fdd1920c5179bd13ecb`).
 
-Public V4 ordinary5 has five unique passes: four retained plus one new revoked-reviewer case across four functions, vector (1, 2, 1, 1), with zero failures, errors, skips or duplicates and matching COLLECT/RUN/JUnit order. The real physical fixture uses a fresh Ed25519 signature by a fictional reviewer, then revokes that key. Actual assertions observe key_revoked, semantic-use refusal, empty permitted uses and zero training/evaluation-gold masks. The coordinator refuses both the stale report and a freshly rehashed report that remains ineligible. This is a software trust-boundary fixture; it does not grant substantive legal review or statutory admission. The lazy coordinator is loaded and compiled at terminal, normal configuration is retained, and Source/resource/parent cleanup closed. Child CLI compilation remains unclaimed. Earlier private physical setup refusals (1 and 137) remain historical. Qualification: `/tmp/Root-P2-V4-revoked-key-ordinary5-v304-rcymoyx1/Root-public-V4-revoked-key-ordinary5-qualified-small-v304.json` (3483 bytes, SHA256 `dc13b206148a64946916bc8a74d77613ff81747fc86fbad8078aca20dfbde467`); saved JUnit SHA256 `abcf68eaf6455b4125cca380c82a5bcf1b42fda5a490d98dd6864f79820d08a4`.
+Public V4 ordinary5 has five unique passes: four retained plus one new revoked-reviewer case across four functions, vector (1, 2, 1, 1), with zero failures, errors, skips or duplicates and matching COLLECT/RUN/JUnit order. The real physical fixture uses a fresh Ed25519 signature by a fictional reviewer, then revokes that key. Actual assertions observe key_revoked, semantic-use refusal, empty permitted uses and zero training/evaluation-gold masks. The coordinator refuses both the stale report and a freshly rehashed report that remains ineligible. This is a software trust-boundary fixture; it does not grant substantive legal review or statutory admission. The lazy coordinator is loaded and compiled at terminal, normal configuration is retained, and Source/resource/parent cleanup closed. Child CLI compilation remains unclaimed. Earlier private physical setup refusals (1 and 137) remain historical. Qualification: `<TEMP>/Root-P2-V4-revoked-key-ordinary5-v304-rcymoyx1/Root-public-V4-revoked-key-ordinary5-qualified-small-v304.json` (3483 bytes, SHA256 `dc13b206148a64946916bc8a74d77613ff81747fc86fbad8078aca20dfbde467`); saved JUnit SHA256 `abcf68eaf6455b4125cca380c82a5bcf1b42fda5a490d98dd6864f79820d08a4`.
 
-The inherited finalizer now finishes owned cleanup before retaining one immutable report. A cleanup failure leaves both in-memory and durable qualification false; an active primary exception is preserved, and a cleanup-only error is rethrown. Main's unchanged two parent control methods cover six fictional profile subcases with zero Source/SDK/resource calls. Their RED/GREEN observations are separate from the public183 and public5 results. Both ordinary runs completed normal cleanup without an injected fault. Correction packet: `/tmp/Main-inherited-ordinary-finalizer-regressions-private-v01/sealed-same-existing-operator-finalizer-correction-GREEN-successors-v03.json` (13605 bytes, SHA256 `bd07ba6adf08a7f071fcf1147dac7fa2ef3a567f079078d6d1882c1804980d8d`).
+The inherited finalizer now finishes owned cleanup before retaining one immutable report. A cleanup failure leaves both in-memory and durable qualification false; an active primary exception is preserved, and a cleanup-only error is rethrown. Main's unchanged two parent control methods cover six fictional profile subcases with zero Source/SDK/resource calls. Their RED/GREEN observations are separate from the public183 and public5 results. Both ordinary runs completed normal cleanup without an injected fault. Correction packet: `<TEMP>/Main-inherited-ordinary-finalizer-regressions-private-v01/sealed-same-existing-operator-finalizer-correction-GREEN-successors-v03.json` (13605 bytes, SHA256 `bd07ba6adf08a7f071fcf1147dac7fa2ef3a567f079078d6d1882c1804980d8d`).
 
-Both publications used normal child-first fast-forwards. Latest verified origin/main heads are D `68e3739ffd64e54016133d3d1e0304c6302da1b1`, H `98f3387686debc5fb75a495850b62a26a0fe0eeb`, Root `a3cf10cef76a7178c5e83a84947430f507775684`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` remains unchanged. All four stores are clean; intended gitlinks join and other paths/links are preserved. Latest receipt: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P2-public-V4-revoked-key-ordinary5-three-FF-publication-v304.json` (5030 bytes, SHA256 `dfb92f32c779cd2e415e58c44aae17ca0587d973fb73e7b037bc6169489d3f2b`).
+Both publications used normal child-first fast-forwards. Latest verified origin/main heads are D `68e3739ffd64e54016133d3d1e0304c6302da1b1`, H `98f3387686debc5fb75a495850b62a26a0fe0eeb`, Root `a3cf10cef76a7178c5e83a84947430f507775684`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` remains unchanged. All four stores are clean; intended gitlinks join and other paths/links are preserved. Latest receipt: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P2-public-V4-revoked-key-ordinary5-three-FF-publication-v304.json` (5030 bytes, SHA256 `dfb92f32c779cd2e415e58c44aae17ca0587d973fb73e7b037bc6169489d3f2b`).
 
 SQL51 v287 still ran zero tests and received no admission/grant because the configured 250,000,000,000-byte limit differed from the existing 280,000,000,000-byte ledger header. The original refusal and identity-bound Source custody recovery remain retained without retroactive terminal credit. SQL51 qualification, the SQL companion, Main's genuine SQL test, SQL get and actual Native remain UNRUN; no retry, cap/header/scheduler-policy/eligibility change or complete physical-I/O accounting is claimed. The real statutory pilot remains unsigned and unadmitted. These software results grant no substantive meaning/review, training/gold/legal admission, proof/Lean/Native execution, model-fit/quality, hosted-CI or whole-goal completion.
 
@@ -3894,9 +4835,9 @@ The two-file benchmark change requires valid candidate IR when reference IR is s
 
 The separate private SAME21 cohort progressed from 14 PASS/7 FAIL to 21 PASS with zero failures, errors or skips. These private results are not added to the public21 denominator. The public fixture uses producer/fixture reference-derived synthetic outputs for evaluation-only software checks. It grants no real external expert review, authenticity, real-model prediction/quality, training, gold, statutory admission or Lean/Native result.
 
-The Root verifier's first dictionary-order assumption failed and remains retained as a checker-only failure. The checker was corrected against the explicit selector/function vector and saved collection evidence; product bytes, tests and outputs remained unchanged, and no test rerun was used to fix that checker. Qualification: `/tmp/Root-P8-benchmark-ordinary21-v307-sz73_pyk/Root-P8-benchmark-ordinary21-qualified-small-v307.json` (4105 bytes, SHA256 `4faacaab4ca6332c382df49a0131e4b23bac3a6390fff2a8495a677b290de3d1`). Saved JUnit: SHA256 `ab237df365f9ab7ce764c98ae3e0a7bbf23f2c8e1e2612a657c45b572be71d80`.
+The Root verifier's first dictionary-order assumption failed and remains retained as a checker-only failure. The checker was corrected against the explicit selector/function vector and saved collection evidence; product bytes, tests and outputs remained unchanged, and no test rerun was used to fix that checker. Qualification: `<TEMP>/Root-P8-benchmark-ordinary21-v307-sz73_pyk/Root-P8-benchmark-ordinary21-qualified-small-v307.json` (4105 bytes, SHA256 `4faacaab4ca6332c382df49a0131e4b23bac3a6390fff2a8495a677b290de3d1`). Saved JUnit: SHA256 `ab237df365f9ab7ce764c98ae3e0a7bbf23f2c8e1e2612a657c45b572be71d80`.
 
-Three normal child-first fast-forwards published the qualified candidate. Latest actual origin/main heads are D `a79b4ef9a8b9a4aee2e53a975832784e694b5e33`, H `db3c7ddff837ad075d60a66a4fe49f9570924097`, Root `b0d349c984f4fa09cce3ccc54fd47421ccfdfa9e`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` is unchanged. All four stores are clean; intended gitlinks join and other paths/links, including guide519, remain preserved. D tree is `4dc7b0aca19c557eab81ff6014c9cb4463b96f3c`; its frozen index SHA256 `c0753e50bc82c5bed19ace9ac98d96e34ac294b34e791eb65bafadd9ee5b39c1` stayed unchanged through push. Receipt: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-benchmark-ordinary21-three-FF-publication-v307.json` (6865 bytes, SHA256 `14616df121aca2419e0462a876ac02625c0ef41ba9db881f6ab7964a7922df82`).
+Three normal child-first fast-forwards published the qualified candidate. Latest actual origin/main heads are D `a79b4ef9a8b9a4aee2e53a975832784e694b5e33`, H `db3c7ddff837ad075d60a66a4fe49f9570924097`, Root `b0d349c984f4fa09cce3ccc54fd47421ccfdfa9e`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` is unchanged. All four stores are clean; intended gitlinks join and other paths/links, including guide519, remain preserved. D tree is `4dc7b0aca19c557eab81ff6014c9cb4463b96f3c`; its frozen index SHA256 `c0753e50bc82c5bed19ace9ac98d96e34ac294b34e791eb65bafadd9ee5b39c1` stayed unchanged through push. Receipt: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-benchmark-ordinary21-three-FF-publication-v307.json` (6865 bytes, SHA256 `14616df121aca2419e0462a876ac02625c0ef41ba9db881f6ab7964a7922df82`).
 
 SQL51 v287 still ran zero tests and received no admission/grant at the configured 250,000,000,000-byte versus stored 280,000,000,000-byte ledger mismatch. Its original failure and identity-bound Source custody recovery are retained without retroactive terminal credit. SQL51 qualification, SQL get, Main's genuine SQL test and companion, and actual Native remain UNRUN. No retry, cap/header/policy/eligibility change or complete physical-I/O accounting is claimed. The real statutory pilot remains unsigned and unadmitted; no substantive legal/reviewer, training/gold, model-fit/quality, Lean/Native, hosted-CI or whole-goal qualification is promoted.
 
@@ -3908,9 +4849,9 @@ Fresh public ordinary152 completed 152 unique passes across 43 functions in five
 
 The opt-in grouped Unicode path uses NFC/casefold character trigrams and preserves provenance through reviewed source history, decoder staging and complete mixed/rich V4 inputs. Default behavior retains its prior byte identity. The fresh 152-case result includes the current P8 cases; the earlier private131 and earlier public21 receipts remain separate and are not added to this denominator.
 
-Qualification: `/tmp/Root-Phase45-grouped-Unicode-ordinary152-v315-0zy06y6l/Root-Phase45-eight-plus-P8-ordinary152-qualified-small.json` (6423 bytes, SHA256 `8610fb81762a9896f961eb878dae90428cfc3b98f770f6ea227c3d16b8851ecf`). Saved JUnit: `/tmp/Root-Phase45-grouped-Unicode-ordinary152-v315-0zy06y6l/actual-output/Phase45-eight-plus-P8-152-run-result0-output1.bin` (31193 bytes, SHA256 `de0af3c2623e57c2b932b82c1c090aaac660d49c1f96d69d6a76106c3f594c5b`). Setup refusals v311-v314 and their full Source precharges remain retained; v314 stopped before Source or SDK startup. Complete physical-I/O accounting remains false.
+Qualification: `<TEMP>/Root-Phase45-grouped-Unicode-ordinary152-v315-0zy06y6l/Root-Phase45-eight-plus-P8-ordinary152-qualified-small.json` (6423 bytes, SHA256 `8610fb81762a9896f961eb878dae90428cfc3b98f770f6ea227c3d16b8851ecf`). Saved JUnit: `<TEMP>/Root-Phase45-grouped-Unicode-ordinary152-v315-0zy06y6l/actual-output/Phase45-eight-plus-P8-152-run-result0-output1.bin` (31193 bytes, SHA256 `de0af3c2623e57c2b932b82c1c090aaac660d49c1f96d69d6a76106c3f594c5b`). Setup refusals v311-v314 and their full Source precharges remain retained; v314 stopped before Source or SDK startup. Complete physical-I/O accounting remains false.
 
-Three normal child-first fast-forwards published the qualified candidate. Actual origin/main heads are D `e28f7f0de5d6ca4beb71326f035011638158748f`, H `30f77622060155c6f4070fcdc4e957cedfaae3ef` and Root `f5ccc9972ff8e84ba274edca4e0e4945dba8ba05`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` is unchanged. All four stores are clean, intended gitlinks join, and other paths/links remain preserved. Publication: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase45-ordinary152-three-FF-publication-v315.json` (11790 bytes, SHA256 `ee417bd05ccafbab0f6982cf9a9abfa3ceccd77a0499a4d8de1c240b8c3a7c76`).
+Three normal child-first fast-forwards published the qualified candidate. Actual origin/main heads are D `e28f7f0de5d6ca4beb71326f035011638158748f`, H `30f77622060155c6f4070fcdc4e957cedfaae3ef` and Root `f5ccc9972ff8e84ba274edca4e0e4945dba8ba05`; A `88c0d9f82f66aaddbb01344c9f85236e92a5dc88` is unchanged. All four stores are clean, intended gitlinks join, and other paths/links remain preserved. Publication: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase45-ordinary152-three-FF-publication-v315.json` (11790 bytes, SHA256 `ee417bd05ccafbab0f6982cf9a9abfa3ceccd77a0499a4d8de1c240b8c3a7c76`).
 
 These fictional signed and reference-derived fixtures qualify software behavior only. They supply no model fit, pretrained prediction/quality, real external-expert review, training/gold, statutory admission, SQL51 qualification or Native/Lean result. No managed ledger cap, header, policy or eligibility changed.
 
@@ -3919,13 +4860,13 @@ This is exactly one evidence521 consolidation. All 24 task values/statuses/depen
 
 ## Evidence 522: published Phase3 source checks and Phase4 tiny numerical checks
 
-Phase3 ordinary5 passed five unique cases (three functions, vector [1, 3, 1]) on D dbc2e90e45fd090c8d850ba989194fbb2b71617d: one event-time/permission regression plus four retained baseline cases. This was source-only bridge software and Lean TEXT generation, with no Lean compiler or Native dispatch. Exact COLLECT/RUN/JUnit order and Source/AST/code/configuration witnesses matched; Source, resource cleanup and parent release closed. Qualification: /tmp/Root-Phase3-permission-event-time-ordinary5-v319-sau6nmeq/Root-Phase3-permission-event-time-ordinary5-qualified-small.json (4272 B, SHA256 c6eae59b9585e8b78ecdb6c966525f192fccf76c0130f9d778dc7669d93588b4). Publication: /tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase3-event-time-ordinary5-three-FF-publication-v319.json (9560 B, SHA256 bd2e113cfdde047e9d9c02504c12856d7f9733d184c2634ea885e6b3fc5c0770). Historical saved229/private1 and mutant controls remain separate.
+Phase3 ordinary5 passed five unique cases (three functions, vector [1, 3, 1]) on D dbc2e90e45fd090c8d850ba989194fbb2b71617d: one event-time/permission regression plus four retained baseline cases. This was source-only bridge software and Lean TEXT generation, with no Lean compiler or Native dispatch. Exact COLLECT/RUN/JUnit order and Source/AST/code/configuration witnesses matched; Source, resource cleanup and parent release closed. Qualification: <TEMP>/Root-Phase3-permission-event-time-ordinary5-v319-sau6nmeq/Root-Phase3-permission-event-time-ordinary5-qualified-small.json (4272 B, SHA256 c6eae59b9585e8b78ecdb6c966525f192fccf76c0130f9d778dc7669d93588b4). Publication: <TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase3-event-time-ordinary5-three-FF-publication-v319.json (9560 B, SHA256 bd2e113cfdde047e9d9c02504c12856d7f9733d184c2634ea885e6b3fc5c0770). Historical saved229/private1 and mutant controls remain separate.
 
 Phase4 ordinary4 passed four unique cases (three functions, vector [2, 1, 1]): new V4 numerical [0] and [3], retained authenticated-context preparation, and the lexical-tokenless regression. The [0] case still constructs and runs the CPU model/Adam, restores and ranks; [3] performs three optimizer updates on authored 4x6 vectors. The retained lexical fixture also performs 20 V2 updates: the whole RUN scope is at most 23 authored-vector optimizer updates, with non-autouse trained60 unselected. This used a fresh existing R2 scheduler lease under the full-goal small-test authorization and unchanged one CPU / 4096 MiB / one child limits. The fixture's actual_fit_authorized=False provenance flag remains unchanged; no historical V5 grant transfers.
 
-Eight module Source hashes/full9 and loaded rows, five normal conftests plus pytest.ini, exact ordered COLLECT/RUN/JUnit, opening/closing Source snapshots and all cleanup/release checks matched. Qualification: /tmp/Root-Phase4-reviewed-numerical-ordinary4-v321-prav84rh/Root-Phase4-current-two-numerical-plus-context-lexical-ordinary4-qualified-small-v321.json (4111 B, SHA256 7eca9d1a851021fa6a876f9e2983e8241d54479758bd59c04add38de6b6ebc7e). The SUT remains b60874c3; only the numerical test append is committed at D 7a1e4cafd278fe10f1b4d6b65a98134d298b5f4b. Historical pre-fix RED1 is still unrun; this is no same-scope SUT RED/GREEN proof.
+Eight module Source hashes/full9 and loaded rows, five normal conftests plus pytest.ini, exact ordered COLLECT/RUN/JUnit, opening/closing Source snapshots and all cleanup/release checks matched. Qualification: <TEMP>/Root-Phase4-reviewed-numerical-ordinary4-v321-prav84rh/Root-Phase4-current-two-numerical-plus-context-lexical-ordinary4-qualified-small-v321.json (4111 B, SHA256 7eca9d1a851021fa6a876f9e2983e8241d54479758bd59c04add38de6b6ebc7e). The SUT remains b60874c3; only the numerical test append is committed at D 7a1e4cafd278fe10f1b4d6b65a98134d298b5f4b. Historical pre-fix RED1 is still unrun; this is no same-scope SUT RED/GREEN proof.
 
-Three normal fast-forwards and fresh remote readbacks verified D 7a1e4cafd278fe10f1b4d6b65a98134d298b5f4b, H f47731d46919b42d64e9bfc138970ca5a1bc200c, Root 115a531a005168b1cd462e86a780814e59e883b7; A 88c0d9f82f66aaddbb01344c9f85236e92a5dc88 is unchanged. All four are clean, intended gitlinks join, and guide521/other code remain preserved. Publication: /tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase4-v4-tiny-numerical-ordinary4-three-FF-publication-v321.json (7651 B, SHA256 dd23f498792b922c4f4ff38ab826338483471d4a7db69aa5e7350d65a2fd4d41). Its two publisher preflight format-correction records remain retained and are not test failures.
+Three normal fast-forwards and fresh remote readbacks verified D 7a1e4cafd278fe10f1b4d6b65a98134d298b5f4b, H f47731d46919b42d64e9bfc138970ca5a1bc200c, Root 115a531a005168b1cd462e86a780814e59e883b7; A 88c0d9f82f66aaddbb01344c9f85236e92a5dc88 is unchanged. All four are clean, intended gitlinks join, and guide521/other code remain preserved. Publication: <TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase4-v4-tiny-numerical-ordinary4-three-FF-publication-v321.json (7651 B, SHA256 dd23f498792b922c4f4ff38ab826338483471d4a7db69aa5e7350d65a2fd4d41). Its two publisher preflight format-correction records remain retained and are not test failures.
 
 Origin/checkpoint JSON were checked inside the owned temporary workspace and then cleaned. Only binding/JUnit outputs remain: no reusable model artifact, vendor-binary attestation, runtime-profile certification, model-quality or convergence claim follows. There was no expensive/pretrained/paid/network/SQL/Lean operation, real-corpus/gold/legal training admission, or managed-ledger cap/header/policy change. SQL51 still has zero qualified tests and the 280GB/250GB mismatch; Native and pilot meaning/edition review remain unresolved. Physical IO accounting remains incomplete.
 
@@ -3944,7 +4885,7 @@ Hosted GitHub CI is separate: push run 45656804967, job 139355766005 on the same
 
 Both Title10 use drafts remain unadmitted. Section7213 has current typed-IR preparation and Lean-text replay without a formal source_binding; section7214 retains a typed partial proposal and four historical passes, with exact 2024 operative-text/HTML joins preserving different view and occurrence IDs. Section101(b) applicability for the two uses, independent legal/formal review, signing and as-of selection remain pending. Training and evaluation/gold masks remain zero.
 
-Exact facts: /tmp/P1-guide523-single-consolidation-private-v01/one-existing-guide523-SQL51-P8packet22-Nativecache-scoped-facts.json (13842 B; SHA256 43a4ece4f1e2929f1fc85b87a1a37fedd4cd619fe7fb90ca97f32a0a73ab51df). SQL: /tmp/Root-P1-real-DuckDB-existing-R2-ordinary51-v325-compact-205zqxy0/Root-real-DuckDB-SQL51-existing-R2-qualified-small.json; P8 publication: /tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-benchmark-packet-revision-ordinary22-three-FF-publication-v327.json; local Native: /tmp/Root-P1-actual-Native-cache-exact-current-v328-d8ssiw7e/Root-actual-existing-Native-cache-reuse-qualification-closed-small-v328.json; hosted diagnostic: /tmp/Root-v327-GitHub-hosted-Native-billing-readonly-k492yy_6/actual-hosted-pinned-Lean-job-terminal-zero-steps.json; unadmitted draft join: /tmp/Root-P2-7213-existing-public-owner-private-replay-v323-3xl4_76z/title-10-pilot-prepared-inputs-with-typed-7214-evidence.json.
+Exact facts: <TEMP>/P1-guide523-single-consolidation-private-v01/one-existing-guide523-SQL51-P8packet22-Nativecache-scoped-facts.json (13842 B; SHA256 43a4ece4f1e2929f1fc85b87a1a37fedd4cd619fe7fb90ca97f32a0a73ab51df). SQL: <TEMP>/Root-P1-real-DuckDB-existing-R2-ordinary51-v325-compact-205zqxy0/Root-real-DuckDB-SQL51-existing-R2-qualified-small.json; P8 publication: <TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-benchmark-packet-revision-ordinary22-three-FF-publication-v327.json; local Native: <TEMP>/Root-P1-actual-Native-cache-exact-current-v328-d8ssiw7e/Root-actual-existing-Native-cache-reuse-qualification-closed-small-v328.json; hosted diagnostic: <TEMP>/Root-v327-GitHub-hosted-Native-billing-readonly-k492yy_6/actual-hosted-pinned-Lean-job-terminal-zero-steps.json; unadmitted draft join: <TEMP>/Root-P2-7213-existing-public-owner-private-replay-v323-3xl4_76z/title-10-pilot-prepared-inputs-with-typed-7214-evidence.json.
 
 All 24 task values/statuses/dependencies/acceptance, 126 component values and all 522 old evidence values are preserved. Complete prior Markdown prefixes and EOF behavior are preserved; one Evidence523 record is added. Prior failures and full costs remain retained. No new legal/model/training/gold claim or full eight-phase completion is recorded.
 
@@ -3961,7 +4902,7 @@ Three normal fast-forward pushes published Dataset 2d83a8511601e85723a09b4c3529c
 
 The result qualifies software checks using fictional Parquet fixtures. Title10 applicability, independent legal and formal review, signing and as-of selection remain pending. Real release readiness and model work remain pending. Training and evaluation or gold masks remain zero. The full eight-phase goal remains open.
 
-The bounded facts record is /tmp/P8-guide524-single-consolidation-private-v01/one-existing-guide524-V4-reviewed-graph-ordinary9-scoped-facts.json with 13055 bytes and SHA256 2ebfca5a4d0cf39774e95692887b9931445ecce2f6bbb35046eea6481a51d280. The qualification receipt is /tmp/Root-P8-V4-reviewed-graph-existing-ordinary9-v331-l4ls_bm7/Root-P8-V4-reviewed-graph-package-ordinary9-qualified-small-v331.json. The publication receipt is /tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-V4-reviewed-graph-ordinary9-three-FF-publication-v331.json with SHA256 7612da26c43e7050959b3d75be9398aa96cb2645ca7adb8388472af9b139ada0.
+The bounded facts record is <TEMP>/P8-guide524-single-consolidation-private-v01/one-existing-guide524-V4-reviewed-graph-ordinary9-scoped-facts.json with 13055 bytes and SHA256 2ebfca5a4d0cf39774e95692887b9931445ecce2f6bbb35046eea6481a51d280. The qualification receipt is <TEMP>/Root-P8-V4-reviewed-graph-existing-ordinary9-v331-l4ls_bm7/Root-P8-V4-reviewed-graph-package-ordinary9-qualified-small-v331.json. The publication receipt is <TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-V4-reviewed-graph-ordinary9-three-FF-publication-v331.json with SHA256 7612da26c43e7050959b3d75be9398aa96cb2645ca7adb8388472af9b139ada0.
 
 All 24 task values, statuses, dependencies, acceptance criteria and source IDs remain unchanged. All 126 component values and 523 prior evidence records remain unchanged. Entire earlier Markdown prefixes and EOF behavior are preserved. Exactly one Evidence524 record is added.
 
@@ -3978,7 +4919,7 @@ The inverse receives only candidate prose and the fixed existing `TYPED_DEADLINE
 
 The genuinely closed frozen-source ordinary cohort passed **26 unique physical cases across14 functions**, comprising10 new civil-deadline cases and16 retained inverse cases, with zero failures/errors/skips/duplicates and exact collect/run/JUnit ordering. Source/resource cleanup, parent-home removal, lease absence and detached scorer/owning-test source execution were checked. Physical IO accounting remains explicitly incomplete. The separate private SAME24 comparison retains original14 PASS plus10 missing-new-entrypoint failures (JUnit classifies them as failures), versus candidate24 PASS; those private cases are not added to ordinary26. Earlier missing private dependencies remain nonqualifying history. No new tests or replay were performed by this composer or by code publication.
 
-Exact ordinary qualification: `/tmp/Root-Phase6-civil-deadline-ordinary26-selected-v333-5zx73okc/Root-Phase6-civil-deadline-ordinary26-qualified-Source-closed-small-v333.json` (2905 B, SHA256 `c4a6e3eb633f589c6ba8ed850a081408e3d4dd550fb8d098c603c7057734d879`). Its raw JUnit is6053 B / `17779b65f9c6c176df02f85ec1cdc678430f8e56ff804a166ba6d6a194e8e785`. Exact code-publication receipt: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-civil-deadline-ordinary26-three-FF-publication-v333.json` (11179 B, SHA256 `8c394d323dbedda91b04b6ecc7280197d75c1b618f5fa25f3b845e4de8481a71`). Private SAME24 receipt: `/tmp/Root-Phase6-civil-deadline-existing-private-pytest-v333-505kj_w3/sealed-existing-civil-deadline-SAME24-private-closeout-v03.json` (11981 B, SHA256 `1bb5cc6c4515015975e491ec1ec7e0040d3dcc50a57e90a4d993851205678e84`).
+Exact ordinary qualification: `<TEMP>/Root-Phase6-civil-deadline-ordinary26-selected-v333-5zx73okc/Root-Phase6-civil-deadline-ordinary26-qualified-Source-closed-small-v333.json` (2905 B, SHA256 `c4a6e3eb633f589c6ba8ed850a081408e3d4dd550fb8d098c603c7057734d879`). Its raw JUnit is6053 B / `17779b65f9c6c176df02f85ec1cdc678430f8e56ff804a166ba6d6a194e8e785`. Exact code-publication receipt: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-civil-deadline-ordinary26-three-FF-publication-v333.json` (11179 B, SHA256 `8c394d323dbedda91b04b6ecc7280197d75c1b618f5fa25f3b845e4de8481a71`). Private SAME24 receipt: `<TEMP>/Root-Phase6-civil-deadline-existing-private-pytest-v333-505kj_w3/sealed-existing-civil-deadline-SAME24-private-closeout-v03.json` (11981 B, SHA256 `1bb5cc6c4515015975e491ec1ec7e0040d3dcc50a57e90a4d993851205678e84`).
 
 All24 task objects,126 component objects,524 prior evidence records, previous statuses and both full Markdown byte prefixes remain unchanged. This one525 addendum grants no legal, court, proof, Native Lean, model, training, service or task-completion authority. Title10 independent review, real release readiness and model work remain pending, and the eight-phase goal remains open.
 
@@ -3989,334 +4930,356 @@ The existing extended legal IR, compiler/decompiler and detached roundtrip score
 
 `score_effective_date_legal_text_roundtrip` reconstructs from candidate prose and the fixed profile only; original source, reference IR and as-of date are withheld from the inverse. It then compares canonical prose, complete typed structure, statement-bound effective dates and lower-bound start conditions against an explicitly supplied civil as-of date. Original UTF8 equality is a separate measurement. At as-of2030-02-01 the fixture date2030-01-01 has started and2030-04-01 has not. The lower bound includes equality. Different exact dates may both have started at2030-06-01, so matching start predicates does not establish date equality, complete IR equality or legal applicability. Other conditions/exceptions and source truth are not decided. Invalid/noncanonical dates, timestamps, missing typed dates, quoted literals, competing starts, date-bearing definitions and unconsumed qualifiers refuse or abstain.
 
+The effective-date and start-condition comparisons bind the date to the same statement position and the same typed norm with its effective-from marker removed. A different norm or modality at that position fails both comparisons even when the dates and the as-of predicates agree. Changes to undated clauses are measured by the complete-structure comparison. [Owning controls](../../../../tests/unit/logic/formalization/autoencoder/test_ir_legal_text_roundtrip.py)
+
 The genuine ordinary qualification is44 unique physical passes from21 functions,18 new effective-date cases plus26 retained cases; failures/errors/skips/duplicates are all zero. Its exact ordered function vector is [1, 1, 5, 1, 3, 3, 1, 1, 2, 1, 1, 1, 2, 3, 2, 2, 1, 8, 1, 3, 1]. Source, SDK and resource/parent/home cleanup are closed. Separately retained private SAME20 controls are2 passes/18 failures before and20 passes after; the private retained24 are24 passes. These private counts are not added to ordinary44.
 
 The code publication genuinely closed in normal child-first datasets→hallucinate→root fast-forward order: D`9316c081448cab6ecb3595f5d4475e9267472173`, H`0f88b33addc0ae3ed0fe1079323b9f0fac4b1436`, Root`00a963d75a5f1c897600eae5d26970815e430382`; A remains`88c0d9f82f66aaddbb01344c9f85236e92a5dc88`. Publication replayed no tests, CI, Source or model. It preserves Guide525 and untargeted code fences.
 
-At that exact published D commit, pinned hosted job139416373473 and native matrix job139416183282 each recorded zero steps with the official account billing-lock annotation; neither started Native Lean or established a pass. This scoped read-only observation is pinned by `/tmp/Root-Phase6-effective-date-ordinary44-selected-v335-wrle9136/actual-v335-hosted-native-Lean-billing-refusal-read-only.json` (1651 B; SHA256`42da8fc57e7e52e32c449d90e386b767cbb284b1b37f4d5e87c982750fa8eab3`), with no rerun or billing mutation.
+At that exact published D commit, pinned hosted job139416373473 and native matrix job139416183282 each recorded zero steps with the official account billing-lock annotation; neither started Native Lean or established a pass. This scoped read-only observation is pinned by `<TEMP>/Root-Phase6-effective-date-ordinary44-selected-v335-wrle9136/actual-v335-hosted-native-Lean-billing-refusal-read-only.json` (1651 B; SHA256`42da8fc57e7e52e32c449d90e386b767cbb284b1b37f4d5e87c982750fa8eab3`), with no rerun or billing mutation.
 
 These are controlled fixture and software results only. They grant no statutory/court effective-date authority, source correspondence, legal applicability, Native Lean/proof, training, model quality or convergence authority. Training/evaluation gold masks remain zero. No new CI/Native result is inferred. Title10 independent review, real release and model work remain pending; the full eight-phase goal is not complete. All24 tasks,126 components,525 previous evidence records, existing statuses and both entire Markdown prefixes are preserved. Guide526 itself is a private proposal, not a claim of canonical adoption or publication.
 
-Pinned ordinary receipt: `/tmp/Root-Phase6-effective-date-ordinary44-selected-v335-wrle9136/Root-Phase6-effective-date-ordinary44-qualified-Source-closed-small-v335.json` (3005 B; SHA256`6317ca4620b32c1c04cc9662e70dc2dbf4d5177c240fa78c372337bc00bebf50`). Pinned actual code publication: `/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-effective-date-ordinary44-three-FF-publication-v335.json` (13081 B; SHA256`b9b12b1a191f866b9d83bce59772eec6c31c82f820cf4f1f9c63993dd13acb39`). Pinned separate private controls: `/tmp/Root-Phase6-effective-date-existing-five-private-pytest-v335-zkij4rgq/sealed-effective-date-exact-five-same20-private-and-retained24-v335.json` (15643 B; SHA256`441e99b9243d3295ce19a46873fb3a9639e6bfe9c661d5dbaf76be474b5bb318`). Scoped facts: `/tmp/P6-guide526-single-consolidation-private-v01-x1f1s4dn/one-existing-guide526-effective-date-ordinary44-scoped-facts.json` (SHA256`5c5bc3467f24b6077be2af7dcf6099f9a55df80f516fba7c4eab628b0f5caaeb`).
+Pinned ordinary receipt: `<TEMP>/Root-Phase6-effective-date-ordinary44-selected-v335-wrle9136/Root-Phase6-effective-date-ordinary44-qualified-Source-closed-small-v335.json` (3005 B; SHA256`6317ca4620b32c1c04cc9662e70dc2dbf4d5177c240fa78c372337bc00bebf50`). Pinned actual code publication: `<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-effective-date-ordinary44-three-FF-publication-v335.json` (13081 B; SHA256`b9b12b1a191f866b9d83bce59772eec6c31c82f820cf4f1f9c63993dd13acb39`). Pinned separate private controls: `<TEMP>/Root-Phase6-effective-date-existing-five-private-pytest-v335-zkij4rgq/sealed-effective-date-exact-five-same20-private-and-retained24-v335.json` (15643 B; SHA256`441e99b9243d3295ce19a46873fb3a9639e6bfe9c661d5dbaf76be474b5bb318`). Scoped facts: `<TEMP>/P6-guide526-single-consolidation-private-v01-x1f1s4dn/one-existing-guide526-effective-date-ordinary44-scoped-facts.json` (SHA256`5c5bc3467f24b6077be2af7dcf6099f9a55df80f516fba7c4eab628b0f5caaeb`).
 
 
 ## Evidence527 — Phase3 effective-date calendar and direct Lean witnesses
 
 The calendar bridge accepts controlled prose under the explicit effective-date profile. The same fixture rule can declare an inclusive start on 2000-02-29 and a strict deadline before 2000-03-01. The typed source and reversible qualifier ledger preserve both dates and their separate indices. The start is checked at the caller’s evaluation origin outside the modality. The inner deadline keeps its original inclusive origin and exclusive deadline. Mixed Lake preparation includes the four typed replay producer pins. Legacy-only preparation retains its existing pin scope.
 
-The frozen ordinary run passed 69 unique cases across 15 functions, comprising 47 retained and 22 new cases. Collection and execution used the same order. The saved JUnit contains zero failures, errors, skips or duplicate cases. Source and resource cleanup closed. The separate private same-23 and retained-47 runs keep their own counts. [Ordinary qualification](/tmp/Root-Phase3-calendar-ordinary69-selected-v341-h_fuvec2/actual-calendar-ordinary69-qualified-compact-v341.json) · [Raw JUnit](/tmp/Root-Phase3-calendar-ordinary69-selected-v341-h_fuvec2/actual-output/canonical-calendar-software-ordinary69-run-result0-output1.bin)
+The frozen ordinary run passed 69 unique cases across 15 functions, comprising 47 retained and 22 new cases. Collection and execution used the same order. The saved JUnit contains zero failures, errors, skips or duplicate cases. Source and resource cleanup closed. The separate private same-23 and retained-47 runs keep their own counts. [Ordinary qualification](<TEMP>/Root-Phase3-calendar-ordinary69-selected-v341-h_fuvec2/actual-calendar-ordinary69-qualified-compact-v341.json) · [Raw JUnit](<TEMP>/Root-Phase3-calendar-ordinary69-selected-v341-h_fuvec2/actual-output/canonical-calendar-software-ordinary69-run-result0-output1.bin)
 
-Direct local Lean 4.34.1 accepted the positive source with compiler exit 0. It rejected the deliberately false activation claim at ordinal 730178 with exit 1 and a decide diagnostic at Main.lean line 90, column 135. The positive source uses identity and shifted modalities to check the activation boundary and the original deadline witness interval. These were two direct compiler invocations. Full Lake execution falls outside this evidence. [Direct Lean closeout and exact source pins](/tmp/Root-Phase3-calendar-exact-managed-Native-v342-qd6fv43g/actual-Phase3-calendar-ordinary69-and-direct-Lean-two-witnesses-compact-v342.json)
+Direct local Lean 4.34.1 accepted the positive source with compiler exit 0. It rejected the deliberately false activation claim at ordinal 730178 with exit 1 and a decide diagnostic at Main.lean line 90, column 135. The positive source uses identity and shifted modalities to check the activation boundary and the original deadline witness interval. These were two direct compiler invocations. Full Lake execution falls outside this evidence. [Direct Lean closeout and exact source pins](<TEMP>/Root-Phase3-calendar-exact-managed-Native-v342-qd6fv43g/actual-Phase3-calendar-ordinary69-and-direct-Lean-two-witnesses-compact-v342.json)
 
-The code reached origin/main in normal child-first order. Dataset commit 86a9a0c49e2021ecc98bdd56b000f0c99238342a, Hallucinate commit 0f901c879247e419b16854b47224bfb1aa504ff6 and root commit 2a1640c598b3548145a27ce3c06c4aaa2f5ba23c were verified. Guide526 and the recorded code fences were preserved. Earlier private hardlink, atime and binder preflights remain recorded with their costs. [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase3-effective-calendar-ordinary69-and-direct-Lean-three-FF-publication-v342.json) · [Scoped evidence and preflight receipts](/tmp/P3-guide527-single-consolidation-private-v01-cEFpTS/one-existing-guide527-calendar-ordinary69-direct-Lean-scoped-facts.json)
+The code reached origin/main in normal child-first order. Dataset commit 86a9a0c49e2021ecc98bdd56b000f0c99238342a, Hallucinate commit 0f901c879247e419b16854b47224bfb1aa504ff6 and root commit 2a1640c598b3548145a27ce3c06c4aaa2f5ba23c were verified. Guide526 and the recorded code fences were preserved. Earlier private hardlink, atime and binder preflights remain recorded with their costs. [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase3-effective-calendar-ordinary69-and-direct-Lean-three-FF-publication-v342.json) · [Scoped evidence and preflight receipts](<TEMP>/P3-guide527-single-consolidation-private-v01-cEFpTS/one-existing-guide527-calendar-ordinary69-direct-Lean-scoped-facts.json)
 
-Both selected hosted Native jobs at the same dataset commit show zero steps with a billing-lock annotation. This is a read-only observation. [Hosted job observation](/tmp/Root-Phase3-calendar-exact-managed-Native-v342-qd6fv43g/actual-v342-hosted-native-Lean-billing-refusal-read-only.json)
+Both selected hosted Native jobs at the same dataset commit show zero steps with a billing-lock annotation. This is a read-only observation. [Hosted job observation](<TEMP>/Root-Phase3-calendar-exact-managed-Native-v342-qd6fv43g/actual-v342-hosted-native-Lean-billing-refusal-read-only.json)
 
 The results cover controlled software fixtures. Statutory review, legal applicability, model training and quality, full release and completion of the eight-phase goal remain open. Training and evaluation-gold masks remain zero. The guide update preserves all 24 tasks, 126 components, 526 prior evidence values, existing statuses and both Markdown prefixes.
 
 
 ## Evidence528 — Phase4 extracted-view isolation and Phase1/8 proof-receipt checks
 
-Reviewed rich retrieval compares the SHA-256 of the complete extracted document view across TRAIN and heldout. The v2 and v3 fixtures used different raw encodings, distinct source and occurrence identities, and nonoverlapping spans of the same extracted view. The overlapping view now causes refusal before the producer callback. The declared-identity and provision checks retain their order. The existing V4 aggregate positive also passed. Ordinary qualification passed nine cases, including seven retained cases and two new ones. [Phase4 qualification](/tmp/Root-existing-P4-shared-view-ordinary9-selected-v350-t5j307ck/actual-ordinary9-closed-small-v350.json) · [Phase4 publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P4-extracted-view-ordinary9-three-FF-publication-v350.json)
+Reviewed rich retrieval compares the SHA-256 of the complete extracted document view across TRAIN and heldout. The v2 and v3 fixtures used different raw encodings, distinct source and occurrence identities, and nonoverlapping spans of the same extracted view. The overlapping view now causes refusal before the producer callback. The declared-identity and provision checks retain their order. The existing V4 aggregate positive also passed. Ordinary qualification passed nine cases, including seven retained cases and two new ones. [Phase4 qualification](<TEMP>/Root-existing-P4-shared-view-ordinary9-selected-v350-t5j307ck/actual-ordinary9-closed-small-v350.json) · [Phase4 publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P4-extracted-view-ordinary9-three-FF-publication-v350.json)
 
-The proof-carrying artifact validator rejects a receipt that explicitly names a different formula for its obligation. When a policy requires both trusted proofs and verified native reconstruction, one receipt for the same obligation and formula must carry the proof, trust and checked reconstruction. A trusted backend receipt and an untrusted verified native receipt cannot supply that requirement together. Legacy structural validation still permits an omitted formula ID. The tests use fictional receipt records and do not execute a kernel or authenticate a theorem receipt. Ordinary qualification passed nine cases, including five retained cases and four new ones. [Phase1/8 qualification](/tmp/Root-existing-P1P8-proof-artifact-ordinary9-v353-zsjmkzr7/actual-proof-artifact-ordinary9-closed-small-v353.json) · [Phase1/8 publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1P8-proof-artifact-ordinary9-three-FF-publication-v353.json)
+The proof-carrying artifact validator rejects a receipt that explicitly names a different formula for its obligation. When a policy requires both trusted proofs and verified native reconstruction, one receipt for the same obligation and formula must carry the proof, trust and checked reconstruction. A trusted backend receipt and an untrusted verified native receipt cannot supply that requirement together. Legacy structural validation still permits an omitted formula ID. The tests use fictional receipt records and do not execute a kernel or authenticate a theorem receipt. Ordinary qualification passed nine cases, including five retained cases and four new ones. [Phase1/8 qualification](<TEMP>/Root-existing-P1P8-proof-artifact-ordinary9-v353-zsjmkzr7/actual-proof-artifact-ordinary9-closed-small-v353.json) · [Phase1/8 publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1P8-proof-artifact-ordinary9-three-FF-publication-v353.json)
 
-The two runs each had zero failures, errors, skips or duplicate case IDs. They retain separate frozen commits and raw JUnit records. Source and resource cleanup closed for each. The proof-artifact run has separate Source2 and frozen READ3 receipts. Two READ3 assembler preflights refused before Source launch or I/O precharge. [Scoped facts, JUnit and preflight receipts](/tmp/P4-P1-guide528-single-consolidation-private-v01-bDizPS/one-existing-guide528-P4-P1P8-scoped-facts.json)
+The two runs each had zero failures, errors, skips or duplicate case IDs. They retain separate frozen commits and raw JUnit records. Source and resource cleanup closed for each. The proof-artifact run has separate Source2 and frozen READ3 receipts. Two READ3 assembler preflights refused before Source launch or I/O precharge. [Scoped facts, JUnit and preflight receipts](<TEMP>/P4-P1-guide528-single-consolidation-private-v01-bDizPS/one-existing-guide528-P4-P1P8-scoped-facts.json)
 
 The results cover controlled software fixtures. Independent receipt authentication, the reviewed trainer join, statutory review, full release, model training and completion of the eight-phase goal remain open. Training and evaluation-gold masks remain zero. This entry preserves all 24 tasks, 126 components, 527 prior evidence values, existing statuses and both Markdown prefixes.
 
 
 ## Evidence529 — Managed calendar Lake build and retrieval scoring
 
-The managed calendar fixture used Lean 4.34.1. Its five child commands recorded two successful version probes, a successful offline Lake build of the legal target, a separate Lake rejection of a deliberately false lower-bound theorem, and a successful compiled-only reopen. The positive build emitted the root, prelude and candidate .olean files. A fresh workspace used those same three compiled artifacts and the independent probe to check nine propositions without the original project sources. The negative build changed only LegalCalendar/Candidate0000.lean. Lean pointed to the appended theorem at line 9, column 155. The existing owner validated its preparation before and after dispatch. [Managed build and compiled artifact receipts](/tmp/Root-Phase3-current-managed-calendar-full-Lake-v355-0ur2gmu0/actual-full-Lake-calendar-compact-v355.json)
+The managed calendar fixture used Lean 4.34.1. Its five child commands recorded two successful version probes, a successful offline Lake build of the legal target, a separate Lake rejection of a deliberately false lower-bound theorem, and a successful compiled-only reopen. The positive build emitted the root, prelude and candidate .olean files. A fresh workspace used those same three compiled artifacts and the independent probe to check nine propositions without the original project sources. The negative build changed only LegalCalendar/Candidate0000.lean. Lean pointed to the appended theorem at line 9, column 155. The existing owner validated its preparation before and after dispatch. [Managed build and compiled artifact receipts](<TEMP>/Root-Phase3-current-managed-calendar-full-Lake-v355-0ur2gmu0/actual-full-Lake-calendar-compact-v355.json)
 
-The earlier v354 attempt stopped at its first Lake version probe because resource admission requires a finite memory bound. The probe produced no child PID or compiler return code. Source and resource cleanup closed, and the earlier charge remains recorded. [v354 version-probe refusal](/tmp/Root-Phase3-current-managed-calendar-full-Lake-v354-44rhgy27/actual-output/complete-effective-date-calendar-full-Lake-native-owner-report.json)
+The earlier v354 attempt stopped at its first Lake version probe because resource admission requires a finite memory bound. The probe produced no child PID or compiler return code. Source and resource cleanup closed, and the earlier charge remains recorded. [v354 version-probe refusal](<TEMP>/Root-Phase3-current-managed-calendar-full-Lake-v354-44rhgy27/actual-output/complete-effective-date-calendar-full-Lake-native-owner-report.json)
 
-The posthoc scorer accepts an explicitly requested depth through 16 when the candidate bank is smaller, while keeping the existing larger-bank depth allowance. Each successful ranking must still contain exactly the requested number of unique eligible candidates. Explicit abstentions keep the full enrolled-query denominator at every requested cutoff and add zero hits. The new fixture cases cover this small-bank abstention path and the refusal of short successful rankings or an unsupported depth. They score authored ranking data directly. Ordinary qualification passed 23 unique cases across eight functions, including 19 retained and four new cases. The saved JUnit has zero failures, errors, skips or duplicate case IDs. Source and resource cleanup closed, and the exact scorer and owning test reached the published source snapshot. [Scorer qualification](/tmp/Root-existing-P8-scorer-depth-ordinary23-v360-l58nsgfh/actual-scorer-ordinary23-closed-small-v360.json) · [Scorer publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-scorer-depth-ordinary23-three-FF-publication-v360.json)
+The posthoc scorer accepts an explicitly requested depth through 16 when the candidate bank is smaller, while keeping the existing larger-bank depth allowance. Each successful ranking must still contain exactly the requested number of unique eligible candidates. Explicit abstentions keep the full enrolled-query denominator at every requested cutoff and add zero hits. The new fixture cases cover this small-bank abstention path and the refusal of short successful rankings or an unsupported depth. They score authored ranking data directly. Ordinary qualification passed 23 unique cases across eight functions, including 19 retained and four new cases. The saved JUnit has zero failures, errors, skips or duplicate case IDs. Source and resource cleanup closed, and the exact scorer and owning test reached the published source snapshot. [Scorer qualification](<TEMP>/Root-existing-P8-scorer-depth-ordinary23-v360-l58nsgfh/actual-scorer-ordinary23-closed-small-v360.json) · [Scorer publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-scorer-depth-ordinary23-three-FF-publication-v360.json)
 
-These are separate controlled fixture results. Statutory authority, corpus admission, legal meaning, model training and PyTorch qualification remain open. Training and evaluation-gold masks remain zero. This entry preserves all 24 tasks, 126 components, 528 prior records, existing statuses and both Markdown prefixes. [Scoped facts and exact inputs](/tmp/P3-P8-guide529-single-consolidation-private-v01-ThoDbK/one-existing-guide529-Lake-P8-scorer-scoped-facts.json)
+These are separate controlled fixture results. Statutory authority, corpus admission, legal meaning, model training and PyTorch qualification remain open. Training and evaluation-gold masks remain zero. This entry preserves all 24 tasks, 126 components, 528 prior records, existing statuses and both Markdown prefixes. [Scoped facts and exact inputs](<TEMP>/P3-P8-guide529-single-consolidation-private-v01-ThoDbK/one-existing-guide529-Lake-P8-scorer-scoped-facts.json)
 
 
 ## Evidence530 — Exact sample cache revisions and bridge timeout recovery
 
 The instance cache binds legal IR targets and feature entries to the exact supplied sample revision. Ambiguous target priming refuses before writes. Bounded rows alias only their exact evaluated targets, and temporary overrides restore the selected revision. The bridge timeout path returns the fallback for the current attempt and leaves the process cache available for a later successful result. The fixtures cover default reuse, process-cache opt-out and retry.
 
-The published ordinary cohort passed 23 unique cases across 14 functions. It comprises 19 sample-feature, instance-target and migrated daemon cases and four process-cache cases. Collection, execution and JUnit order matched, with zero failures, errors, skips or duplicates. Source, resources and the parent workspace closed. [v379 qualification and JUnit](/tmp/Root-existing-P7-cache-ordinary23-ontology-bound-v379-rj1br0db/actual-P7-cache-ordinary23-closed-small-v379.json) · [Verified publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P7-cache-ordinary23-three-FF-publication-v379.json)
+The published ordinary cohort passed 23 unique cases across 14 functions. It comprises 19 sample-feature, instance-target and migrated daemon cases and four process-cache cases. Collection, execution and JUnit order matched, with zero failures, errors, skips or duplicates. Source, resources and the parent workspace closed. [v379 qualification and JUnit](<TEMP>/Root-existing-P7-cache-ordinary23-ontology-bound-v379-rj1br0db/actual-P7-cache-ordinary23-closed-small-v379.json) · [Verified publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P7-cache-ordinary23-three-FF-publication-v379.json)
 
-The record retains five collection refusals before test execution and two incomplete runs. Each incomplete run had 21 passes and two guarded daemon import failures. v375 reached an unlisted modal decompiler dependency, and v377 reached an unlisted ontology observation dependency. All prior charges remain recorded. [Prior attempt receipts, JUnit and charge lineage](/tmp/Phase7-guide530-single-consolidation-private-v01-xkVNNS/one-existing-guide530-phase7-cache-ordinary23-scoped-facts.json)
+The record retains five collection refusals before test execution and two incomplete runs. Each incomplete run had 21 passes and two guarded daemon import failures. v375 reached an unlisted modal decompiler dependency, and v377 reached an unlisted ontology observation dependency. All prior charges remain recorded. [Prior attempt receipts, JUnit and charge lineage](<TEMP>/Phase7-guide530-single-consolidation-private-v01-xkVNNS/one-existing-guide530-phase7-cache-ordinary23-scoped-facts.json)
 
 This evidence covers controlled CPU/runtime fixtures. Disk target caching, automatic CUDA, model training, independent legal review and scientific conclusions remain open. The receipt-substitution and projection-cap work remains private. Training and evaluation-gold masks remain zero. This entry preserves all 24 tasks, 126 components, 529 earlier records, existing statuses and both Markdown prefixes.
 
 
 ## Evidence531 — Managed physical R5 and Phase8 external-evidence gates
 
-**Phase2 managed physical Native R5.** On the code immediately before Guide530, the managed worker used a signed fictional physical V4 fixture with three units. One offline Lake build under Lean 4.34.1 compiled 10 modules and checked 30 preservation obligations under explicit hypotheses. The worker verified the bytes of all 93 archived members, authenticated the original live handle and used the same-process, same-thread fixture consumer. Source, resources and the parent workspace closed. The earlier prelaunch refusal and retained charge remain in the receipt. [v381 Native compact](/tmp/Root-Phase2-current-existing-R5-physical-native-v381-HKZ7Dwxm/actual-current-physical-V4-native-R5-closed-small-v381.json)
+**Phase2 managed physical Native R5.** On the code immediately before Guide530, the managed worker used a signed fictional physical V4 fixture with three units. One offline Lake build under Lean 4.34.1 compiled 10 modules and checked 30 preservation obligations under explicit hypotheses. The worker verified the bytes of all 93 archived members, authenticated the original live handle and used the same-process, same-thread fixture consumer. Source, resources and the parent workspace closed. The earlier prelaunch refusal and retained charge remain in the receipt. [v381 Native compact](<TEMP>/Root-Phase2-current-existing-R5-physical-native-v381-HKZ7Dwxm/actual-current-physical-V4-native-R5-closed-small-v381.json)
 
 **Phase8 published benchmark and gate checks.** The benchmark importer checks an explicit packet digest against the canonical packet. The external-validity gate reconciles packet counts, scores and failed IDs from distinct results with consistent dispositions. The compiler gate replays supplied raw external evidence beside any saved decision and checks agreement. It binds the evaluated identifiers alongside the submitted labels.
 
-The Phase8 ordinary cohort passed 62 unique cases across 35 functions. Sixty ran in process and two exercised the existing real CLI. Collection, execution and JUnit order matched. The two sampled CLI descendants drained and the parent closed. The first preflight stopped at a charge-key mismatch before Source or runtime effects. The corrected run retains its full charge. There were zero failures, errors, skips or duplicates. The sampled process observations record custody and cleanup. Child import compilation and full kernel containment remain unclaimed. [v386 ordinary qualification and JUnit](/tmp/Root-Phase8-existing-exact5-ordinary62-v386-F1FCg2wr/actual-Phase8-exact-five-ordinary62-closed-small-v386.json) · [Verified code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-exact5-ordinary62-three-FF-publication-v386.json)
+The Phase8 ordinary cohort passed 62 unique cases across 35 functions. Sixty ran in process and two exercised the existing real CLI. Collection, execution and JUnit order matched. The two sampled CLI descendants drained and the parent closed. The first preflight stopped at a charge-key mismatch before Source or runtime effects. The corrected run retains its full charge. There were zero failures, errors, skips or duplicates. The sampled process observations record custody and cleanup. Child import compilation and full kernel containment remain unclaimed. [v386 ordinary qualification and JUnit](<TEMP>/Root-Phase8-existing-exact5-ordinary62-v386-F1FCg2wr/actual-Phase8-exact-five-ordinary62-closed-small-v386.json) · [Verified code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-exact5-ordinary62-three-FF-publication-v386.json)
 
-The two results cover separate fictional software fixtures. Independent legal review, statutory pilot admission, real promotion or deployment, model execution and scientific validation remain open. Training and evaluation-gold masks remain zero. This entry preserves all 24 tasks, 126 components, 530 earlier evidence records, existing statuses and both Markdown prefixes. [Scoped facts and retained receipts](/tmp/P2-P8-guide531-single-consolidation-private-v01-KDptu2/one-existing-guide531-Phase2-R5-and-Phase8-ordinary62-scoped-facts.json)
+The two results cover separate fictional software fixtures. Independent legal review, statutory pilot admission, real promotion or deployment, model execution and scientific validation remain open. Training and evaluation-gold masks remain zero. This entry preserves all 24 tasks, 126 components, 530 earlier evidence records, existing statuses and both Markdown prefixes. [Scoped facts and retained receipts](<TEMP>/P2-P8-guide531-single-consolidation-private-v01-KDptu2/one-existing-guide531-Phase2-R5-and-Phase8-ordinary62-scoped-facts.json)
 
 
 ## Evidence532 — In-memory proof cache retirement and private §7213 Parquet exchange
 
 **Phase1 published in-memory cache change.** The two in-memory proof caches bind result storage and cleanup to the active single flight. After a cache clear, a retired flight cannot store a result or remove a replacement flight. The first caller receives an unusable miss for a retired result and retains the original exception if its producer raises.
 
-The ordinary cohort passed 68 unique cases across 37 functions, with 62 retained cases and six memory-flight regressions. Collection, execution and JUnit order matched, with zero failures, errors, skips or duplicates. Source, resources and the parent workspace closed. The lifecycle receipt records cleanup of one sampled descendant each in collection and execution. Executable and workload identities remain unclaimed. Two setup attempts stopped before Source, admission or SDK calls. The first refused a fixture-closure field and the second refused a selected-test binding mismatch. Both failed attempts and all full charges remain recorded. [v396 ordinary qualification and JUnit](/tmp/Root-existing-P1-clear-flight-ordinary68-rewrite-wire-v396-rml2oydq/actual-P1-clear-flight-ordinary68-closed-small-v396.json) · [Verified Phase1 code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-exact3-ordinary68-three-FF-publication-v396.json)
+The ordinary cohort passed 68 unique cases across 37 functions, with 62 retained cases and six memory-flight regressions. Collection, execution and JUnit order matched, with zero failures, errors, skips or duplicates. Source, resources and the parent workspace closed. The lifecycle receipt records cleanup of one sampled descendant each in collection and execution. Executable and workload identities remain unclaimed. Two setup attempts stopped before Source, admission or SDK calls. The first refused a fixture-closure field and the second refused a selected-test binding mismatch. Both failed attempts and all full charges remain recorded. [v396 ordinary qualification and JUnit](<TEMP>/Root-existing-P1-clear-flight-ordinary68-rewrite-wire-v396-rml2oydq/actual-P1-clear-flight-ordinary68-closed-small-v396.json) · [Verified Phase1 code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-exact3-ordinary68-three-FF-publication-v396.json)
 
-**Phase2 private §7213 Parquet exchange.** The managed private §7213 exchange used PyArrow 25.0.1 and preserved the exact graph CID, six nodes and five edges. The worker read the original bundle against an independently pinned manifest and rejected a same-length alteration of the nodes Parquet file because its SHA-256 differed. The parent closed after one child returned five raw buffers. The earlier missing-PyArrow attempt closed with zero output files and its charge remains recorded. [v389 closed private exchange](/tmp/Root-Phase2-private-7213-Parquet-existing-R2-PyArrow-bound-v389-ceGTkQV9/actual-7213-private-Parquet-pinned-roundtrip-and-tamper-refusal-small-v389.json)
+**Phase2 private §7213 Parquet exchange.** The managed private §7213 exchange used PyArrow 25.0.1 and preserved the exact graph CID, six nodes and five edges. The worker read the original bundle against an independently pinned manifest and rejected a same-length alteration of the nodes Parquet file because its SHA-256 differed. The parent closed after one child returned five raw buffers. The earlier missing-PyArrow attempt closed with zero output files and its charge remains recorded. [v389 closed private exchange](<TEMP>/Root-Phase2-private-7213-Parquet-existing-R2-PyArrow-bound-v389-ceGTkQV9/actual-7213-private-Parquet-pinned-roundtrip-and-tamper-refusal-small-v389.json)
 
-The two results cover separate engineering checks. The Phase1 cohort covers the in-memory paths. Actual DuckDB SQL, Native Lean, independent review, corpus or statutory admission, proof, training, evaluation-gold and model qualification remain outside these results. This entry preserves all 24 tasks, 126 components, 531 earlier evidence records, existing statuses and both Markdown prefixes. [Scoped facts and retained receipts](/tmp/P1-P2-guide532-single-consolidation-private-v01-ZqVsB7/one-existing-guide532-Phase1-ordinary68-and-Phase2-private-7213-Parquet-scoped-facts.json)
+The two results cover separate engineering checks. The Phase1 cohort covers the in-memory paths. Actual DuckDB SQL, Native Lean, independent review, corpus or statutory admission, proof, training, evaluation-gold and model qualification remain outside these results. This entry preserves all 24 tasks, 126 components, 531 earlier evidence records, existing statuses and both Markdown prefixes. [Scoped facts and retained receipts](<TEMP>/P1-P2-guide532-single-consolidation-private-v01-ZqVsB7/one-existing-guide532-Phase1-ordinary68-and-Phase2-private-7213-Parquet-scoped-facts.json)
 
 
 ## Evidence533 — Finite proof-cache TTLs and private proof-feedback producer binding
 
-**Phase1 published in-memory proof-cache configuration.** Both cache constructors reject nonfinite TTL settings before schema setup. The existing finite TTLs and zero-expiry setting keep their prior behavior. The ordinary cohort passed 81 unique cases across 40 functions with 68 retained cases and 13 TTL regressions. Collection, execution and JUnit order matched. Source, resources and the parent workspace closed. The two pre-effect setup failures and their charges remain in the receipts. [v403 ordinary qualification and JUnit](/tmp/Root-existing-P1-finite-TTL-ordinary81-v403-nU67RwaB/actual-P1-finite-TTL-ordinary81-closed-small-v403.json) · [Verified Phase1 code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-finite-TTL-exact3-ordinary81-three-FF-publication-v403.json)
+**Phase1 published in-memory proof-cache configuration.** Both cache constructors reject nonfinite TTL settings before schema setup. The existing finite TTLs and zero-expiry setting keep their prior behavior. The ordinary cohort passed 81 unique cases across 40 functions with 68 retained cases and 13 TTL regressions. Collection, execution and JUnit order matched. Source, resources and the parent workspace closed. The two pre-effect setup failures and their charges remain in the receipts. [v403 ordinary qualification and JUnit](<TEMP>/Root-existing-P1-finite-TTL-ordinary81-v403-nU67RwaB/actual-P1-finite-TTL-ordinary81-closed-small-v403.json) · [Verified Phase1 code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-finite-TTL-exact3-ordinary81-three-FF-publication-v403.json)
 
-**Phase7 private proof-feedback producer binding.** The same 74 fictional-fixture cases went from 58 passes and 16 failures to 74 passes. The final builder checks the selected obligation and routed result together and refuses incompatible evidence even when the caller supplies an explicit target. Independent static review confirmed the software scope and mixed-input correction. Actual receipt authenticity, approved review and the trainer handoff for an independently selected record remain open. [Private same74 and independent static review](/tmp/Root-P7-proof-feedback-producer-binding-private-v01-9KDRHBEf/SEALED-P7-proof-feedback-producer-target-binding-exact-two-private-same74.json)
+**Phase7 private proof-feedback producer binding.** The same 74 fictional-fixture cases went from 58 passes and 16 failures to 74 passes. The final builder checks the selected obligation and routed result together and refuses incompatible evidence even when the caller supplies an explicit target. Independent static review confirmed the software scope and mixed-input correction. Actual receipt authenticity, approved review and the trainer handoff for an independently selected record remain open. [Private same74 and independent static review](<TEMP>/Root-P7-proof-feedback-producer-binding-private-v01-9KDRHBEf/SEALED-P7-proof-feedback-producer-target-binding-exact-two-private-same74.json)
 
-The results cover separate engineering checks. Actual DuckDB SQL, Lean, training and model qualification remain outside these results. All 24 tasks, 126 components, 532 earlier evidence records, existing statuses and both Markdown prefixes are preserved. [Scoped facts and retained receipts](/tmp/P1-P7-guide533-single-consolidation-private-v01-hZ4qoR/one-existing-guide533-Phase1-ordinary81-and-Phase7-private74-scoped-facts.json)
+The results cover separate engineering checks. Actual DuckDB SQL, Lean, training and model qualification remain outside these results. All 24 tasks, 126 components, 532 earlier evidence records, existing statuses and both Markdown prefixes are preserved. [Scoped facts and retained receipts](<TEMP>/P1-P7-guide533-single-consolidation-private-v01-hZ4qoR/one-existing-guide533-Phase1-ordinary81-and-Phase7-private74-scoped-facts.json)
 
 
 ## Evidence534 — Published proof-feedback binding and installed-Lean failed-donor eviction
 
-**Phase7 published ordinary proof-feedback binding.** The 74 unique passes across 21 functions include 52 retained cases and 22 producer-binding cases. Collection, execution and JUnit order matched. The cohort covers fictional proof-feedback assembly and structural target binding. External receipt authenticity, approved review and actual trainer handoff remain open. The prior private same74 remains separate. [v408 ordinary qualification and JUnit](/tmp/Root-existing-P7-proof-feedback-producer-ordinary74-v408-I2OIF22S/actual-P7-proof-feedback-producer-ordinary74-closed-small-v408.json) · [v408 code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P7-feedback-producer-exact2-ordinary74-three-FF-publication-v408.json)
+**Phase7 published ordinary proof-feedback binding.** The 74 unique passes across 21 functions include 52 retained cases and 22 producer-binding cases. Collection, execution and JUnit order matched. The cohort covers fictional proof-feedback assembly and structural target binding. External receipt authenticity, approved review and actual trainer handoff remain open. The prior private same74 remains separate. [v408 ordinary qualification and JUnit](<TEMP>/Root-existing-P7-proof-feedback-producer-ordinary74-v408-I2OIF22S/actual-P7-proof-feedback-producer-ordinary74-closed-small-v408.json) · [v408 code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P7-feedback-producer-exact2-ordinary74-three-FF-publication-v408.json)
 
-**Phase1 direct managed LIR15.** Installed Lean 4.34.1 compiled ten modules successfully in the cold build. The one deliberately altered donor input produced Lean’s unknown-identifier diagnostic at line 7, column 7 and exit code 1. The failed incremental build blocked the dependent alias, joint module and parent root. The prior stable root artifact was removed and six independent compiled outputs were reused byte for byte. The exact native receipts include four version probes. The direct fixture invocation passed with zero pytest case credit and closed its Source, resource and parent custody. Publication changed only the owning test. [v413 direct Native closeout](/tmp/Root-P1-LIR15-existing-v355-managed-actual-v413-Ozpo4FWZ/actual-current-LIR15-installed-Lean-failed-donor-closeout-v413.json) · [Verified test publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-LIR15-native-test-exact1-three-FF-publication-v413.json)
+**Phase1 direct managed LIR15.** Installed Lean 4.34.1 compiled ten modules successfully in the cold build. The one deliberately altered donor input produced Lean’s unknown-identifier diagnostic at line 7, column 7 and exit code 1. The failed incremental build blocked the dependent alias, joint module and parent root. The prior stable root artifact was removed and six independent compiled outputs were reused byte for byte. The exact native receipts include four version probes. The direct fixture invocation passed with zero pytest case credit and closed its Source, resource and parent custody. Publication changed only the owning test. [v413 direct Native closeout](<TEMP>/Root-P1-LIR15-existing-v355-managed-actual-v413-Ozpo4FWZ/actual-current-LIR15-installed-Lean-failed-donor-closeout-v413.json) · [Verified test publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-LIR15-native-test-exact1-three-FF-publication-v413.json)
 
-The v411 controller attribute error followed one returned probe and preceded compiler dispatch. The v412 command observations were retained after the final aggregate report hit its size ceiling. v413 kept the same ceiling and referenced exact event files. These engineering results grant no statutory, proof, corpus, trainer or model authority. Training and gold masks remain zero. [Scoped facts and retained receipts](/tmp/P7-P1-guide534-inert-private-v01-3LueUQsD/one-existing-guide534-Phase7-ordinary74-and-LIR15-Native-scoped-facts.json)
+The v411 controller attribute error followed one returned probe and preceded compiler dispatch. The v412 command observations were retained after the final aggregate report hit its size ceiling. v413 kept the same ceiling and referenced exact event files. These engineering results grant no statutory, proof, corpus, trainer or model authority. Training and gold masks remain zero. [Scoped facts and retained receipts](<TEMP>/P7-P1-guide534-inert-private-v01-3LueUQsD/one-existing-guide534-Phase7-ordinary74-and-LIR15-Native-scoped-facts.json)
 
 
 ## Evidence535 — Published canonical qualifier boundary checks
 
-Canonical V1 now abstains with a typed unsupported result when a condition or exception atom carries a frozen clause delimiter. The controlled split-clause alternatives still render, and all five frozen T1 benchmark texts and output CIDs match the retained adapter expectations. The published ordinary cohort passed all 12 cases across 10 functions, including nine retained cases and three qualifier-boundary cases. Collection, execution and JUnit order matched, and Source, resource and parent custody closed. [Ordinary12 qualification](/tmp/Root-existing-Phase6-canonical-qualifier-ordinary12-v418-ky_iyukk/actual-Phase6-canonical-qualifiers-ordinary12-closed-small-v418.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-canonical-qualifiers-exact2-ordinary12-three-FF-publication-v418.json)
+Canonical V1 now abstains with a typed unsupported result when a condition or exception atom carries a frozen clause delimiter. The controlled split-clause alternatives still render, and all five frozen T1 benchmark texts and output CIDs match the retained adapter expectations. The published ordinary cohort passed all 12 cases across 10 functions, including nine retained cases and three qualifier-boundary cases. Collection, execution and JUnit order matched, and Source, resource and parent custody closed. [Ordinary12 qualification](<TEMP>/Root-existing-Phase6-canonical-qualifier-ordinary12-v418-ky_iyukk/actual-Phase6-canonical-qualifiers-ordinary12-closed-small-v418.json) · [Two-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-canonical-qualifiers-exact2-ordinary12-three-FF-publication-v418.json)
 
-The separate private same-12 cohort progressed from nine passes and three failures to twelve passes. The evidence covers a controlled software rendering boundary. Statutory meaning and applicability review, Lean proofs and model qualification remain outside this evidence. [Scoped facts and private lineage](/tmp/Phase6-guide535-reusable-private-INERT-FQdzzYz6/one-guide535-Phase6-canonical-qualifier-ordinary12-scoped-facts.json)
+The separate private same-12 cohort progressed from nine passes and three failures to twelve passes. The evidence covers a controlled software rendering boundary. Statutory meaning and applicability review, Lean proofs and model qualification remain outside this evidence. [Scoped facts and private lineage](<TEMP>/Phase6-guide535-reusable-private-INERT-FQdzzYz6/one-guide535-Phase6-canonical-qualifier-ordinary12-scoped-facts.json)
 
 
 ## Evidence536 — Published decoder v11 terminal-evidence validation
 
-Saved v11 terminal evidence is checked against the request-pinned model configuration for declared BOS/EOS and padded model vocabulary compatibility. The logical tokenizer vocabulary remains producer-reported. The 40 ordinary passes across four functions cover 6 population, 15 derivation and scope, 5 disposition, and 14 terminal-evidence cases. The same ordered cases were collected, called, and recorded in JUnit. The published change retains 38 cases and covers both the pinned configuration mismatch refusal and padded vocabulary acceptance. [Ordinary40 qualification](/tmp/Root-existing-Phase5-v11-terminal-ordinary40-v423-m6pq4yeu/actual-Phase5-v11-terminal-config-ordinary40-closed-small-v423.json) · [Verified two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase5-v11-terminal-config-exact2-ordinary40-three-FF-publication-v423.json)
+Saved v11 terminal evidence is checked against the request-pinned model configuration for declared BOS/EOS and padded model vocabulary compatibility. The logical tokenizer vocabulary remains producer-reported. The 40 ordinary passes across four functions cover 6 population, 15 derivation and scope, 5 disposition, and 14 terminal-evidence cases. The same ordered cases were collected, called, and recorded in JUnit. The published change retains 38 cases and covers both the pinned configuration mismatch refusal and padded vocabulary acceptance. [Ordinary40 qualification](<TEMP>/Root-existing-Phase5-v11-terminal-ordinary40-v423-m6pq4yeu/actual-Phase5-v11-terminal-config-ordinary40-closed-small-v423.json) · [Verified two-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase5-v11-terminal-config-exact2-ordinary40-three-FF-publication-v423.json)
 
-The separate private same-40 comparison went from 39 passes and one failure to 40 passes. The cases exercised fictional saved artifacts. The physical original owner, decoder generation, model quality, and training remain outside this evidence. [Scoped facts and private lineage](/tmp/Phase5-guide536-reusable-private-INERT-TtDl5ba8/one-guide536-Phase5-v11-terminal-ordinary40-scoped-facts.json)
+The separate private same-40 comparison went from 39 passes and one failure to 40 passes. The cases exercised fictional saved artifacts. The physical original owner, decoder generation, model quality, and training remain outside this evidence. [Scoped facts and private lineage](<TEMP>/Phase5-guide536-reusable-private-INERT-TtDl5ba8/one-guide536-Phase5-v11-terminal-ordinary40-scoped-facts.json)
 
 
 ## Evidence537 — Declared graph eligibility after physical V3 and V4 replay
 
-Physical V3 and V4 replay now offer an opt-in declared eligibility view for the exact locally replayed graph. Replaying signed fictional meaning and its byte-bound source, representation, and dependencies supports the declared reviewed-graph view. The checked-Lean view remains ineligible. Upstream preservation obligations stay proof-pending, and the V3 retained authored observation supplies receipt and packet references only. Ordinary qualification passed all 15 selected cases across 12 functions, including nine retained V4 cases and six added controls. Collection, calls, and JUnit reported the same ordered cases. The controls include a graph digest mismatch refusal and a V4 Native selection refusal. The current RUN compiled the exact CLI and qualification owner in the test process. The child CLI executions carry no independent exact-code compilation witness. [Ordinary15 qualification](/tmp/Root-existing-Phase2-declared-eligibility-ordinary15-v428-u7fq_p49/actual-Phase2-declared-eligibility-ordinary15-closed-small-v428.json) · [Verified three-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-declared-eligibility-exact3-ordinary15-three-FF-publication-v428.json)
+Physical V3 and V4 replay now offer an opt-in declared eligibility view for the exact locally replayed graph. Replaying signed fictional meaning and its byte-bound source, representation, and dependencies supports the declared reviewed-graph view. The checked-Lean view remains ineligible. Upstream preservation obligations stay proof-pending, and the V3 retained authored observation supplies receipt and packet references only. Ordinary qualification passed all 15 selected cases across 12 functions, including nine retained V4 cases and six added controls. Collection, calls, and JUnit reported the same ordered cases. The controls include a graph digest mismatch refusal and a V4 Native selection refusal. The current RUN compiled the exact CLI and qualification owner in the test process. The child CLI executions carry no independent exact-code compilation witness. [Ordinary15 qualification](<TEMP>/Root-existing-Phase2-declared-eligibility-ordinary15-v428-u7fq_p49/actual-Phase2-declared-eligibility-ordinary15-closed-small-v428.json) · [Verified three-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-declared-eligibility-exact3-ordinary15-three-FF-publication-v428.json)
 
-Admission, release, training, and gold masks remained zero. The cases used fictional source and signed review fixtures. No case established statutory meaning, original-parent Native custody, a checked proof, immutable Hub readback, or corpus release. The six earlier guarded private observations remain separate. [Scoped facts and prior private lineage](/tmp/Phase2-guide537-reusable-private-INERT-8pqj3urd/one-guide537-Phase2-declared-eligibility-scoped-facts.json)
+Admission, release, training, and gold masks remained zero. The cases used fictional source and signed review fixtures. No case established statutory meaning, original-parent Native custody, a checked proof, immutable Hub readback, or corpus release. The six earlier guarded private observations remain separate. [Scoped facts and prior private lineage](<TEMP>/Phase2-guide537-reusable-private-INERT-8pqj3urd/one-guide537-Phase2-declared-eligibility-scoped-facts.json)
 
 
 ## Evidence538 — Oversized candidate inventory retention
 
-The candidate inventory keeps oversized typed and native candidates as explicit unsupported rows with their payloads, AST hashes, roles, and caller order. Representable siblings still proceed. The inventory uses its existing 2 MiB envelope. The typed 512 KiB and native 1 MiB codec limits still apply. All 11 selected tests passed across eight functions, including nine retained cases and two codec-limit regressions. Collection, execution, and JUnit matched. The retained §7214 alternatives remain authored and unreviewed. The run exercised software fixtures without invoking Lean or training a model. [Qualification](/tmp/Root-existing-Phase3-candidate-inventory-ordinary11-v435-mISXHM3q/actual-Phase3-candidate-inventory-ordinary11-closed-small-v435.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase3-candidate-inventory-exact2-ordinary11-three-FF-publication-v435.json) · [Scoped facts](/tmp/Root-one-guide538-existing-Source4-v436-uv64kmKv/one-guide538-Phase3-candidate-inventory-scoped-facts.json)
+The candidate inventory keeps oversized typed and native candidates as explicit unsupported rows with their payloads, AST hashes, roles, and caller order. Representable siblings still proceed. The inventory uses its existing 2 MiB envelope. The typed 512 KiB and native 1 MiB codec limits still apply. All 11 selected tests passed across eight functions, including nine retained cases and two codec-limit regressions. Collection, execution, and JUnit matched. The retained §7214 alternatives remain authored and unreviewed. The run exercised software fixtures without invoking Lean or training a model. [Qualification](<TEMP>/Root-existing-Phase3-candidate-inventory-ordinary11-v435-mISXHM3q/actual-Phase3-candidate-inventory-ordinary11-closed-small-v435.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase3-candidate-inventory-exact2-ordinary11-three-FF-publication-v435.json) · [Scoped facts](<TEMP>/Root-one-guide538-existing-Source4-v436-uv64kmKv/one-guide538-Phase3-candidate-inventory-scoped-facts.json)
 
 
 ## Evidence539 — Benchmark population and semantic coverage gates
 
-The benchmark rejects predictions outside the selected population. Missing predictions stay in the denominator, and unmeasured required semantic facets earn zero credit. The external-validity gate can verify the exact packet order and digest against an independently supplied selection. Legacy observations still inform coverage and round-trip measurements without becoming structure, obligation, or deadline content. All 119 selected software tests passed across 58 functions, including both existing offline CLI subprocess cases. Collection, execution, and JUnit matched. Model quality, independent statutory review, checked Lean, and release eligibility remain outside this fixture result. [Qualification](/tmp/Root-Phase8-existing-composed-ordinary119-v440-chO1n7HY/actual-Phase8-composed-exact7-ordinary119-closed-small-v440.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase8-benchmark-facets-exact7-ordinary119-three-FF-publication-v440.json) · [Scoped facts](/tmp/Root-one-guide539-existing-Source4-v441-8nfgbTPs/one-guide539-Phase8-benchmark-facets-scoped-facts.json)
+The benchmark rejects predictions outside the selected population. Missing predictions stay in the denominator, and unmeasured required semantic facets earn zero credit. The external-validity gate can verify the exact packet order and digest against an independently supplied selection. Legacy observations still inform coverage and round-trip measurements without becoming structure, obligation, or deadline content. All 119 selected software tests passed across 58 functions, including both existing offline CLI subprocess cases. Collection, execution, and JUnit matched. Model quality, independent statutory review, checked Lean, and release eligibility remain outside this fixture result. [Qualification](<TEMP>/Root-Phase8-existing-composed-ordinary119-v440-chO1n7HY/actual-Phase8-composed-exact7-ordinary119-closed-small-v440.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase8-benchmark-facets-exact7-ordinary119-three-FF-publication-v440.json) · [Scoped facts](<TEMP>/Root-one-guide539-existing-Source4-v441-8nfgbTPs/one-guide539-Phase8-benchmark-facets-scoped-facts.json)
 
 
 ## Evidence540 — Source-edition incremental invalidation
 
-Four software tests passed with the authored fake compiler. Changing one source edition alone split the shared definition group, rebuilt its affected modules, and reused the unchanged branch. The warm replay compiled zero modules and produced no fresh theorem observations. Artifacts and the root matched a clean build. A retained control separately checked failed-branch invalidation. This test-only change supplies no installed-Lean evidence. [Qualification](/tmp/Root-existing-LIR15-edition-ordinary4-v444-ZMufyIaY/actual-LIR15-source-edition-ordinary4-closed-small-v444.json) · [Test publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-LIR15-edition-exact1-ordinary4-three-FF-publication-v444.json) · [Scoped facts](/tmp/Phase1-LIR15-guide540-existing-composer-INERT-hy6ieln5/one-guide540-LIR15-source-edition-scoped-facts.json)
+Four software tests passed with the authored fake compiler. Changing one source edition alone split the shared definition group, rebuilt its affected modules, and reused the unchanged branch. The warm replay compiled zero modules and produced no fresh theorem observations. Artifacts and the root matched a clean build. A retained control separately checked failed-branch invalidation. This test-only change supplies no installed-Lean evidence. [Qualification](<TEMP>/Root-existing-LIR15-edition-ordinary4-v444-ZMufyIaY/actual-LIR15-source-edition-ordinary4-closed-small-v444.json) · [Test publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-LIR15-edition-exact1-ordinary4-three-FF-publication-v444.json) · [Scoped facts](<TEMP>/Phase1-LIR15-guide540-existing-composer-INERT-hy6ieln5/one-guide540-LIR15-source-edition-scoped-facts.json)
 
 
 ## Evidence541 — Civil-deadline statement attachment
 
-Forty-seven controlled software cases passed across 22 test functions, including 44 retained cases and three new statement-attachment cases. The round-trip scorer compares the ordered statement positions and computed dates under the supplied calendar context. An equal date attached to a different statement fails the exact-date check. Different deadline units can still yield the same date on the same statement. [Qualification](/tmp/Root-Phase6-deadline-attachment-existing-ordinary47-v448-tewx8_wa/actual-Phase6-deadline-attachment-ordinary47-qualified-Source-closed-small-v448.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-deadline-attachment-exact2-ordinary47-three-FF-publication-v448.json) · [Scoped facts](/tmp/Phase6-guide541-existing-composer-INERT-3ppTQFsS/one-guide541-Phase6-civil-deadline-statement-attachment-scoped-facts.json)
+Forty-seven controlled software cases passed across 22 test functions, including 44 retained cases and three new statement-attachment cases. The round-trip scorer compares the ordered statement positions and computed dates under the supplied calendar context. An equal date attached to a different statement fails the exact-date check. Different deadline units can still yield the same date on the same statement. [Qualification](<TEMP>/Root-Phase6-deadline-attachment-existing-ordinary47-v448-tewx8_wa/actual-Phase6-deadline-attachment-ordinary47-qualified-Source-closed-small-v448.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-deadline-attachment-exact2-ordinary47-three-FF-publication-v448.json) · [Scoped facts](<TEMP>/Phase6-guide541-existing-composer-INERT-3ppTQFsS/one-guide541-Phase6-civil-deadline-statement-attachment-scoped-facts.json)
 
 
 ## Evidence542 — Lean wrapper receipt and exit-status checks
 
-The Python wrapper binds an accepted receipt to the request’s source, translation, theorem declaration, and expected proposition. A successful process result requires a built-in integer zero exit status. All 81 controlled software cases passed across 16 functions, including 66 retained cases and 15 new cases. The tests used software fixtures and did not invoke installed Lean. [Qualification](/tmp/Root-P1-combined-Lean-ordinary81-v453-ft9ky5rw/actual-P1-combined-Lean-ordinary81-qualified-Source-closed-small-v453.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-combined-Lean-exact2-ordinary81-three-FF-publication-v453.json) · [Scoped facts](/tmp/Phase1-Lean-guide542-existing-composer-bound-Wbt8bNnE/one-guide542-P1-Lean-request-and-exit-status-scoped-facts.json)
+The Python wrapper binds an accepted receipt to the request’s source, translation, theorem declaration, and expected proposition. A successful process result requires a built-in integer zero exit status. All 81 controlled software cases passed across 16 functions, including 66 retained cases and 15 new cases. The tests used software fixtures and did not invoke installed Lean. [Qualification](<TEMP>/Root-P1-combined-Lean-ordinary81-v453-ft9ky5rw/actual-P1-combined-Lean-ordinary81-qualified-Source-closed-small-v453.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-combined-Lean-exact2-ordinary81-three-FF-publication-v453.json) · [Scoped facts](<TEMP>/Phase1-Lean-guide542-existing-composer-bound-Wbt8bNnE/one-guide542-P1-Lean-request-and-exit-status-scoped-facts.json)
 
 
 ## Evidence543 — Nested evidence and selected split identity
 
-The compiler gate replays typed nested external evidence alongside saved decisions. It recomputes the selected split manifest’s digest and leakage checks, rejects a mismatched declared digest, and retains blocking guards. All 135 software cases passed across 61 functions: 119 retained cases and 16 new cases. The private 133-case run remains separate from the two ordinary offline CLI cases. This evidence adds no legal, model-quality or native Lean qualification. [Qualification](/tmp/Root-Phase8-nested-split-existing-ordinary135-v457-7arcunjg/actual-Phase8-nested-split-exact2-ordinary135-closed-small-v457.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-nested-split-exact2-ordinary135-three-FF-publication-v457.json) · [Scoped facts](/tmp/Phase8-guide543-existing-composer-bound-bbbd_dic/one-guide543-P8-nested-replay-selected-split-scoped-facts.json)
+The compiler gate replays typed nested external evidence alongside saved decisions. It recomputes the selected split manifest’s digest and leakage checks, rejects a mismatched declared digest, and retains blocking guards. All 135 software cases passed across 61 functions: 119 retained cases and 16 new cases. The private 133-case run remains separate from the two ordinary offline CLI cases. This evidence adds no legal, model-quality or native Lean qualification. [Qualification](<TEMP>/Root-Phase8-nested-split-existing-ordinary135-v457-7arcunjg/actual-Phase8-nested-split-exact2-ordinary135-closed-small-v457.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P8-nested-split-exact2-ordinary135-three-FF-publication-v457.json) · [Scoped facts](<TEMP>/Phase8-guide543-existing-composer-bound-bbbd_dic/one-guide543-P8-nested-replay-selected-split-scoped-facts.json)
 
 
 ## Evidence544 — Local Lean wrapper and disk-cache checks
 
-The current Lean wrapper passed a local fictional-fixture check using one version command and two real Lean compiles. Exact disk reopen and reuse passed; three artifact and six context mismatch facets were rejected without reuse commands. Two certificate-version controls were software-only. This direct run adds zero pytest cases. The prior ordinary81 software evidence remains separate; its hosted run failed on billing before any steps and adds no CI credit. No statutory corpus, model or full-goal qualification is inferred. [Local native receipt](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-current-exact-Lean-wrapper-and-cache-native-qualification-closed-v459.json) · [Prior software qualification](/tmp/Root-P1-combined-Lean-ordinary81-v453-ft9ky5rw/actual-P1-combined-Lean-ordinary81-qualified-Source-closed-small-v453.json) · [Scoped facts](/tmp/Phase1-native-guide544-existing-composer-bound-46doz785/one-guide544-current-Lean-wrapper-native-cache-scoped-facts.json)
+The current Lean wrapper passed a local fictional-fixture check using one version command and two real Lean compiles. Exact disk reopen and reuse passed; three artifact and six context mismatch facets were rejected without reuse commands. Two certificate-version controls were software-only. This direct run adds zero pytest cases. The prior ordinary81 software evidence remains separate; its hosted run failed on billing before any steps and adds no CI credit. No statutory corpus, model or full-goal qualification is inferred. [Local native receipt](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-current-exact-Lean-wrapper-and-cache-native-qualification-closed-v459.json) · [Prior software qualification](<TEMP>/Root-P1-combined-Lean-ordinary81-v453-ft9ky5rw/actual-P1-combined-Lean-ordinary81-qualified-Source-closed-small-v453.json) · [Scoped facts](<TEMP>/Phase1-native-guide544-existing-composer-bound-46doz785/one-guide544-current-Lean-wrapper-native-cache-scoped-facts.json)
 
 
 ## Evidence545 — Reviewed V4 endpoint admission withdrawal
 
-Ten ordinary software cases passed, including nine retained cases and one new test. The new fictional fixture verifies the endpoint review signature and the key revocation. When the caller explicitly withdraws the admission observation, both objective masks are zero, the saved ready receipt is refused, and rich retrieval abstains with zero candidates before ranking. This change adds one test. No native execution, real statutory review, or model evaluation took place. [Software qualification](/tmp/Root-existing-V4-withdrawal-ordinary10-v463-v8upovgi/actual-V4-endpoint-withdrawal-ordinary10-closed-small-v463.json) · [Test publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-V4-endpoint-withdrawal-exact1-ordinary10-three-FF-publication-v463.json) · [Scoped facts](/tmp/Phase2-V4-withdrawal-guide545-existing-composer-INERT-1ZrlbUKQ/one-guide545-V4-withdrawal-scoped-facts.json)
+Ten ordinary software cases passed, including nine retained cases and one new test. The new fictional fixture verifies the endpoint review signature and the key revocation. When the caller explicitly withdraws the admission observation, both objective masks are zero, the saved ready receipt is refused, and rich retrieval abstains with zero candidates before ranking. This change adds one test. No native execution, real statutory review, or model evaluation took place. [Software qualification](<TEMP>/Root-existing-V4-withdrawal-ordinary10-v463-v8upovgi/actual-V4-endpoint-withdrawal-ordinary10-closed-small-v463.json) · [Test publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-V4-endpoint-withdrawal-exact1-ordinary10-three-FF-publication-v463.json) · [Scoped facts](<TEMP>/Phase2-V4-withdrawal-guide545-existing-composer-INERT-1ZrlbUKQ/one-guide545-V4-withdrawal-scoped-facts.json)
 
 
 ## Evidence546 — Canonical decompiler predicate-clause boundary
 
-The canonical decompiler now abstains with an unsupported-semantics result that identifies the action, object, or temporal facet when its rendered text contains a standalone condition or exception connector. Explicitly typed qualifying clauses still render. All five frozen benchmark texts and their output CIDs still match. The published owning suite passed all 15 cases across 11 functions. It retained 12 earlier cases and added three checks for the action, object, and temporal surfaces. Collection, execution, and JUnit reported the same cases in the same order. [Ordinary software qualification](/tmp/Root-existing-Phase6-canonical-predicate-boundary-ordinary15-v467-TKiOdjwq/actual-Phase6-canonical-predicate-boundary-ordinary15-closed-small-v467.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-canonical-predicate-boundary-exact2-ordinary15-three-FF-publication-v467.json)
+The canonical decompiler now abstains with an unsupported-semantics result that identifies the action, object, or temporal facet when its rendered text contains a standalone condition or exception connector. Explicitly typed qualifying clauses still render. All five frozen benchmark texts and their output CIDs still match. The published owning suite passed all 15 cases across 11 functions. It retained 12 earlier cases and added three checks for the action, object, and temporal surfaces. Collection, execution, and JUnit reported the same cases in the same order. [Ordinary software qualification](<TEMP>/Root-existing-Phase6-canonical-predicate-boundary-ordinary15-v467-TKiOdjwq/actual-Phase6-canonical-predicate-boundary-ordinary15-closed-small-v467.json) · [Two-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase6-canonical-predicate-boundary-exact2-ordinary15-three-FF-publication-v467.json)
 
-The separate private run progressed from 12 passes and three failures to 15 passes on the same cases. This evidence covers controlled source-withheld software rendering. Statutory review, Lean proofs, and model qualification remain separate. [Scoped facts and private run](/tmp/Phase6-canonical-predicate-boundary-guide546-existing-composer-INERT-8RtmkEmF/one-guide546-Phase6-predicate-clause-boundary-scoped-facts.json)
+The separate private run progressed from 12 passes and three failures to 15 passes on the same cases. This evidence covers controlled source-withheld software rendering. Statutory review, Lean proofs, and model qualification remain separate. [Scoped facts and private run](<TEMP>/Phase6-canonical-predicate-boundary-guide546-existing-composer-INERT-8RtmkEmF/one-guide546-Phase6-predicate-clause-boundary-scoped-facts.json)
 
 
 ## Evidence547 — V11 saved evaluation measurement consistency
 
-The original-parent V11 verifier checks saved evaluation measurements against the verified generation rows and their source-input commitment. It binds the ordered producer inputs to the selected reference population and original request, checks the declared checkpoint and compiler identities, and recomputes the complete-norm payload metric before accepting the two stored metric copies. The published owning suite passed all 50 cases across five functions. It retained all 40 earlier cases and added 10 saved-measurement checks. Collection, execution, and JUnit reported the same cases in the same order. [Ordinary software qualification](/tmp/Root-existing-P5-v11-measurement-ordinary50-v471-aZYyjKjg/actual-Phase5-v11-measurement-ordinary50-closed-small-v471.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase5-v11-measurement-exact2-ordinary50-three-FF-publication-v471.json)
+The original-parent V11 verifier checks saved evaluation measurements against the verified generation rows and their source-input commitment. It binds the ordered producer inputs to the selected reference population and original request, checks the declared checkpoint and compiler identities, and recomputes the complete-norm payload metric before accepting the two stored metric copies. The published owning suite passed all 50 cases across five functions. It retained all 40 earlier cases and added 10 saved-measurement checks. Collection, execution, and JUnit reported the same cases in the same order. [Ordinary software qualification](<TEMP>/Root-existing-P5-v11-measurement-ordinary50-v471-aZYyjKjg/actual-Phase5-v11-measurement-ordinary50-closed-small-v471.json) · [Two-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase5-v11-measurement-exact2-ordinary50-three-FF-publication-v471.json)
 
-The separate private run progressed from 41 passes and nine failures to 50 passes on the same cases. This evidence covers saved fictional artifacts. Live decoder execution, original model-generation provenance, statutory review, and Lean proof qualification remain separate. [Scoped facts and private run](/tmp/Phase5-v11-measurement-guide547-existing-composer-INERT-z4NNQNON/one-guide547-Phase5-v11-saved-evaluation-measurement-scoped-facts.json)
+The separate private run progressed from 41 passes and nine failures to 50 passes on the same cases. This evidence covers saved fictional artifacts. Live decoder execution, original model-generation provenance, statutory review, and Lean proof qualification remain separate. [Scoped facts and private run](<TEMP>/Phase5-v11-measurement-guide547-existing-composer-INERT-z4NNQNON/one-guide547-Phase5-v11-saved-evaluation-measurement-scoped-facts.json)
 
 
 ## Evidence548 — V4 conditional whole-norm theorem request planning
 
-The V4 physical release planner prepares a conditional whole-norm theorem request for the exact reviewed unit and definition. It binds the declaration and physical project to the selected source and preservation evidence. The tests accept the FOL and TDFOL fixtures and refuse a different unit, a structural-sibling theorem, and a changed project. The published owning suite passed all five cases across two functions. Collection, execution, and JUnit reported those cases in the same order. [Ordinary software qualification](/tmp/Root-existing-Phase2-whole-norm-ordinary5-v476-RiuKqppY/actual-Phase2-physical-whole-norm-ordinary5-closed-small-v476.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-whole-norm-plan-exact2-ordinary5-three-FF-publication-v476.json)
+The V4 physical release planner prepares a conditional whole-norm theorem request for the exact reviewed unit and definition. It binds the declaration and physical project to the selected source and preservation evidence. The tests accept the FOL and TDFOL fixtures and refuse a different unit, a structural-sibling theorem, and a changed project. The published owning suite passed all five cases across two functions. Collection, execution, and JUnit reported those cases in the same order. [Ordinary software qualification](<TEMP>/Root-existing-Phase2-whole-norm-ordinary5-v476-RiuKqppY/actual-Phase2-physical-whole-norm-ordinary5-closed-small-v476.json) · [Two-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-whole-norm-plan-exact2-ordinary5-three-FF-publication-v476.json)
 
-The separate private fixture passed all five cases with the new planning API. This evidence covers planning with signed fictional source. Generic and Main Lean adapter dispatch, proof and legal qualification, model execution, and measured aggregate peak memory and proved steps remain outside this qualification. [Scoped facts and private run](/tmp/Phase2-physical-whole-norm-guide548-existing-composer-INERT-7lsSHqM7/one-guide548-Phase2-conditional-whole-norm-request-scoped-facts.json)
+The separate private fixture passed all five cases with the new planning API. This evidence covers planning with signed fictional source. Generic and Main Lean adapter dispatch, proof and legal qualification, model execution, and measured aggregate peak memory and proved steps remain outside this qualification. [Scoped facts and private run](<TEMP>/Phase2-physical-whole-norm-guide548-existing-composer-INERT-7lsSHqM7/one-guide548-Phase2-conditional-whole-norm-request-scoped-facts.json)
 
 
 ## Evidence549 — Live V4 conditional whole-norm request observation
 
-The V4 Native build binds the selected whole-norm FOL request to the exact live handle and the original reviewed physical project. The same-handle read verifies the pinned request and preserves a scoped conditional check and the runner’s sampled RSS. In the signed fictional FOL fixture, the original whole-project Lean build compiled 10 modules and checked 30 conditional obligations, including the selected theorem under its explicit hypotheses. The same live handle accepted the exact original request. It refused both an omitted request and a changed request ID. [Original R5 Native observation](/tmp/Root-Phase2-original-live-planned-request-existing-R5-v480-LY0VQX3J/actual-original-R5-planned-FOL-whole-norm-live-observation-v480.json)
+The V4 Native build binds the selected whole-norm FOL request to the exact live handle and the original reviewed physical project. The same-handle read verifies the pinned request and preserves a scoped conditional check and the runner’s sampled RSS. In the signed fictional FOL fixture, the original whole-project Lean build compiled 10 modules and checked 30 conditional obligations, including the selected theorem under its explicit hypotheses. The same live handle accepted the exact original request. It refused both an omitted request and a changed request ID. [Original R5 Native observation](<TEMP>/Root-Phase2-original-live-planned-request-existing-R5-v480-LY0VQX3J/actual-original-R5-planned-FOL-whole-norm-live-observation-v480.json)
 
-Peak sampled process-tree RSS was 695,422,976 bytes. Exact aggregate peak memory and measured step counts remain unknown. Returned files and logs totaled 4,298,157 bytes, exceeding the planned 4 MiB request output bound by 103,853 bytes. The generic single-file Lean adapter was outside this run. Certified request execution, a typed ProofReceipt, original admitted-parent custody, and corpus admission remain unqualified. [Scoped evidence](/tmp/Phase2-live-request-guide549-existing-composer-INERT-8ik5yM6o/one-guide549-Phase2-conditional-whole-norm-live-observation-scoped-facts.json)
+Peak sampled process-tree RSS was 695,422,976 bytes. Exact aggregate peak memory and measured step counts remain unknown. Returned files and logs totaled 4,298,157 bytes, exceeding the planned 4 MiB request output bound by 103,853 bytes. The generic single-file Lean adapter was outside this run. Certified request execution, a typed ProofReceipt, original admitted-parent custody, and corpus admission remain unqualified. [Scoped evidence](<TEMP>/Phase2-live-request-guide549-existing-composer-INERT-8ik5yM6o/one-guide549-Phase2-conditional-whole-norm-live-observation-scoped-facts.json)
 
-The separate ordinary software case passed with identical collection, execution, and JUnit identities. [Ordinary software qualification](/tmp/Root-existing-Phase2-live-observation-ordinary1-v481-CnTGuVS3/actual-Phase2-physical-live-request-ordinary1-closed-small-v481.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-live-request-observation-exact2-ordinary1-and-original-R5-three-FF-publication-v481.json)
+The separate ordinary software case passed with identical collection, execution, and JUnit identities. [Ordinary software qualification](<TEMP>/Root-existing-Phase2-live-observation-ordinary1-v481-CnTGuVS3/actual-Phase2-physical-live-request-ordinary1-closed-small-v481.json) · [Two-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-live-request-observation-exact2-ordinary1-and-original-R5-three-FF-publication-v481.json)
 
 
 ## Evidence550 — V4 whole-project output accounting
 
-The opt-in whole-project output profile measures every uncompressed retained packet member once per path and adds the complete canonical sealed live result. It checks that total against the planned output annotation after capture. The result preserves the selected proposition source and the original conditional review scope. In the signed fictional FOL fixture, the original Lean build compiled 10 modules and checked 30 conditional obligations. The same live handle accepted the exact selected request under its explicit hypotheses. It refused an omitted request and a changed request ID. [Original R5 Native observation](/tmp/Root-Phase2-whole-project-output-existing-R5-v485-mVprYXi2/actual-original-R5-planned-FOL-whole-project-output-observation-v485.json)
+The opt-in whole-project output profile measures every uncompressed retained packet member once per path and adds the complete canonical sealed live result. It checks that total against the planned output annotation after capture. The result preserves the selected proposition source and the original conditional review scope. In the signed fictional FOL fixture, the original Lean build compiled 10 modules and checked 30 conditional obligations. The same live handle accepted the exact selected request under its explicit hypotheses. It refused an omitted request and a changed request ID. [Original R5 Native observation](<TEMP>/Root-Phase2-whole-project-output-existing-R5-v485-mVprYXi2/actual-original-R5-planned-FOL-whole-project-output-observation-v485.json)
 
-The live check counted 5,364,196 bytes across 93 retained packet paths and 237,644 bytes in the canonical sealed result. The 5,601,840-byte total was within the planned 8 MiB output annotation. The outer ZIP and JSON transport files measured 5,927,397 bytes separately. Peak sampled process-tree RSS was 692,338,688 bytes. Exact aggregate peak memory, measured step counts, and a full elaborated-type payload remain unavailable. The generic single-file Lean adapter was outside this run. Certified request execution, a typed ProofReceipt, original admitted-parent custody, and corpus admission remain unqualified. [Scoped facts and measurements](/tmp/Phase2-output-accounting-guide550-existing-composer-INERT-aPlCHy3p/one-guide550-Phase2-whole-project-output-accounting-scoped-facts.json)
+The live check counted 5,364,196 bytes across 93 retained packet paths and 237,644 bytes in the canonical sealed result. The 5,601,840-byte total was within the planned 8 MiB output annotation. The outer ZIP and JSON transport files measured 5,927,397 bytes separately. Peak sampled process-tree RSS was 692,338,688 bytes. Exact aggregate peak memory, measured step counts, and a full elaborated-type payload remain unavailable. The generic single-file Lean adapter was outside this run. Certified request execution, a typed ProofReceipt, original admitted-parent custody, and corpus admission remain unqualified. [Scoped facts and measurements](<TEMP>/Phase2-output-accounting-guide550-existing-composer-INERT-aPlCHy3p/one-guide550-Phase2-whole-project-output-accounting-scoped-facts.json)
 
-The separate software run passed four cases across three functions with the same collection, execution, and JUnit order. [Ordinary software qualification](/tmp/Root-existing-Phase2-whole-project-output-ordinary4-v486-k7hRINpc/actual-Phase2-physical-whole-project-output-ordinary4-closed-small-v486.json) · [Three-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-whole-project-output-exact3-ordinary4-and-original-R5-three-FF-publication-v487.json)
+The separate software run passed four cases across three functions with the same collection, execution, and JUnit order. [Ordinary software qualification](<TEMP>/Root-existing-Phase2-whole-project-output-ordinary4-v486-k7hRINpc/actual-Phase2-physical-whole-project-output-ordinary4-closed-small-v486.json) · [Three-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-whole-project-output-exact3-ordinary4-and-original-R5-three-FF-publication-v487.json)
 
 
 ## Evidence551 — Closed physical whole-norm Lean types
 
-The physical whole-norm probe builds a namespace-preserving alias from the exact planned proposition. Its diagnostic reader verifies pinned source and log identities and retains both closed elaborated Lean types and the kernel definitional-equality observation. In v493, the product preparer and reader ran with a fresh source-only build over signed fictional input. Lean compiled 11 modules and reported empty axiom inventories for the 30 original obligations and the new alias. The original hypotheses remained quantified. [Product Native observation](/tmp/Root-Phase2-physical-type-probe-product-existing-R5-v493-PBHwnajq/actual-physical-whole-norm-native-elaboration-v493-closed.json)
+The physical whole-norm probe builds a namespace-preserving alias from the exact planned proposition. Its diagnostic reader verifies pinned source and log identities and retains both closed elaborated Lean types and the kernel definitional-equality observation. In v493, the product preparer and reader ran with a fresh source-only build over signed fictional input. Lean compiled 11 modules and reported empty axiom inventories for the 30 original obligations and the new alias. The original hypotheses remained quantified. [Product Native observation](<TEMP>/Root-Phase2-physical-type-probe-product-existing-R5-v493-PBHwnajq/actual-physical-whole-norm-native-elaboration-v493-closed.json)
 
-The two closed types were definitionally equal in the kernel. Their raw expressions differed only in binder display names. The 12,915-byte sidecar preserved both full expressions and matched the earlier v490 feasibility sidecar byte-for-byte. Each build compiled from source. Exact aggregate peak memory, measured step counts, certified request execution, a typed ProofReceipt, and statutory or corpus admission remain unqualified. [Separate v490 observation](/tmp/Root-Phase2-physical-type-probe-from-existing-packet-v490-PzaMYCQ0/actual-physical-whole-norm-native-elaboration-v490-closed.json) · [Scoped facts and type sidecar](/tmp/Phase2-physical-type-probe-guide551-existing-composer-INERT-3hcApd2t/one-guide551-Phase2-physical-whole-norm-closed-type-scoped-facts.json)
+The two closed types were definitionally equal in the kernel. Their raw expressions differed only in binder display names. The 12,915-byte sidecar preserved both full expressions and matched the earlier v490 feasibility sidecar byte-for-byte. Each build compiled from source. Exact aggregate peak memory, measured step counts, certified request execution, a typed ProofReceipt, and statutory or corpus admission remain unqualified. [Separate v490 observation](<TEMP>/Root-Phase2-physical-type-probe-from-existing-packet-v490-PzaMYCQ0/actual-physical-whole-norm-native-elaboration-v490-closed.json) · [Scoped facts and type sidecar](<TEMP>/Phase2-physical-type-probe-guide551-existing-composer-INERT-3hcApd2t/one-guide551-Phase2-physical-whole-norm-closed-type-scoped-facts.json)
 
-The separate ordinary software run passed 13 cases across three functions with identical collection, execution, and JUnit order. [Ordinary software qualification](/tmp/Root-Phase2-physical-type-probe-existing-ordinary13-v494-UabN8hiH/actual-Phase2-physical-type-probe-ordinary13-closed-small-v494.json) · [Three-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-planned-physical-type-probe-exact3-ordinary13-and-product-R5-three-FF-publication-v495.json)
+The separate ordinary software run passed 13 cases across three functions with identical collection, execution, and JUnit order. [Ordinary software qualification](<TEMP>/Root-Phase2-physical-type-probe-existing-ordinary13-v494-UabN8hiH/actual-Phase2-physical-type-probe-ordinary13-closed-small-v494.json) · [Three-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-planned-physical-type-probe-exact3-ordinary13-and-product-R5-three-FF-publication-v495.json)
 
 
 ## Evidence552 — Current review observations for physical V4 release
 
-The optional physical V4 current-review input rechecks independently supplied registry and policy digests, evaluation time, and dependency observations against the exact signed source-only replay. The existing source-only replay remains the default. On opt-in success, the same sealed observation appears in the release report and in the declared eligibility evidence. The interpretation dimension cites that observation alongside the original admission. [Scoped evidence](/tmp/Phase2-V4-current-review-guide552-existing-composer-INERT-z44tybAx/one-guide552-Phase2-physical-V4-current-review-scoped-facts.json)
+The optional physical V4 current-review input rechecks independently supplied registry and policy digests, evaluation time, and dependency observations against the exact signed source-only replay. The existing source-only replay remains the default. On opt-in success, the same sealed observation appears in the release report and in the declared eligibility evidence. The interpretation dimension cites that observation alongside the original admission. [Scoped evidence](<TEMP>/Phase2-V4-current-review-guide552-existing-composer-INERT-z44tybAx/one-guide552-Phase2-physical-V4-current-review-scoped-facts.json)
 
-The controlled signed fictional cases covered an accepted current observation and refused a revoked registry, a changed policy, expired reviews, a changed required dependency, and evaluation-time rollback against the original wire. The caller still supplies the registry and clock observations. The result remains declared graph eligibility under the supplied observations. Independent clock or registry freshness, checked Lean, certificate or proof receipt, and statutory or corpus admission remain open. [Private seven-case software comparison](/tmp/Root-P2-physical-current-review-v4-private-v01-cZR6Tcnp/SEALED-Phase2-physical-V4-current-review-exact2-private.json)
+The controlled signed fictional cases covered an accepted current observation and refused a revoked registry, a changed policy, expired reviews, a changed required dependency, and evaluation-time rollback against the original wire. The caller still supplies the registry and clock observations. The result remains declared graph eligibility under the supplied observations. Independent clock or registry freshness, checked Lean, certificate or proof receipt, and statutory or corpus admission remain open. [Private seven-case software comparison](<TEMP>/Root-P2-physical-current-review-v4-private-v01-cZR6Tcnp/SEALED-Phase2-physical-V4-current-review-exact2-private.json)
 
-The separate ordinary run passed 11 cases across seven functions, including seven new cases and four retained v428 controls. Collection, calls, and JUnit order matched. [Ordinary software qualification](/tmp/Root-Phase2-physical-V4-current-review-existing-ordinary11-v499-53uwhlI7/actual-Phase2-physical-v4-current-review-ordinary11-closed-small-v499.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-v4-current-review-exact2-ordinary11-three-FF-publication-v499.json)
+The separate ordinary run passed 11 cases across seven functions, including seven new cases and four retained v428 controls. Collection, calls, and JUnit order matched. [Ordinary software qualification](<TEMP>/Root-Phase2-physical-V4-current-review-existing-ordinary11-v499-53uwhlI7/actual-Phase2-physical-v4-current-review-ordinary11-closed-small-v499.json) · [Two-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-v4-current-review-exact2-ordinary11-three-FF-publication-v499.json)
 
+
+### Bind the default viewer corpus to the reviewed law
+
+For the selected physical V4 component, the release coordinator checks each
+reviewed legal ID and raw source CID against the literal captured law text
+in the default Corpus Parquet view. It refuses missing, duplicate, or
+different selected rows. Unselected corpus entries can remain in a larger
+package. Selection checks both the Parquet legal ID and the canonical JSON
+payload's legal ID. A row naming a selected source in either view must bind
+the same identity in both views, even when a valid selected row also exists.
+The official dual-view profile uses the captured Parquet text for
+the viewer comparison and retains the signed official HTML identity for
+review provenance.
+
+The original signed fictional fixture accepted a package whose visible
+text differed from the captured law after its package and metadata were
+rebuilt. The existing local admission shard now selects changed text,
+changed source CID, missing-row and duplicate-row refusals, and an
+unselected-source control. It also covers a resealed Parquet row whose
+payload claims a reviewed source under an unrelated outer legal ID.
 
 ## Evidence553 — Same-live checked Native evidence for physical V4 release
 
-The opt-in physical V4 release path binds independently selected current review to one checked theorem from the exact planned whole-norm request, realization, and retained Native packet. The direct R5 run built 10 modules and checked 30 conditional obligations on signed fictional inputs. The release replay joined one selected conditional theorem using the original live handle on the same native thread. The selected premise remained quantified, and Lean reported an empty axiom inventory. The join executed no extra compiler commands. [Direct R5 result](/tmp/Root-Phase2-V4-checked-native-existing-R5-v504-Qe09yc6x/actual-original-R5-physical-v4-current-review-checked-native-join-v504.json)
+The opt-in physical V4 release path binds independently selected current review to one checked theorem from the exact planned whole-norm request, realization, and retained Native packet. The direct R5 run built 10 modules and checked 30 conditional obligations on signed fictional inputs. The release replay joined one selected conditional theorem using the original live handle on the same native thread. The selected premise remained quantified, and Lean reported an empty axiom inventory. The join executed no extra compiler commands. [Direct R5 result](<TEMP>/Root-Phase2-V4-checked-native-existing-R5-v504-Qe09yc6x/actual-original-R5-physical-v4-current-review-checked-native-join-v504.json)
 
-The release replay refused a missing current review, a different planned request presented with the same live handle, and later independently selected trust records with a revoked reviewer. The projected graph retains the sealed conditional evidence and a pending proof status. Checked Lean eligibility, exact aggregate peak memory and step counts, certified execution bounds, typed proof receipts, and statutory or corpus admission remain open. Training and gold masks remained zero. The earlier v493 type capture is separate. [Scoped evidence](/tmp/Phase2-V4-checked-native-guide553-existing-composer-INERT-RyW7lTy1/reconciled/one-guide553-Phase2-physical-V4-same-live-checked-native-scoped-facts.json) · [Earlier v493 type capture](/tmp/Root-Phase2-physical-type-probe-product-existing-R5-v493-PBHwnajq/actual-physical-whole-norm-native-elaboration-v493-closed.json)
+The release replay refused a missing current review, a different planned request presented with the same live handle, and later independently selected trust records with a revoked reviewer. The projected graph retains the sealed conditional evidence and a pending proof status. Checked Lean eligibility, exact aggregate peak memory and step counts, certified execution bounds, typed proof receipts, and statutory or corpus admission remain open. Training and gold masks remained zero. The earlier v493 type capture is separate. [Scoped evidence](<TEMP>/Phase2-V4-checked-native-guide553-existing-composer-INERT-RyW7lTy1/reconciled/one-guide553-Phase2-physical-V4-same-live-checked-native-scoped-facts.json) · [Earlier v493 type capture](<TEMP>/Root-Phase2-physical-type-probe-product-existing-R5-v493-PBHwnajq/actual-physical-whole-norm-native-elaboration-v493-closed.json)
 
-The ordinary software run passed 18 cases across 11 functions, with seven new preflight cases and 11 retained v499 cases. Collection, calls, and JUnit order matched. [Ordinary software qualification](/tmp/Root-Phase2-V4-checked-native-existing-ordinary18-v503-4aplaumH/actual-Phase2-physical-v4-checked-native-ordinary18-closed-small-v503.json) · [Three-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-v4-checked-native-exact3-ordinary18-and-original-R5-three-FF-publication-v505.json)
+The ordinary software run passed 18 cases across 11 functions, with seven new preflight cases and 11 retained v499 cases. Collection, calls, and JUnit order matched. [Ordinary software qualification](<TEMP>/Root-Phase2-V4-checked-native-existing-ordinary18-v503-4aplaumH/actual-Phase2-physical-v4-checked-native-ordinary18-closed-small-v503.json) · [Three-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-v4-checked-native-exact3-ordinary18-and-original-R5-three-FF-publication-v505.json)
 
 
 ## Evidence554 — Closed Lean types for the v504 checked-release theorem
 
-A fresh source-only type probe used the 39 pinned original inputs for the exact v504 signed-fictional planned theorem. The build added the namespace-preserving alias probe and its Lake root, compiled 11 modules, and checked empty axiom inventories for the 30 original obligations and the alias. The original premise remained quantified. [v508 source-only build](/tmp/Root-Phase2-V4-type-capture-current-v504-v508-PUYIfU3w/actual-physical-whole-norm-native-elaboration-v508-closed.json) · [v504 checked release](/tmp/Root-Phase2-V4-checked-native-existing-R5-v504-Qe09yc6x/actual-original-R5-physical-v4-current-review-checked-native-join-v504.json)
+A fresh source-only type probe used the 39 pinned original inputs for the exact v504 signed-fictional planned theorem. The build added the namespace-preserving alias probe and its Lake root, compiled 11 modules, and checked empty axiom inventories for the 30 original obligations and the alias. The original premise remained quantified. [v508 source-only build](<TEMP>/Root-Phase2-V4-type-capture-current-v504-v508-PUYIfU3w/actual-physical-whole-norm-native-elaboration-v508-closed.json) · [v504 checked release](<TEMP>/Root-Phase2-V4-checked-native-existing-R5-v504-Qe09yc6x/actual-original-R5-physical-v4-current-review-checked-native-join-v504.json)
 
-The two fully retained closed Lean types were definitionally equal in the kernel. Their raw expressions differed only in binder display names. The current reader reproduced the new sidecar and refused two mismatched diagnostic inputs. The earlier v493 type capture used a different planned request and remains separate. Whole-graph proof, a typed proof receipt, certified execution bounds, and corpus admission remain open. Exact aggregate peak memory and step counts were unavailable. Training and gold masks remained zero. [Scoped facts and full types](/tmp/Phase2-V4-checked-release-type-guide554-existing-composer-INERT-G1mHpSLg/one-guide554-Phase2-physical-V4-v504-closed-type-scoped-facts.json) · [Separate v493 type capture](/tmp/Root-Phase2-physical-type-probe-product-existing-R5-v493-PBHwnajq/actual-physical-whole-norm-native-elaboration-v493-closed.json)
+The two fully retained closed Lean types were definitionally equal in the kernel. Their raw expressions differed only in binder display names. The current reader reproduced the new sidecar and refused two mismatched diagnostic inputs. The earlier v493 type capture used a different planned request and remains separate. Whole-graph proof, a typed proof receipt, certified execution bounds, and corpus admission remain open. Exact aggregate peak memory and step counts were unavailable. Training and gold masks remained zero. [Scoped facts and full types](<TEMP>/Phase2-V4-checked-release-type-guide554-existing-composer-INERT-G1mHpSLg/one-guide554-Phase2-physical-V4-v504-closed-type-scoped-facts.json) · [Separate v493 type capture](<TEMP>/Root-Phase2-physical-type-probe-product-existing-R5-v493-PBHwnajq/actual-physical-whole-norm-native-elaboration-v493-closed.json)
 
 
 ## Evidence555 — Original axiom diagnostics bound to the prepared source
 
-The physical type reader now requires the empty-axiom report to identify the unique original `#print axioms` command at its exact line and column. On retained v508 logs, the unchanged diagnostic at `275:0` reproduced the exact sidecar and moving it to the following example at `276:0` was refused. The separate v493 retained positive also reproduced its own sidecar. The published software cohort passed 15 cases, including wrong original line and column. No fresh Lean build, typed proof receipt, or corpus admission was part of this evidence. [Ordinary 15](/tmp/Root-Phase2-physical-original-location-existing-ordinary15-v513-snZ4a8ON/actual-Phase2-physical-type-probe-ordinary15-closed-small-v513.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-reader-original-axiom-location-exact2-ordinary15-three-FF-publication-v514.json) · [Scoped facts](/tmp/P2-Guide555-existing-composer-INERT-lzs4u2z6/one-guide555-Phase2-physical-reader-original-axiom-location-scoped-facts.json)
+The physical type reader now requires the empty-axiom report to identify the unique original `#print axioms` command at its exact line and column. On retained v508 logs, the unchanged diagnostic at `275:0` reproduced the exact sidecar and moving it to the following example at `276:0` was refused. The separate v493 retained positive also reproduced its own sidecar. The published software cohort passed 15 cases, including wrong original line and column. No fresh Lean build, typed proof receipt, or corpus admission was part of this evidence. [Ordinary 15](<TEMP>/Root-Phase2-physical-original-location-existing-ordinary15-v513-snZ4a8ON/actual-Phase2-physical-type-probe-ordinary15-closed-small-v513.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-reader-original-axiom-location-exact2-ordinary15-three-FF-publication-v514.json) · [Scoped facts](<TEMP>/P2-Guide555-existing-composer-INERT-lzs4u2z6/one-guide555-Phase2-physical-reader-original-axiom-location-scoped-facts.json)
 
 
 ## Evidence556 — Receipt usage and request logic bound to their evidence
 
-The proof and result receipt issuers now require result usage to match the exact attempt and the request logic family to match the selected obligation. On the same 26 private software cases, the baseline passed 16 and missed 10 expected refusals. The candidate passed all 26. The published ordinary cohort independently passed 26 cases across 14 functions. It retained 16 cases and exercised eight usage mismatches and two logic-family mismatches. The evidence covers software checks. Native execution, new proof measurements, certified bounds, legal review, corpus admission, and model qualification remain outside its scope. [Ordinary 26](/tmp/Root-P1-receipt-usage-logic-existing-ordinary26-v518-ul1C4TTE/actual-P1-receipt-binding-ordinary26-closed-small-v518.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-proof-receipt-usage-and-logic-family-exact2-ordinary26-three-FF-publication-v519.json) · [Scoped facts](/tmp/P1-receipt-binding-guide556-existing-composer-INERT-dw2pkypl/one-guide556-Phase1-proof-receipt-usage-and-logic-family-scoped-facts.json)
+The proof and result receipt issuers now require result usage to match the exact attempt and the request logic family to match the selected obligation. On the same 26 private software cases, the baseline passed 16 and missed 10 expected refusals. The candidate passed all 26. The published ordinary cohort independently passed 26 cases across 14 functions. It retained 16 cases and exercised eight usage mismatches and two logic-family mismatches. The evidence covers software checks. Native execution, new proof measurements, certified bounds, legal review, corpus admission, and model qualification remain outside its scope. [Ordinary 26](<TEMP>/Root-P1-receipt-usage-logic-existing-ordinary26-v518-ul1C4TTE/actual-P1-receipt-binding-ordinary26-closed-small-v518.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-proof-receipt-usage-and-logic-family-exact2-ordinary26-three-FF-publication-v519.json) · [Scoped facts](<TEMP>/P1-receipt-binding-guide556-existing-composer-INERT-dw2pkypl/one-guide556-Phase1-proof-receipt-usage-and-logic-family-scoped-facts.json)
 
-Separately, three private cache-consumer checks passed before and after the change. The matching case retained the same result, receipt, and binding digests. Toolchain and proposition mismatches still refused. [Private cache retention](/tmp/P1-current-cache-protocol-retention-private-whcdinfv/actual-combined-cache-retention-closeout.json)
+Separately, three private cache-consumer checks passed before and after the change. The matching case retained the same result, receipt, and binding digests. Toolchain and proposition mismatches still refused. [Private cache retention](<TEMP>/P1-current-cache-protocol-retention-private-whcdinfv/actual-combined-cache-retention-closeout.json)
 
 
 ## Evidence557 — Reviewed consumer replay respects the binding assessment time
 
-Reviewed V2 and V3 source-span consumers now reject a caller-supplied replay time earlier than the binding assessment. In signed fictional fixtures, later replay still reached the consumer. Earlier replay stopped before the callback, including attempts to reuse reviews that were already expired at binding time. The same 15 private cases went from 11 passes and four missed refusals to 15 passes. The published ordinary cohort passed 15 cases across eight functions, including nine retained cases. The rollback fixtures kept training and evaluation-gold masks at zero. The change adds no authenticated clock, registry freshness, actual legal review, corpus admission, Native proof, or model qualification. [Ordinary 15](/tmp/Root-P2-reviewed-consumer-time-ordinary15-v523-retry-dumwh9js/actual-P2-reviewed-consumer-time-rollback-ordinary15-closed-small-v523.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-reviewed-consumer-assessment-time-exact2-ordinary15-three-FF-publication-v524.json) · [Scoped facts](/tmp/P2-reviewed-source-consumer-guide557-existing-composer-INERT-2eur388d/one-guide557-Phase2-reviewed-source-consumer-assessment-time-scoped-facts.json)
+Reviewed V2 and V3 source-span consumers now reject a caller-supplied replay time earlier than the binding assessment. In signed fictional fixtures, later replay still reached the consumer. Earlier replay stopped before the callback, including attempts to reuse reviews that were already expired at binding time. The same 15 private cases went from 11 passes and four missed refusals to 15 passes. The published ordinary cohort passed 15 cases across eight functions, including nine retained cases. The rollback fixtures kept training and evaluation-gold masks at zero. The change adds no authenticated clock, registry freshness, actual legal review, corpus admission, Native proof, or model qualification. [Ordinary 15](<TEMP>/Root-P2-reviewed-consumer-time-ordinary15-v523-retry-dumwh9js/actual-P2-reviewed-consumer-time-rollback-ordinary15-closed-small-v523.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-reviewed-consumer-assessment-time-exact2-ordinary15-three-FF-publication-v524.json) · [Scoped facts](<TEMP>/P2-reviewed-source-consumer-guide557-existing-composer-INERT-2eur388d/one-guide557-Phase2-reviewed-source-consumer-assessment-time-scoped-facts.json)
 
 
 ## Evidence558 — Retained closed types bound to the checked V4 release
 
-The retained type reader now joins the checked V4 release to the exact planned theorem, retained receipt and packet inventory, and probe preparation and logs. On the signed fictional v504 release, the reader reproduced the v508 closed types byte for byte (12,915 bytes) and recorded their provenance. The separate v493 capture still decoded on its own and was refused when offered for v504. The theorem remains conditional on its explicit premise. The published software cohort passed all 32 cases across five functions, including 15 retained cases and 17 new cases. The retained replay used no new compiler build, Native run, or model. It issued no proof receipt or admission. Training and evaluation-gold masks stayed zero. [Checked v504 release](/tmp/Root-Phase2-V4-checked-native-existing-R5-v504-Qe09yc6x/actual-original-R5-physical-v4-current-review-checked-native-join-v504.json) · [Retained v508 capture](/tmp/Root-Phase2-V4-type-capture-current-v504-v508-PUYIfU3w/actual-physical-whole-norm-native-elaboration-v508-closed.json) · [Retained provenance](/tmp/Root-P2-checked-release-native-type-provenance-private-v01-AqoZAR3C/candidate/actual-bound-closed-type-provenance.json) · [Ordinary 32](/tmp/P2-checked-release-type-capture-ordinary32-v528-handoff-INERT-hOXWnz9j/actual-P2-checked-release-type-capture-ordinary32-closed-small-v528.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-checked-release-provenance-exact2-ordinary32-three-FF-publication-v529.json) · [Scoped facts](/tmp/P2-retained-native-type-provenance-guide558-existing-composer-INERT-kn5unrq5/one-guide558-Phase2-retained-type-capture-checked-release-provenance-scoped-facts.json)
+The retained type reader now joins the checked V4 release to the exact planned theorem, retained receipt and packet inventory, and probe preparation and logs. On the signed fictional v504 release, the reader reproduced the v508 closed types byte for byte (12,915 bytes) and recorded their provenance. The separate v493 capture still decoded on its own and was refused when offered for v504. The theorem remains conditional on its explicit premise. The published software cohort passed all 32 cases across five functions, including 15 retained cases and 17 new cases. The retained replay used no new compiler build, Native run, or model. It issued no proof receipt or admission. Training and evaluation-gold masks stayed zero. [Checked v504 release](<TEMP>/Root-Phase2-V4-checked-native-existing-R5-v504-Qe09yc6x/actual-original-R5-physical-v4-current-review-checked-native-join-v504.json) · [Retained v508 capture](<TEMP>/Root-Phase2-V4-type-capture-current-v504-v508-PUYIfU3w/actual-physical-whole-norm-native-elaboration-v508-closed.json) · [Retained provenance](<TEMP>/Root-P2-checked-release-native-type-provenance-private-v01-AqoZAR3C/candidate/actual-bound-closed-type-provenance.json) · [Ordinary 32](<TEMP>/P2-checked-release-type-capture-ordinary32-v528-handoff-INERT-hOXWnz9j/actual-P2-checked-release-type-capture-ordinary32-closed-small-v528.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-checked-release-provenance-exact2-ordinary32-three-FF-publication-v529.json) · [Scoped facts](<TEMP>/P2-retained-native-type-provenance-guide558-existing-composer-INERT-kn5unrq5/one-guide558-Phase2-retained-type-capture-checked-release-provenance-scoped-facts.json)
 
 
 ## Evidence559 — Retained type evidence joined to V4 eligibility
 
-The V4 release coordinator now attaches retained closed-type provenance to the declared eligibility handoff. The caller independently selects the reviewed graph and unit. On the signed fictional v504 release and v508 capture, replay preserved all eligibility views. Proof remained pending and the checked-Lean view stayed ineligible. Replay refused another reviewed graph, a different norm in the same graph, the foreign v493 capture, and a mismatched log pin. The published ordinary run passed 25 cases, including 18 retained and seven new cases. The retained replay used no new compiler, Native, or model execution. It granted no proof or corpus admission and kept training and evaluation-gold masks at zero. [Retained eligibility handoff](/tmp/Root-P2-retained-type-eligibility-private-v01-kRBf6Uqt/candidate/actual-retained-type-eligibility-handoff.json) · [Ordinary 25](/tmp/P2-retained-type-eligibility-v533-static-handoff-9pJ0XHO5/actual-P2-retained-type-eligibility-ordinary25-closed-small-v533.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-eligibility-exact2-ordinary25-three-FF-publication-v534.json) · [Scoped facts](/tmp/P2-retained-type-eligibility-guide559-existing-composer-INERT-jvizq1ds/one-guide559-Phase2-retained-type-evidence-checked-release-eligibility-scoped-facts.json)
+The V4 release coordinator now attaches retained closed-type provenance to the declared eligibility handoff. The caller independently selects the reviewed graph and unit. On the signed fictional v504 release and v508 capture, replay preserved all eligibility views. Proof remained pending and the checked-Lean view stayed ineligible. Replay refused another reviewed graph, a different norm in the same graph, the foreign v493 capture, and a mismatched log pin. The published ordinary run passed 25 cases, including 18 retained and seven new cases. The retained replay used no new compiler, Native, or model execution. It granted no proof or corpus admission and kept training and evaluation-gold masks at zero. [Retained eligibility handoff](<TEMP>/Root-P2-retained-type-eligibility-private-v01-kRBf6Uqt/candidate/actual-retained-type-eligibility-handoff.json) · [Ordinary 25](<TEMP>/P2-retained-type-eligibility-v533-static-handoff-9pJ0XHO5/actual-P2-retained-type-eligibility-ordinary25-closed-small-v533.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-eligibility-exact2-ordinary25-three-FF-publication-v534.json) · [Scoped facts](<TEMP>/P2-retained-type-eligibility-guide559-existing-composer-INERT-jvizq1ds/one-guide559-Phase2-retained-type-evidence-checked-release-eligibility-scoped-facts.json)
 
 
 ## Evidence560 — Release CLI saves and reloads retained type eligibility
 
-The release CLI now saves the retained eligibility handoff and reloads saved bytes against an exact replay of independently pinned inputs. On the signed fictional release, the final CLI saved and reloaded the same 14,585 bytes as the coordinator handoff. It refused an overwrite, a symlink, changed or repinned sibling bytes, and the wrong graph or unit. The first candidate changed parent-directory metadata during overwrite refusal. The final implementation refuses an existing destination before staging, and all ten private cases passed. The published ordinary run passed 34 cases, including 25 retained and nine new cases. Proof remained pending and the checked-Lean view stayed ineligible. The CLI replay used no new compiler or model and granted no proof, review, corpus admission, or training credit. [Exact retained CLI replay](/tmp/Root-P2-retained-type-eligibility-CLI-private-v01-u49txfw8/final/stdout.json) · [Ordinary 34](/tmp/P2-retained-type-CLI-ordinary34-v538-static-handoff-kU3niiJ0/actual-P2-retained-type-eligibility-save-reload-ordinary34-closed-small-v538.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-CLI-save-reload-exact2-ordinary34-three-FF-publication-v539.json) · [Scoped facts](/tmp/P2-retained-type-eligibility-CLI-guide560-existing-composer-INERT-_svx9s1e/one-guide560-Phase2-retained-type-eligibility-CLI-save-reload-scoped-facts.json)
+The release CLI now saves the retained eligibility handoff and reloads saved bytes against an exact replay of independently pinned inputs. On the signed fictional release, the final CLI saved and reloaded the same 14,585 bytes as the coordinator handoff. It refused an overwrite, a symlink, changed or repinned sibling bytes, and the wrong graph or unit. The first candidate changed parent-directory metadata during overwrite refusal. The final implementation refuses an existing destination before staging, and all ten private cases passed. The published ordinary run passed 34 cases, including 25 retained and nine new cases. Proof remained pending and the checked-Lean view stayed ineligible. The CLI replay used no new compiler or model and granted no proof, review, corpus admission, or training credit. [Exact retained CLI replay](<TEMP>/Root-P2-retained-type-eligibility-CLI-private-v01-u49txfw8/final/stdout.json) · [Ordinary 34](<TEMP>/P2-retained-type-CLI-ordinary34-v538-static-handoff-kU3niiJ0/actual-P2-retained-type-eligibility-save-reload-ordinary34-closed-small-v538.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-CLI-save-reload-exact2-ordinary34-three-FF-publication-v539.json) · [Scoped facts](<TEMP>/P2-retained-type-eligibility-CLI-guide560-existing-composer-INERT-_svx9s1e/one-guide560-Phase2-retained-type-eligibility-CLI-save-reload-scoped-facts.json)
 
 
 ## Evidence561 — Physical V4 closure attaches independently reloaded type eligibility
 
-The release CLI can attach a saved retained-type eligibility handoff to the physical V4 closure after an exact replay of the independently pinned inputs. The CLI matches the release request, shared component evidence, norm and definition bindings, and eligibility views. The signed fictional software cases kept the ordinary source-only closure unchanged. They refused another physical request, a sibling norm, changed bytes with a new digest, partial pins, and an unsupported profile. The ordinary run passed 40 cases, including 34 retained and six new cases. Historical checked evidence stayed in the separate attachment. Proof remained pending, the checked-Lean view stayed ineligible, and admission, training, and evaluation-gold masks stayed zero. The first Source2 install closed. A pre-stage check flagged a trailing blank line in the test. A closed Source1 correction removed one final LF and preserved the test AST and case roster. The earlier pre-Source correction refusal and its charge were retained. [EOF correction](/tmp/Root-Phase2-retained-type-closure-EOF-correction-Source1-v541-n8sodqvt/actual-Phase2-previous-owned-EOL-Source1-closed.json) · [Ordinary 40](/tmp/P2-V4-CLI-attached-handoff-existing-ordinary40-v543-544nun89/actual-P2-retained-type-handoff-ordinary40-closed-small-v543.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-closure-exact2-ordinary40-three-FF-publication-v544.json) · [Scoped facts](/tmp/P2-physical-v4-CLI-retained-attachment-guide561-existing-composer-INERT-x5nrikjv/one-guide561-Phase2-physical-v4-CLI-attached-retained-type-eligibility-scoped-facts.json)
+The release CLI can attach a saved retained-type eligibility handoff to the physical V4 closure after an exact replay of the independently pinned inputs. The CLI matches the release request, shared component evidence, norm and definition bindings, and eligibility views. The signed fictional software cases kept the ordinary source-only closure unchanged. They refused another physical request, a sibling norm, changed bytes with a new digest, partial pins, and an unsupported profile. The ordinary run passed 40 cases, including 34 retained and six new cases. Historical checked evidence stayed in the separate attachment. Proof remained pending, the checked-Lean view stayed ineligible, and admission, training, and evaluation-gold masks stayed zero. The first Source2 install closed. A pre-stage check flagged a trailing blank line in the test. A closed Source1 correction removed one final LF and preserved the test AST and case roster. The earlier pre-Source correction refusal and its charge were retained. [EOF correction](<TEMP>/Root-Phase2-retained-type-closure-EOF-correction-Source1-v541-n8sodqvt/actual-Phase2-previous-owned-EOL-Source1-closed.json) · [Ordinary 40](<TEMP>/P2-V4-CLI-attached-handoff-existing-ordinary40-v543-544nun89/actual-P2-retained-type-handoff-ordinary40-closed-small-v543.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-closure-exact2-ordinary40-three-FF-publication-v544.json) · [Scoped facts](<TEMP>/P2-physical-v4-CLI-retained-attachment-guide561-existing-composer-INERT-x5nrikjv/one-guide561-Phase2-physical-v4-CLI-attached-retained-type-eligibility-scoped-facts.json)
 
 
 ## Evidence562 — Physical V4 request can replay embedded reviewed artifacts
 
-The physical V4 CLI now saves the exact request bytes after successful closure. Those bytes already contain the signed reviewed law and entity Parquets. After the original fixture request and Parquet files were removed, explicit replay used local temporary files to recompute the historical physical crosswalk. The request pin, closure, and attached retained-type handoff were identical. The ordinary run passed 48 software cases, including 40 retained and eight new cases. Proof remained pending and the checked-Lean view stayed ineligible. The replay ran no new Native build and granted no proof or corpus admission. The retained v504 artifacts lacked the complete original physical request. That request and its original Parquets were not recovered. [Ordinary 48](/tmp/P2-portable-physical-V4-existing-ordinary48-v548-smrpl1ce/actual-P2-portable-physical-V4-ordinary48-closed-small-v548.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-portable-physical-v4-request-exact3-ordinary48-three-FF-publication-v549.json) · [Scoped facts](/tmp/P2-portable-physical-V4-guide562-existing-composer-INERT-w81dxwan/one-guide562-Phase2-portable-physical-V4-release-request-scoped-facts.json)
+The physical V4 CLI now saves the exact request bytes after successful closure. Those bytes already contain the signed reviewed law and entity Parquets. After the original fixture request and Parquet files were removed, explicit replay used local temporary files to recompute the historical physical crosswalk. The request pin, closure, and attached retained-type handoff were identical. The ordinary run passed 48 software cases, including 40 retained and eight new cases. Proof remained pending and the checked-Lean view stayed ineligible. The replay ran no new Native build and granted no proof or corpus admission. The retained v504 artifacts lacked the complete original physical request. That request and its original Parquets were not recovered. [Ordinary 48](<TEMP>/P2-portable-physical-V4-existing-ordinary48-v548-smrpl1ce/actual-P2-portable-physical-V4-ordinary48-closed-small-v548.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-portable-physical-v4-request-exact3-ordinary48-three-FF-publication-v549.json) · [Scoped facts](<TEMP>/P2-portable-physical-V4-guide562-existing-composer-INERT-w81dxwan/one-guide562-Phase2-portable-physical-V4-release-request-scoped-facts.json)
 
 
 ## Evidence563 — Paired-cache bytes support source-only replay after cleanup
 
-The earlier signed fictional v552 run compiled 10 modules and checked 30 conditional obligations, then retained its exact V4 request. Its later same-source replay failed because three paired-cache Parquets were absent. The existing coordinator and CLI now accept a pinned companion containing the complete three-table byte population. The same 14 private cases changed from 9 passed and 5 failed to 14 passed. The ordinary cohort passed all 53 cases, retaining the prior 48. The new fictional cleanup fixture verifies the complete source-only closure after its workspace is removed. A separate guarded execution of the selected retention fragment and CLI confirmed the same result for another fresh fictional fixture. Replay checks custody of the temporary files and preserves the historical inode and timestamp records. The original code-location pins remain required. The software qualification covers fresh fictional fixtures. Proof remains pending, checked-Lean eligibility remains false, and all admission, release, gold, training and evaluation masks remain zero. [Earlier partial Native and replay evidence](/tmp/Root-Phase2-V4-checked-native-request-retained-existing-R5-v552-Q60co6bh/actual-Phase2-exact-V4-native-retention-with-detached-replay-refusal-v555.json) · [Guarded retention fragment and CLI](/tmp/P2-paired-cache-collector-actual-private-9waaf3x_/work/actual-private-collector-AST-and-detached-CLI-closeout.json) · [Ordinary53](/tmp/P2-paired-cache-ordinary53-existing-v548-nonclock-INERT-wb8j3nry/actual-P2-detached-paired-v4-replay-ordinary53-closed-small-v559.json) · [Code publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-detached-paired-v4-replay-exact3-ordinary53-three-FF-publication-v560.json) · [Scoped facts](/tmp/P2-paired-cache-replay-guide563-existing-composer-INERT-f22ynxdq/one-guide563-existing-paired-cache-replay-scoped-facts.json)
+The earlier signed fictional v552 run compiled 10 modules and checked 30 conditional obligations, then retained its exact V4 request. Its later same-source replay failed because three paired-cache Parquets were absent. The existing coordinator and CLI now accept a pinned companion containing the complete three-table byte population. The same 14 private cases changed from 9 passed and 5 failed to 14 passed. The ordinary cohort passed all 53 cases, retaining the prior 48. The new fictional cleanup fixture verifies the complete source-only closure after its workspace is removed. A separate guarded execution of the selected retention fragment and CLI confirmed the same result for another fresh fictional fixture. Replay checks custody of the temporary files and preserves the historical inode and timestamp records. The original code-location pins remain required. The software qualification covers fresh fictional fixtures. Proof remains pending, checked-Lean eligibility remains false, and all admission, release, gold, training and evaluation masks remain zero. [Earlier partial Native and replay evidence](<TEMP>/Root-Phase2-V4-checked-native-request-retained-existing-R5-v552-Q60co6bh/actual-Phase2-exact-V4-native-retention-with-detached-replay-refusal-v555.json) · [Guarded retention fragment and CLI](<TEMP>/P2-paired-cache-collector-actual-private-9waaf3x_/work/actual-private-collector-AST-and-detached-CLI-closeout.json) · [Ordinary53](<TEMP>/P2-paired-cache-ordinary53-existing-v548-nonclock-INERT-wb8j3nry/actual-P2-detached-paired-v4-replay-ordinary53-closed-small-v559.json) · [Code publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-detached-paired-v4-replay-exact3-ordinary53-three-FF-publication-v560.json) · [Scoped facts](<TEMP>/P2-paired-cache-replay-guide563-existing-composer-INERT-f22ynxdq/one-guide563-existing-paired-cache-replay-scoped-facts.json)
 
 
 ## Evidence564 — Native V4 archive supports independent replay after cleanup
 
-The signed fictional v563 Native run retained six outputs, including the exact physical request and all three manifest-pinned paired-cache Parquets. The controlled build compiled 10 modules and checked 30 conditional obligations, with the selected whole-norm theorem still under an explicit premise. After the original workspace and inputs were removed, the separate v564 CLI used the same producer code paths and temporary copies of the retained data. Its full source-only closure matched the pre-cleanup canonical JSON byte for byte, with the same request digest. The earlier v552 request still lacks its original three paired-cache Parquets. Proof remains pending, the checked-Lean view remains ineligible, and admission, release, gold, training and evaluation masks remain zero. The v564 CLI performed source-only replay. [Closed R5 run](/tmp/Root-Phase2-V4-checked-native-complete-archive-existing-R5-v563-dPdI5ec9/actual-R5-physical-v4-checked-release-retained-request-and-paired-cache-v563.json) · [Post-cleanup CLI replay](/tmp/Root-Phase2-V4-complete-archive-existing-SDK-replay-v564-HybFJvGP/actual-v564-existing-physical-v4-paired-cache-post-cleanup-CLI-replay.json) · [Earlier incomplete v552 archive](/tmp/Root-Phase2-V4-checked-native-request-retained-existing-R5-v552-Q60co6bh/actual-Phase2-exact-V4-native-retention-with-detached-replay-refusal-v555.json) · [Scoped facts](/tmp/P2-Guide564-existing-composer-INERT-5ve3lxyb/one-guide564-Phase2-fresh-checked-native-request-post-cleanup-source-replay-scoped-facts.json)
+The signed fictional v563 Native run retained six outputs, including the exact physical request and all three manifest-pinned paired-cache Parquets. The controlled build compiled 10 modules and checked 30 conditional obligations, with the selected whole-norm theorem still under an explicit premise. After the original workspace and inputs were removed, the separate v564 CLI used the same producer code paths and temporary copies of the retained data. Its full source-only closure matched the pre-cleanup canonical JSON byte for byte, with the same request digest. The earlier v552 request still lacks its original three paired-cache Parquets. Proof remains pending, the checked-Lean view remains ineligible, and admission, release, gold, training and evaluation masks remain zero. The v564 CLI performed source-only replay. [Closed R5 run](<TEMP>/Root-Phase2-V4-checked-native-complete-archive-existing-R5-v563-dPdI5ec9/actual-R5-physical-v4-checked-release-retained-request-and-paired-cache-v563.json) · [Post-cleanup CLI replay](<TEMP>/Root-Phase2-V4-complete-archive-existing-SDK-replay-v564-HybFJvGP/actual-v564-existing-physical-v4-paired-cache-post-cleanup-CLI-replay.json) · [Earlier incomplete v552 archive](<TEMP>/Root-Phase2-V4-checked-native-request-retained-existing-R5-v552-Q60co6bh/actual-Phase2-exact-V4-native-retention-with-detached-replay-refusal-v555.json) · [Scoped facts](<TEMP>/P2-Guide564-existing-composer-INERT-5ve3lxyb/one-guide564-Phase2-fresh-checked-native-request-post-cleanup-source-replay-scoped-facts.json)
 
 
 ## Evidence565 — Installed Lean disk-cache check with the current proof protocol
 
-The v567 run called the existing v459 helper directly on fictional inputs, with the current Lean wrapper and proof protocol pinned independently. Installed Lean 4.34.1 ran one version query and two compiles. The exact disk round trip and cache reuse passed. Three artifact and six context mismatches were refused without further Lean commands. The two version-mutation controls were software-only, and the run counted zero pytest cases. Statutory, corpus, model, and hosted CI qualification remain open. [Current local receipt](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-current-exact-Lean-wrapper-and-cache-native-qualification-closed-v567.json) · [Earlier v459 receipt](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-current-exact-Lean-wrapper-and-cache-native-qualification-closed-v459.json) · [Scoped facts](/tmp/P1-v567-current-Lean-cache-guide565-composer-INERT-iscsuje0/one-guide565-current-lean-proof-protocol-disk-cache-scoped-facts.json)
+The v567 run called the existing v459 helper directly on fictional inputs, with the current Lean wrapper and proof protocol pinned independently. Installed Lean 4.34.1 ran one version query and two compiles. The exact disk round trip and cache reuse passed. Three artifact and six context mismatches were refused without further Lean commands. The two version-mutation controls were software-only, and the run counted zero pytest cases. Statutory, corpus, model, and hosted CI qualification remain open. [Current local receipt](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-current-exact-Lean-wrapper-and-cache-native-qualification-closed-v567.json) · [Earlier v459 receipt](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-current-exact-Lean-wrapper-and-cache-native-qualification-closed-v459.json) · [Scoped facts](<TEMP>/P1-v567-current-Lean-cache-guide565-composer-INERT-iscsuje0/one-guide565-current-lean-proof-protocol-disk-cache-scoped-facts.json)
 
 
 ## Evidence566 — Pending-producer retirement in real DuckDB
 
-Four cases passed against real temporary DuckDB files. The new test clears the same store while a producer is pending. Its late result stays a miss, all five SQL tables remain empty, and a valid replacement persists under the same key. A fresh store on the same caller-owned connection reads the replacement. The other three cases cover cold clear, durable TTL expiry, and legal shadow coherence with prior-row preservation. [SQL4 qualification](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-SQL-pending-retirement-existing-R2-ordinary4-qualified-v571.json) · [Test publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-SQL-pending-retirement-exact1-ordinary4-three-FF-publication-v572.json) · [Scoped facts](/tmp/P1-SQL4-guide566-existing-composer-INERT-USjB51ob/one-guide566-real-duckdb-pending-producer-scoped-facts.json)
+Four cases passed against real temporary DuckDB files. The new test clears the same store while a producer is pending. Its late result stays a miss, all five SQL tables remain empty, and a valid replacement persists under the same key. A fresh store on the same caller-owned connection reads the replacement. The other three cases cover cold clear, durable TTL expiry, and legal shadow coherence with prior-row preservation. [SQL4 qualification](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-SQL-pending-retirement-existing-R2-ordinary4-qualified-v571.json) · [Test publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-SQL-pending-retirement-exact1-ordinary4-three-FF-publication-v572.json) · [Scoped facts](<TEMP>/P1-SQL4-guide566-existing-composer-INERT-USjB51ob/one-guide566-real-duckdb-pending-producer-scoped-facts.json)
 
 
 ## Evidence567 — Current endpoint trust for reviewed V4 consumers
 
-Seventeen ordinary software cases passed on signed fictional fixtures. Selected current trust can withdraw an endpoint while preserving the historical signed review. A current trust key and the historical endpoint report map cannot serve as independent pair-review evidence. A saved trust-bound span accepts a later assessment under the same roots and refuses omitted trust before dispatching the callback. [Ordinary17 qualification](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P2-V4-current-trust-saved-span-ordinary17-closed-v576.json) · [Six-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-V4-current-trust-exact6-ordinary17-three-FF-publication-v577.json) · [Separate private fixture evidence](/tmp/Root-P2-V4-current-trust-saved-span-rebase-v574-7STPXuSw/actual-private-exact-six-trust-comparisons-and-retention-v574.json)
+Seventeen ordinary software cases passed on signed fictional fixtures. Selected current trust can withdraw an endpoint while preserving the historical signed review. A current trust key and the historical endpoint report map cannot serve as independent pair-review evidence. A saved trust-bound span accepts a later assessment under the same roots and refuses omitted trust before dispatching the callback. [Ordinary17 qualification](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P2-V4-current-trust-saved-span-ordinary17-closed-v576.json) · [Six-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-V4-current-trust-exact6-ordinary17-three-FF-publication-v577.json) · [Separate private fixture evidence](<TEMP>/Root-P2-V4-current-trust-saved-span-rebase-v574-7STPXuSw/actual-private-exact-six-trust-comparisons-and-retention-v574.json)
 
 
 ## Evidence568 — Current trust for signed physical V4 review
 
-Twenty-two ordinary software cases passed on signed fictional physical V4 fixtures. The opt-in independently pinned current registry and policy preserve the original signed review and allow a healthy successor. A revoked reviewer or mismatched registry pin blocks replay. The caller clock and registry freshness remain unauthenticated. Proof remains pending, and training and evaluation masks stay zero. [Ordinary22 qualification](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-V4-current-trust-ordinary22-closed-v581.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-V4-current-trust-exact2-ordinary22-three-FF-publication-v582.json) · [Separate private fixture evidence](/tmp/Root-P2-physical-V4-current-trust-replay-private-v579-jhhvj2f3/SEALED-current-V4-release-trust-exact-two-private.json)
+Twenty-two ordinary software cases passed on signed fictional physical V4 fixtures. The opt-in independently pinned current registry and policy preserve the original signed review and allow a healthy successor. A revoked reviewer or mismatched registry pin blocks replay. The caller clock and registry freshness remain unauthenticated. Proof remains pending, and training and evaluation masks stay zero. [Ordinary22 qualification](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-V4-current-trust-ordinary22-closed-v581.json) · [Two-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-physical-V4-current-trust-exact2-ordinary22-three-FF-publication-v582.json) · [Separate private fixture evidence](<TEMP>/Root-P2-physical-V4-current-trust-replay-private-v579-jhhvj2f3/SEALED-current-V4-release-trust-exact-two-private.json)
 
 
 ## Evidence569 — Fixed fictional interpretation for one physical FOL unit
 
-Lean 4.34.1 compiled eleven modules and reported no axiom dependencies for the thirty original declarations and four supplemental declarations. The supplemental checks established a nontrivial two-object fictional table at time zero, proved the source-definition premise, and applied the existing conditional theorem to that interpretation. Flipping one table cell refuted that same premise. The preceding build compiled and was refused because the four supplemental declarations depended on propext. The original theorem still quantifies its hypotheses. Typed proof receipt, statutory admission, and whole-project bounds remain unqualified. [Fixed fictional Native evidence](/tmp/Root-physical-V4-fixed-fictional-premise-existing-R5-v586-6jhv9t1t/actual-fixed-fictional-physical-whole-norm-R5-closed.json) · [Prior strict axiom refusal](/tmp/Root-physical-V4-fixed-fictional-premise-existing-R5-v585-js8354_9/actual-v585-axiom-policy-refusal-closed.json)
+Lean 4.34.1 compiled eleven modules and reported no axiom dependencies for the thirty original declarations and four supplemental declarations. The supplemental checks established a nontrivial two-object fictional table at time zero, proved the source-definition premise, and applied the existing conditional theorem to that interpretation. Flipping one table cell refuted that same premise. The preceding build compiled and was refused because the four supplemental declarations depended on propext. The original theorem still quantifies its hypotheses. Typed proof receipt, statutory admission, and whole-project bounds remain unqualified. [Fixed fictional Native evidence](<TEMP>/Root-physical-V4-fixed-fictional-premise-existing-R5-v586-6jhv9t1t/actual-fixed-fictional-physical-whole-norm-R5-closed.json) · [Prior strict axiom refusal](<TEMP>/Root-physical-V4-fixed-fictional-premise-existing-R5-v585-js8354_9/actual-v585-axiom-policy-refusal-closed.json)
 
 
 ## Evidence570 — UTC and SHA-256 in retained physical V4 review metadata
 
-Twenty-five ordinary software cases passed on fictional retained evidence. The existing checked-type reader validates calendar-valid UTC timestamps at seconds precision and lowercase SHA-256 strings for six additional review metadata fields. Seventeen retained cases and eight new refusal cases passed. The historical type capture is preserved. This check leaves the current clock and registry freshness unauthenticated and carries no new Native execution, typed proof receipt, or statutory admission. [Ordinary25 qualification](/tmp/P2-retained-type-review-ordinary25-v528-helpers-INERT-f65vnpjw/actual-P2-retained-type-current-review-metadata-ordinary25-closed-small-v590.json) · [Two-file publication](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-review-UTC-SHA-exact2-ordinary25-three-FF-publication-v591.json) · [Separate private fixture evidence](/tmp/P2-retained-type-review-UTC-and-SHA-private-8BxdcNWA/SEALED-P2-retained-V4-current-review-metadata-validation-exact2.json)
+Twenty-five ordinary software cases passed on fictional retained evidence. The existing checked-type reader validates calendar-valid UTC timestamps at seconds precision and lowercase SHA-256 strings for six additional review metadata fields. Seventeen retained cases and eight new refusal cases passed. The historical type capture is preserved. This check leaves the current clock and registry freshness unauthenticated and carries no new Native execution, typed proof receipt, or statutory admission. [Ordinary25 qualification](<TEMP>/P2-retained-type-review-ordinary25-v528-helpers-INERT-f65vnpjw/actual-P2-retained-type-current-review-metadata-ordinary25-closed-small-v590.json) · [Two-file publication](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-Phase2-retained-type-review-UTC-SHA-exact2-ordinary25-three-FF-publication-v591.json) · [Separate private fixture evidence](<TEMP>/P2-retained-type-review-UTC-and-SHA-private-8BxdcNWA/SEALED-P2-retained-V4-current-review-metadata-validation-exact2.json)
 
 
 ## Evidence571 — Native Lean expected-proposition and dependency checks
 
-The current Lean backend and proof protocol passed three direct fixture cases on Lean 4.34.1. Two version probes and three compilations ran. The positive proof matched its expected proposition and reported no axioms. Lean returned exit code 1 on the wrong-type control and reported that the theorem had type True where False was required. The Classical.em fixture compiled with exit code 0. The proof policy refused it because its generated obligation depended on propext, Classical.choice and Quot.sound, outside the empty approved set. Source and resource custody closed. This adds fixture evidence for the existing code and records zero pytest cases. Statutory and corpus admission remain open. [Current Native3 qualification](/tmp/Root-P1-Guide570-existing-Native3-expected-policy-v594-ichhgq4e/actual-current-Lean-Native3-expected-policy-cases-closed-v594.json) · [Separate v567 cache check](/tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-current-exact-Lean-wrapper-and-cache-native-qualification-closed-v567.json) · [Historical v39 Native3 check](/tmp/Root-current-Native3-5commands-3cases-authenticated-PASS-v39.json)
+The current Lean backend and proof protocol passed three direct fixture cases on Lean 4.34.1. Two version probes and three compilations ran. The positive proof matched its expected proposition and reported no axioms. Lean returned exit code 1 on the wrong-type control and reported that the theorem had type True where False was required. The Classical.em fixture compiled with exit code 0. The proof policy refused it because its generated obligation depended on propext, Classical.choice and Quot.sound, outside the empty approved set. Source and resource custody closed. This adds fixture evidence for the existing code and records zero pytest cases. Statutory and corpus admission remain open. [Current Native3 qualification](<TEMP>/Root-P1-Guide570-existing-Native3-expected-policy-v594-ichhgq4e/actual-current-Lean-Native3-expected-policy-cases-closed-v594.json) · [Separate v567 cache check](<TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/actual-P1-current-exact-Lean-wrapper-and-cache-native-qualification-closed-v567.json) · [Historical v39 Native3 check](<TEMP>/Root-current-Native3-5commands-3cases-authenticated-PASS-v39.json)
 
 
 ## Evidence572 — Digest-pinned current review for retained V4 handoffs
 
-The physical V4 release CLI accepts independently digest-pinned review inputs through `--current-review` and `--current-review-sha256`. The healthy fixture attaches the exact saved handoff. Revocation refuses both the closure and its attachment. Proof eligibility remains pending. A fresh Source42 read and ordinary pytest run on the reconciled candidate at cbc43a5f with Accelerate at 219ba3da passed all 33 cases across 15 functions. The run covered 22 retained coordinator cases, four retained handoff cases, and seven CLI cases. The separate private suite improved from eight passes and seven failures to 15 passes. The earlier isolated run remains historical evidence. Statutory admission, Native and model qualification, and authentication of the clock and registry freshness remain outside this evidence. [Current ordinary qualification](/tmp/Root-V4-CLI-live-main-reconcile-EsXXzUG0/actual-live-reconciled-V4-CLI-ordinary33-closed.json) · [Earlier isolated qualification](/tmp/P2-V4-CLI-ordinary33-isolated-Guide571-LzSFO07f/actual-isolated-V4-CLI-ordinary33-closed.json) · [Separate private same15](/tmp/P2-physical-V4-retained-handoff-current-trust-CLI-private-cy1j1i4x/SEALED-current-V4-CLI-current-review-retained-handoff-exact-two-private.json)
+The physical V4 release CLI accepts independently digest-pinned review inputs through `--current-review` and `--current-review-sha256`. The healthy fixture attaches the exact saved handoff. Revocation refuses both the closure and its attachment. Proof eligibility remains pending. A fresh Source42 read and ordinary pytest run on the reconciled candidate at cbc43a5f with Accelerate at 219ba3da passed all 33 cases across 15 functions. The run covered 22 retained coordinator cases, four retained handoff cases, and seven CLI cases. The separate private suite improved from eight passes and seven failures to 15 passes. The earlier isolated run remains historical evidence. Statutory admission, Native and model qualification, and authentication of the clock and registry freshness remain outside this evidence. [Current ordinary qualification](<TEMP>/Root-V4-CLI-live-main-reconcile-EsXXzUG0/actual-live-reconciled-V4-CLI-ordinary33-closed.json) · [Earlier isolated qualification](<TEMP>/P2-V4-CLI-ordinary33-isolated-Guide571-LzSFO07f/actual-isolated-V4-CLI-ordinary33-closed.json) · [Separate private same15](<TEMP>/P2-physical-V4-retained-handoff-current-trust-CLI-private-cy1j1i4x/SEALED-current-V4-CLI-current-review-retained-handoff-exact-two-private.json)
 
 
 ## Evidence573 — Lean theorem request binding and namespaced declaration checks
 
-Reconstructed Lean outcomes now enforce the same backend and theorem-proof query kind as dispatch. The published candidate at 30e1f2f8 passed 92 ordinary software cases across 19 functions, including 81 retained cases, seven backend-routing cases and four query-kind cases. Collection, execution and raw JUnit recorded the same 92 cases. A separate direct Lean 4.34.1 run made one version probe and two compilations. The root declaration `wanted` matched the expected proposition `True` and was accepted with an empty axiom report. With the same fixture source and expected proposition, `Law.wanted` had type `False → False`. Lean returned exit code 1 and the wrapper refused it. The direct run contributed zero pytest cases. Both runs closed Source and resource custody. These fixture results leave overall Phase 1 open. [Ordinary92 qualification](/tmp/Root-P1-Lean-live-ordinary92-reconcile-v596/actual-live-reconciled-P1-Lean-ordinary92-closed.json) · [Separate direct Native2 result](/tmp/Root-P1-Lean-live-ordinary92-reconcile-v596/actual-native2-output/complete-native3-direct-existing-owner-report.json) · [Code publication](/tmp/Root-P1-Lean-live-ordinary92-reconcile-v596/actual-P1-Lean-ordinary92-and-Native2-three-FF-publication.json)
+Reconstructed Lean outcomes now enforce the same backend and theorem-proof query kind as dispatch. The published candidate at 30e1f2f8 passed 92 ordinary software cases across 19 functions, including 81 retained cases, seven backend-routing cases and four query-kind cases. Collection, execution and raw JUnit recorded the same 92 cases. A separate direct Lean 4.34.1 run made one version probe and two compilations. The root declaration `wanted` matched the expected proposition `True` and was accepted with an empty axiom report. With the same fixture source and expected proposition, `Law.wanted` had type `False → False`. Lean returned exit code 1 and the wrapper refused it. The direct run contributed zero pytest cases. Both runs closed Source and resource custody. These fixture results leave overall Phase 1 open. [Ordinary92 qualification](<TEMP>/Root-P1-Lean-live-ordinary92-reconcile-v596/actual-live-reconciled-P1-Lean-ordinary92-closed.json) · [Separate direct Native2 result](<TEMP>/Root-P1-Lean-live-ordinary92-reconcile-v596/actual-native2-output/complete-native3-direct-existing-owner-report.json) · [Code publication](<TEMP>/Root-P1-Lean-live-ordinary92-reconcile-v596/actual-P1-Lean-ordinary92-and-Native2-three-FF-publication.json)
 
 
 ## Evidence574 — Checked legal proof feedback and training target binding
@@ -4327,37 +5290,59 @@ The final implementation validates embeddings on entry and hashes only the exist
 
 All 166 tests in the training module passed with normal configuration. All 427 cases in the updated workflow step passed locally, including those same 166 in order and all 48 new cases. An earlier isolated run skipped Z3 until the local environment exposed its installed package. These are fictional software controls. No new native Lean run, production weight update, legal review or corpus admission was performed.
 
-Checked legal proof feedback now binds the selected receipt to the current sample, formal obligation, interpretation and dependencies before the trainer accepts the record. The controlled cases cover substituted receipts, changed sources or selected frames, stale interpretations and nested guidance that could redirect a primary update. The published candidate at 4449d6a6 passed all 26 ordinary software cases across 13 functions. Collection, execution and raw JUnit recorded the same cases. Source and resource custody closed. The retained fictional Lean proof is reported separately as input to a private replay. These results leave the production model and statutory admission gates open. [Ordinary26 qualification](/tmp/P7-checked-feedback-revalidated-final-LadvXFyf/actual-Phase7-current-checked-proof-ordinary26-closed.json) · [Code publication](/tmp/P7-checked-feedback-revalidated-final-LadvXFyf/actual-Phase7-ordinary26-check-feedback-three-FF-publication.json)
+Checked legal proof feedback now binds the selected receipt to the current sample, formal obligation, interpretation and dependencies before the trainer accepts the record. The controlled cases cover substituted receipts, changed sources or selected frames, stale interpretations and nested guidance that could redirect a primary update. The published candidate at 4449d6a6 passed all 26 ordinary software cases across 13 functions. Collection, execution and raw JUnit recorded the same cases. Source and resource custody closed. The retained fictional Lean proof is reported separately as input to a private replay. These results leave the production model and statutory admission gates open. [Ordinary26 qualification](<TEMP>/P7-checked-feedback-revalidated-final-LadvXFyf/actual-Phase7-current-checked-proof-ordinary26-closed.json) · [Code publication](<TEMP>/P7-checked-feedback-revalidated-final-LadvXFyf/actual-Phase7-ordinary26-check-feedback-three-FF-publication.json)
 
+
+### Bind the guidance replay payload to its recorded bytes
+
+The [historical guidance loader](../../../optimizers/logic_theorem_optimizer/legal_ir_guidance_replay.py)
+computes the digest, byte count and parsed candidate from one file read.
+A corrected report loaded after a replacement needs a receipt for its own
+bytes. An inventory already loaded keeps its original bytes and identity.
+The parser bound uses the observed length. Oversized reports stay in the
+inventory with their byte counts and digests and supply no candidates.
+Two signed fictional controls reproduced the mismatched digest and the
+stale size check before the change. All 36 local replay and producer tests
+passed after the fix.
 
 ## Evidence575 — Checked Lean translations in legal proof-cache replay
 
-Legal proof-cache replay now requires the translation recorded by the checked Lean receipt to match the canonical request. Matching translations and requests without translations round-trip from disk. The suite rejects a translation present on only one side and a different translation digest. The published implementation at 4cc1311f passed all nine ordinary software cases across five functions. Collection, execution and raw JUnit agreed, and Source and resource custody closed. The tests used fictional proof receipts. [Ordinary qualification](/tmp/P1-proof-cache-translation-current-6btZZr/actual-Phase1-current-cache-translation-ordinary9-closed.json) · [Code publication](/tmp/P1-proof-cache-translation-current-6btZZr/actual-Phase1-cache-translation-ordinary9-three-FF-publication.json)
+Legal proof-cache replay now requires the translation recorded by the checked Lean receipt to match the canonical request. Matching translations and requests without translations round-trip from disk. The suite rejects a translation present on only one side and a different translation digest. The published implementation at 4cc1311f passed all nine ordinary software cases across five functions. Collection, execution and raw JUnit agreed, and Source and resource custody closed. The tests used fictional proof receipts. [Ordinary qualification](<TEMP>/P1-proof-cache-translation-current-6btZZr/actual-Phase1-current-cache-translation-ordinary9-closed.json) · [Code publication](<TEMP>/P1-proof-cache-translation-current-6btZZr/actual-Phase1-cache-translation-ordinary9-three-FF-publication.json)
 
 
 ## Evidence576 — Reviewed governing-definition cycle validation
 
-Reviewed mixed-sort V3 admission now refuses a governing definition when its defining expression contains the predicate it defines. The published candidate passed all 37 ordinary software cases across 15 functions, including direct and nested self-reference controls and all 35 existing cases. The checks used fictional review and source fixtures. The statutory pilot still requires independent interpretation and applicability review. [Ordinary qualification](/tmp/P1-proof-cache-translation-current-6btZZr/phase2-self-reference/actual-Phase2-current-V3-definition-ordinary37-closed.json) · [Code publication](/tmp/P1-proof-cache-translation-current-6btZZr/phase2-self-reference/actual-Phase2-V3-definition-ordinary37-three-FF-publication.json)
+Reviewed mixed-sort V3 admission now refuses a governing definition when its defining expression contains the predicate it defines. The published candidate passed all 37 ordinary software cases across 15 functions, including direct and nested self-reference controls and all 35 existing cases. The checks used fictional review and source fixtures. The statutory pilot still requires independent interpretation and applicability review. [Ordinary qualification](<TEMP>/P1-proof-cache-translation-current-6btZZr/phase2-self-reference/actual-Phase2-current-V3-definition-ordinary37-closed.json) · [Code publication](<TEMP>/P1-proof-cache-translation-current-6btZZr/phase2-self-reference/actual-Phase2-V3-definition-ordinary37-three-FF-publication.json)
 
 
 ## Evidence577 — Evaluation metric-cache lineage recovery
 
-Malformed or stale metric-cache lineage now takes the existing cache-miss and recomputation path. The published candidate passed all 19 ordinary software cases across 10 functions. Those cases cover the retained checks, invalid lineage fields, and recomputation through the real daemon using authored codec and cache hooks. The ordinary run used the existing offline import profile and disabled real metric-cache disk writes in the parent and worker. Source and resource custody closed. [Ordinary qualification](/tmp/P1-proof-cache-translation-current-6btZZr/phase8-metric-lineage/actual-Phase8-current-metric-lineage-ordinary19-closed.json) · [Code publication](/tmp/P1-proof-cache-translation-current-6btZZr/phase8-metric-lineage/actual-Phase8-metric-lineage-ordinary19-three-FF-publication.json)
+Malformed or stale metric-cache lineage now takes the existing cache-miss and recomputation path. The published candidate passed all 19 ordinary software cases across 10 functions. Those cases cover the retained checks, invalid lineage fields, and recomputation through the real daemon using authored codec and cache hooks. The ordinary run used the existing offline import profile and disabled real metric-cache disk writes in the parent and worker. Source and resource custody closed. [Ordinary qualification](<TEMP>/P1-proof-cache-translation-current-6btZZr/phase8-metric-lineage/actual-Phase8-current-metric-lineage-ordinary19-closed.json) · [Code publication](<TEMP>/P1-proof-cache-translation-current-6btZZr/phase8-metric-lineage/actual-Phase8-metric-lineage-ordinary19-three-FF-publication.json)
 
 
 ## Evidence578 — Typed execution bounds in new proof receipts
 
-New proof receipts now carry the typed execution bounds when the result metadata omits the bounds field. Explicit values, including partial, empty and null values, retain their existing meaning. Stored receipt identities and the default translation ceiling are preserved. All 22 ordinary software cases passed, including the 15 retained cases and seven new cases. The qualification used in-memory attestation callbacks. [Ordinary qualification](/tmp/P1-proof-cache-translation-current-6btZZr/receipt-bounds/actual-Phase7-current-receipt-bounds-ordinary22-closed.json) · [Code publication](/tmp/P1-proof-cache-translation-current-6btZZr/receipt-bounds/actual-Phase7-receipt-bounds-ordinary22-three-FF-publication.json)
+New proof receipts now carry the typed execution bounds when the result metadata omits the bounds field. Explicit values, including partial, empty and null values, retain their existing meaning. Stored receipt identities and the default translation ceiling are preserved. All 22 ordinary software cases passed, including the 15 retained cases and seven new cases. The qualification used in-memory attestation callbacks. [Ordinary qualification](<TEMP>/P1-proof-cache-translation-current-6btZZr/receipt-bounds/actual-Phase7-current-receipt-bounds-ordinary22-closed.json) · [Code publication](<TEMP>/P1-proof-cache-translation-current-6btZZr/receipt-bounds/actual-Phase7-receipt-bounds-ordinary22-three-FF-publication.json)
 
 
 ## Evidence579 — Native cache replay for a generated Lean proof
 
-The repository generator emitted identical Lean bytes after a serialized theory round trip for a fictional `True` obligation. The local Lean 4.34.1 run completed one version probe and two compilations. The bound receipt joined the selected translation digest, submitted source, and checked obligation. Reopening the on-disk cache returned the exact record, and mismatched source, profile, and obligation were rejected. Cache reuse and mismatch checks invoked zero additional Lean processes. The earlier directory identity refusal occurred before any Lean command and is retained. This evidence covers the fictional fixture and leaves statutory review pending. [Native qualification](/tmp/P1-proof-cache-translation-current-6btZZr/native-translated-cache/actual-Phase1-native-translated-proof-cache-closed.json) · [Test publication](/tmp/P1-proof-cache-translation-current-6btZZr/native-translated-cache/actual-Phase1-native-translated-cache-test-only-three-FF-publication.json)
+The repository generator emitted identical Lean bytes after a serialized theory round trip for a fictional `True` obligation. The local Lean 4.34.1 run completed one version probe and two compilations. The bound receipt joined the selected translation digest, submitted source, and checked obligation. Reopening the on-disk cache returned the exact record, and mismatched source, profile, and obligation were rejected. Cache reuse and mismatch checks invoked zero additional Lean processes. The earlier directory identity refusal occurred before any Lean command and is retained. This evidence covers the fictional fixture and leaves statutory review pending. [Native qualification](<TEMP>/P1-proof-cache-translation-current-6btZZr/native-translated-cache/actual-Phase1-native-translated-proof-cache-closed.json) · [Test publication](<TEMP>/P1-proof-cache-translation-current-6btZZr/native-translated-cache/actual-Phase1-native-translated-cache-test-only-three-FF-publication.json)
 
 
 ## Evidence580 — Persist proof cache records before indexing
 
-The cache now updates its in-memory indexes after the record write succeeds. An injected atomic replacement failure preserved the prior record on disk and in the content, profile, and source lookups. Reopening the cache preserved that view, and retrying committed the replacement while keeping the earlier record accessible by CID. All 10 ordinary cases passed. Separately, Lean 4.34.1 checked the same generated fictional True obligation with one version probe and two compilations. Reopening and checking cache reuse and mismatches invoked zero additional Lean processes. Statutory review remains pending. [Ordinary qualification](/tmp/P1-proof-cache-translation-current-6btZZr/cache-atomic-put/actual-Phase1-current-cache-atomic-put-ordinary10-closed.json) · [Native qualification](/tmp/P1-proof-cache-translation-current-6btZZr/cache-atomic-put/actual-Phase1-cache-atomic-put-native-translated-proof-cache-closed.json) · [Code publication](/tmp/P1-proof-cache-translation-current-6btZZr/cache-atomic-put/actual-Phase1-cache-atomic-put-ordinary10-and-native-three-FF-publication.json)
+The cache now updates its in-memory indexes after the record write succeeds. An injected atomic replacement failure preserved the prior record on disk and in the content, profile, and source lookups. Reopening the cache preserved that view, and retrying committed the replacement while keeping the earlier record accessible by CID. All 10 ordinary cases passed. Separately, Lean 4.34.1 checked the same generated fictional True obligation with one version probe and two compilations. Reopening and checking cache reuse and mismatches invoked zero additional Lean processes. Statutory review remains pending. [Ordinary qualification](<TEMP>/P1-proof-cache-translation-current-6btZZr/cache-atomic-put/actual-Phase1-current-cache-atomic-put-ordinary10-closed.json) · [Native qualification](<TEMP>/P1-proof-cache-translation-current-6btZZr/cache-atomic-put/actual-Phase1-cache-atomic-put-native-translated-proof-cache-closed.json) · [Code publication](<TEMP>/P1-proof-cache-translation-current-6btZZr/cache-atomic-put/actual-Phase1-cache-atomic-put-ordinary10-and-native-three-FF-publication.json)
+
+## Current evidence in historical norm adjudication
+
+The [norm content adjudicator](../legal_norm_content_adjudication_v1.py)
+replays the historical typed assessment from its retained inputs. For its
+current check, supplied evidence takes precedence for IDs shared with the
+historical responses. A corrected supporting body invalidates the current
+typed answers that still reference its earlier bytes. The historical
+assessment and signature authentication remain available for audit.
+The regression uses fictional evidence and applies no meaning decisions.
 
 ## Official V2 source-review handoff
 
@@ -4411,7 +5396,7 @@ pending. The output adds no paired parent or comparison evidence.
 
 ## Evidence581 — Reject malformed Lean JSON diagnostics
 
-The Lean adapter reports excessively nested compiler JSON as invalid. A dependency report with a list or object in the severity field now yields a structured rejection. All 99 ordinary cases passed across 24 test functions. An earlier collection attempt stopped during setup, reached no tests, and released its resources. In a separate check on fictional Lean source, Lean 4.34.1 ran one version probe and two compilations. It accepted the expected root declaration `wanted` and rejected the wrong expected type for `Law.wanted`. Signed statutory review remains pending. [Ordinary qualification](/tmp/P1-proof-cache-translation-current-6btZZr/lean-json-diagnostics/actual-live-reconciled-P1-Lean-ordinary99-closed.json) · [Native qualification](/tmp/P1-proof-cache-translation-current-6btZZr/lean-json-diagnostics/actual-Lean-JSON-diagnostics-namespaced-Native2-closed.json) · [Code publication](/tmp/P1-proof-cache-translation-current-6btZZr/lean-json-diagnostics/actual-Phase1-lean-json-diagnostics-ordinary99-and-native-three-FF-publication.json)
+The Lean adapter reports excessively nested compiler JSON as invalid. A dependency report with a list or object in the severity field now yields a structured rejection. All 99 ordinary cases passed across 24 test functions. An earlier collection attempt stopped during setup, reached no tests, and released its resources. In a separate check on fictional Lean source, Lean 4.34.1 ran one version probe and two compilations. It accepted the expected root declaration `wanted` and rejected the wrong expected type for `Law.wanted`. Signed statutory review remains pending. [Ordinary qualification](<TEMP>/P1-proof-cache-translation-current-6btZZr/lean-json-diagnostics/actual-live-reconciled-P1-Lean-ordinary99-closed.json) · [Native qualification](<TEMP>/P1-proof-cache-translation-current-6btZZr/lean-json-diagnostics/actual-Lean-JSON-diagnostics-namespaced-Native2-closed.json) · [Code publication](<TEMP>/P1-proof-cache-translation-current-6btZZr/lean-json-diagnostics/actual-Phase1-lean-json-diagnostics-ordinary99-and-native-three-FF-publication.json)
 
 
 ## Explicit local governing-definition bindings
@@ -4450,83 +5435,108 @@ The existing generic Lean validator now requires every top-level JSON record wit
 
 The current published baseline reproduced 30 false acceptances in the 159-case private cohort. The focused change passed the same 159 cases. A separate normal package run at code commit f84960f10ec8d2c193a21b7ec5daa81e4b8e5c19 passed all 159 unique ordered cases across 32 functions with zero failures, errors or skips. That cohort contains 120 retained cases and 39 new cases, including malformed records on both streams, valid records and collector compatibility. The original 130553 test bytes and 138 AST nodes remain exact.
 
-The normal run used the original pytest.ini, both repository conftests and 225 pinned Git source files under an isolated cooperative Source read lease. All source pins were checked before and after, the code and test compilation hashes matched, and write/read leases closed. This is local package software qualification with SDK_managed=false and Source42_qualification=false. No new Native Lean, SQL, model, statutory review or corpus admission result is claimed. Prior ordinary99 and namespaced Native2 retain their original epochs. Exact qualification /tmp/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/P1-Lean-diagnostic-record-shape-current-private-geNe2MoA/normal-local/actual-local-Source-Lean-diagnostic-records-159-qualified-closed.json (3738 bytes, SHA256 7e46bab17d4b836c3c99ba832458a3156e128b35aba8716b08172878622a5ffd). The private 129-pass/30-failure baseline remains retained.
+The normal run used the original pytest.ini, both repository conftests and 225 pinned Git source files under an isolated cooperative Source read lease. All source pins were checked before and after, the code and test compilation hashes matched, and write/read leases closed. This is local package software qualification with SDK_managed=false and Source42_qualification=false. No new Native Lean, SQL, model, statutory review or corpus admission result is claimed. Prior ordinary99 and namespaced Native2 retain their original epochs. Exact qualification <TEMP>/codex-all-work-github-main-reconciliation-20261123-etm066qn/Phase8-existing-native-CI-trigger-repair-private-v01/coordination-full-goal-v02/P1-Lean-diagnostic-record-shape-current-private-geNe2MoA/normal-local/actual-local-Source-Lean-diagnostic-records-159-qualified-closed.json (3738 bytes, SHA256 7e46bab17d4b836c3c99ba832458a3156e128b35aba8716b08172878622a5ffd). The private 129-pass/30-failure baseline remains retained.
 
 
 ## Evidence582 — Preserve a newer result-cache entry after a factory failure
 
-A failed artifact factory evicts the entry only if the cache still holds the exact object the factory read. A newer artifact for the same lineage survives the failure. The unchanged-entry case still evicts the failed entry. The guarded ordinary run passed all 11 cases, including nine retained and two new cases. Collection, execution and JUnit order matched. The Source lease, resources and parent process closed. This evidence covers the result-cache software behavior. [Ordinary qualification](/tmp/Root-result-cache-owned-existing-route-L4Wyme59/actual-ordinary11-qualified.json) · [Exact qualified code freeze](/tmp/Root-result-cache-owned-existing-route-L4Wyme59/source2-freeze.json)
+A failed artifact factory evicts the entry only if the cache still holds the exact object the factory read. A newer artifact for the same lineage survives the failure. The unchanged-entry case still evicts the failed entry. The guarded ordinary run passed all 11 cases, including nine retained and two new cases. Collection, execution and JUnit order matched. The Source lease, resources and parent process closed. This evidence covers the result-cache software behavior. [Ordinary qualification](<TEMP>/Root-result-cache-owned-existing-route-L4Wyme59/actual-ordinary11-qualified.json) · [Exact qualified code freeze](<TEMP>/Root-result-cache-owned-existing-route-L4Wyme59/source2-freeze.json)
 
 
 ## Evidence583 — Validate proof-cache record filenames on reload
 
-Reload checks that each validated proof record uses its content-addressed filename before it publishes the rebuilt indexes. It rejects renamed records with or without a persisted index and preserves the previously verified indexes on failure. A canonical record still reloads without a persisted index. The guarded ordinary run passed all 13 cases across eight functions, with ten retained cases and three new cases. Collection, execution and JUnit order matched. Source, resources and the parent process closed. The evidence covers software qualification for reload. [Ordinary qualification](/tmp/Root-P1-cache-reload-owned-existing-route-wK9s5mUF/ordinary13-first/actual-ordinary13-qualified.json) · [Exact qualified code freeze](/tmp/Root-P1-cache-reload-owned-existing-route-wK9s5mUF/source2-freeze.json)
+Reload checks that each validated proof record uses its content-addressed filename before it publishes the rebuilt indexes. It rejects renamed records with or without a persisted index and preserves the previously verified indexes on failure. A canonical record still reloads without a persisted index. The guarded ordinary run passed all 13 cases across eight functions, with ten retained cases and three new cases. Collection, execution and JUnit order matched. Source, resources and the parent process closed. The evidence covers software qualification for reload. [Ordinary qualification](<TEMP>/Root-P1-cache-reload-owned-existing-route-wK9s5mUF/ordinary13-first/actual-ordinary13-qualified.json) · [Exact qualified code freeze](<TEMP>/Root-P1-cache-reload-owned-existing-route-wK9s5mUF/source2-freeze.json)
 
 
 ## Evidence584 — Qualify translated proof-cache replay on the current reload implementation
 
-After the Native fixture pin was refreshed, Lean 4.34.1 ran one version probe and two successful compiles for the same generator-emitted fictional `True` obligation. The emitted source, receipt, content-addressed record and disk index matched. The cache reopened and reused the exact record. Changes to the artifact or proof context were refused without another Native process. The guarded Source leases, resources and parent process closed. The earlier ordinary suite passed 13 software cases across eight functions. The Native run earned zero pytest cases and covers the fictional proof-cache fixture. [Native qualification](/tmp/P1-Guide583-existing-Native2-prepared-INERT-iDXkyN/actual-Guide583-translated-proof-cache-Native2-closed.json) · [Published fixture pin](/tmp/Root-P1-Guide583-Native2-exact-current-owXwGME8/actual-code-publication-joined-to-Guide584-evidence.json) · [Ordinary software qualification](/tmp/Root-P1-cache-reload-owned-existing-route-wK9s5mUF/ordinary13-first/actual-ordinary13-qualified.json)
+After the Native fixture pin was refreshed, Lean 4.34.1 ran one version probe and two successful compiles for the same generator-emitted fictional `True` obligation. The emitted source, receipt, content-addressed record and disk index matched. The cache reopened and reused the exact record. Changes to the artifact or proof context were refused without another Native process. The guarded Source leases, resources and parent process closed. The earlier ordinary suite passed 13 software cases across eight functions. The Native run earned zero pytest cases and covers the fictional proof-cache fixture. [Native qualification](<TEMP>/P1-Guide583-existing-Native2-prepared-INERT-iDXkyN/actual-Guide583-translated-proof-cache-Native2-closed.json) · [Published fixture pin](<TEMP>/Root-P1-Guide583-Native2-exact-current-owXwGME8/actual-code-publication-joined-to-Guide584-evidence.json) · [Ordinary software qualification](<TEMP>/Root-P1-cache-reload-owned-existing-route-wK9s5mUF/ordinary13-first/actual-ordinary13-qualified.json)
 
 
 ## Evidence585 — Qualify the merged V4 release tests and current Lean policy
 
-The published merge passed 234 managed software cases in the 62-case V4 release, 159-case Lean diagnostics and 13-case proof-cache groups. Collection, run and JUnit agreed, and Source and resource custody closed. A separate Lean 4.34.1 run on Guide584 accepted the positive fictional proposition, rejected the wrong type at compilation, and rejected the unapproved dependency under policy. It ran two version probes and three compiles and earned zero pytest cases. The retained R5 run used a signed fictional fixture on local commit d2ddb5fc. Its whole-project and paired-cache output belongs to that earlier run. [Managed software qualification](/tmp/Root-P2-existing-owner-Guide584-reconciliation-hxm7h07u/actual-managed-composed234-qualified.json) · [Published merge](/tmp/Root-P2-existing-owner-Guide584-reconciliation-hxm7h07u/guides-preparation-INERT/code-only-actual-parent-pins/actual-P2-managed234-code-normal-FF-publication.json) · [Native3 qualification](/tmp/Root-P1-Guide584-generic-Native3-N3iAXWzm/actual-current-Guide584-generic-Native3-expected-policy-qualification-closed.json) · [Historical R5 qualification](/tmp/Root-P2-whole-component-managed-R5-n8Fkdm2q/R5-first/Root-current-R5-detached-verifier-terminal.json)
+The published merge passed 234 managed software cases in the 62-case V4 release, 159-case Lean diagnostics and 13-case proof-cache groups. Collection, run and JUnit agreed, and Source and resource custody closed. A separate Lean 4.34.1 run on Guide584 accepted the positive fictional proposition, rejected the wrong type at compilation, and rejected the unapproved dependency under policy. It ran two version probes and three compiles and earned zero pytest cases. The retained R5 run used a signed fictional fixture on local commit d2ddb5fc. Its whole-project and paired-cache output belongs to that earlier run. [Managed software qualification](<TEMP>/Root-P2-existing-owner-Guide584-reconciliation-hxm7h07u/actual-managed-composed234-qualified.json) · [Published merge](<TEMP>/Root-P2-existing-owner-Guide584-reconciliation-hxm7h07u/guides-preparation-INERT/code-only-actual-parent-pins/actual-P2-managed234-code-normal-FF-publication.json) · [Native3 qualification](<TEMP>/Root-P1-Guide584-generic-Native3-N3iAXWzm/actual-current-Guide584-generic-Native3-expected-policy-qualification-closed.json) · [Historical R5 qualification](<TEMP>/Root-P2-whole-component-managed-R5-n8Fkdm2q/R5-first/Root-current-R5-detached-verifier-terminal.json)
 
 
 ## Evidence586 — Check Lean declaration selection and saved provider observations
 
-On Guide 585 source, Lean 4.34.1 accepted the root declaration `wanted` and rejected `Law.wanted` for the expected type mismatch. The run used one version probe and two compilations. The detached verifier checked both cases, unchanged Source metadata and complete cleanup. The run earned zero pytest cases. [Namespaced Native2 qualification](/tmp/Root-P1-Guide585-namespaced-Native2-Source4-vydep2ma/actual-current-Guide585-namespaced-Native2-qualification-closed.json)
+On Guide 585 source, Lean 4.34.1 accepted the root declaration `wanted` and rejected `Law.wanted` for the expected type mismatch. The run used one version probe and two compilations. The detached verifier checked both cases, unchanged Source metadata and complete cleanup. The run earned zero pytest cases. [Namespaced Native2 qualification](<TEMP>/Root-P1-Guide585-namespaced-Native2-Source4-vydep2ma/actual-current-Guide585-namespaced-Native2-qualification-closed.json)
 
-The published supervisor merge saves exact provider-turn observations in a durable continuation checkpoint, retaining refusal evidence and spent attempts. Its current-base cooperative Source read closed after 95 owning tests and 171 subtests passed. The tests exercised saved observations without a live provider or worker operation. [Current-base checkpoint tests](/tmp/git-renewed-all-work-20261127-17pd2xkd/current-base-test-result.json) · [Published recovery merge](/tmp/git-renewed-all-work-20261127-17pd2xkd/actual-datasets-publication.json)
+The published supervisor merge saves exact provider-turn observations in a durable continuation checkpoint, retaining refusal evidence and spent attempts. Its current-base cooperative Source read closed after 95 owning tests and 171 subtests passed. The tests exercised saved observations without a live provider or worker operation. [Current-base checkpoint tests](<TEMP>/git-renewed-all-work-20261127-17pd2xkd/current-base-test-result.json) · [Published recovery merge](<TEMP>/git-renewed-all-work-20261127-17pd2xkd/actual-datasets-publication.json)
 
 
 ## Evidence587 — Qualify counterexample scoring and proof-cache exports
 
-The benchmark scorer keeps each reported typed assignment paired with its recorded obligation outcome. Incomplete observations cannot earn counterexample credit. The software suite passed 37 cases across 13 functions. [Scorer qualification](/tmp/Root-Guide586-P8-scenario-pairs-wcYkZiTQ/ordinary37-actual-v02/actual-Guide586-P8-scenario-pairs-ordinary37-qualified-closed.json)
+The benchmark scorer keeps each reported typed assignment paired with its recorded obligation outcome. Incomplete observations cannot earn counterexample credit. The software suite passed 37 cases across 13 functions. [Scorer qualification](<TEMP>/Root-Guide586-P8-scenario-pairs-wcYkZiTQ/ordinary37-actual-v02/actual-Guide586-P8-scenario-pairs-ordinary37-qualified-closed.json)
 
-The proof-cache exporter snapshots the indexes under the cache lock and derives the returned record count from the payload written to disk. The software suite passed 18 cases across 13 functions, including the concurrent-clear regression and four fixture-loader checks. The fixture digest matches the revised cache test file. [Cache qualification](/tmp/Root-Guide586-P1-proof-cache-export-candidate-pg7y4gul/ordinary18-actual/actual-current-P1-proof-cache-export-and-fixture-loader-ordinary18-qualified-closed.json)
+The proof-cache exporter snapshots the indexes under the cache lock and derives the returned record count from the payload written to disk. The software suite passed 18 cases across 13 functions, including the concurrent-clear regression and four fixture-loader checks. The fixture digest matches the revised cache test file. [Cache qualification](<TEMP>/Root-Guide586-P1-proof-cache-export-candidate-pg7y4gul/ordinary18-actual/actual-current-P1-proof-cache-export-and-fixture-loader-ordinary18-qualified-closed.json)
 
-Both runs closed their Source leases and released their resources. The evidence covers software fixtures and reported observations. Both changes were published through normal fast-forwards with their parent submodule pins. [Publication receipts](/tmp/Root-Guide586-P1-proof-cache-export-candidate-pg7y4gul/publication-code-only-v01/actual-P8-then-P1-code-only-publications-closed-small-v01.json)
+Both runs closed their Source leases and released their resources. The evidence covers software fixtures and reported observations. Both changes were published through normal fast-forwards with their parent submodule pins. [Publication receipts](<TEMP>/Root-Guide586-P1-proof-cache-export-candidate-pg7y4gul/publication-code-only-v01/actual-P8-then-P1-code-only-publications-closed-small-v01.json)
 
 
 ## Evidence588 — Verify US Code publication and viewer evidence
 
-The staging writer checks protected legacy files before writing candidate artifacts. The local coordinator verifies staged bytes and publishes each artifact and receipt atomically without replacement. The explicit viewer canary checks five pinned metadata files and every declared default Parquet member at the selected immutable revision. Datasets commit `be6cab89068d12ae80c744fb42dbe4d69d79a7ba` passed 269 offline software cases and was published through normal fast-forwards with its parent pins. [Qualification](/tmp/LIR21-Guide587-code-only-parent-pins/actual-current-exact-candidate-269-offline-tests.json) · [Code publication](/tmp/LIR21-Guide587-code-only-parent-pins/actual-LIR21-code-only-normal-FF-publication.json)
+The local receipt seal now checks the previously hashed file
+generations before linking the receipt and after syncing its directory.
+Five local cases reproduced earlier false confirmations caused by an
+in-place rewrite, a containing-directory replacement, or movement of
+the release root. The coordinator now refuses those seals, preserves
+the referenced files, and removes and syncs its own receipt on late
+failure. A later consumer still needs to independently verify the
+referenced bytes. The seal also fixes the caller's bounded selection
+before verification begins. A later edit to a selector or removal of
+a list entry cannot change the sealed population. If an ownership
+check fails during rollback, the original failure stays visible and
+the cleanup error is recorded alongside it.
 
-The opt-in V4 coordinator check binds the independently verified original-owner receipt to the exact reproduced law package and selected revision. A separate suite on Datasets commit `f345754ddc0927cfb07306c744099a74de73deaa` passed 26 offline cases using a modeled readback verifier. This change was also published through normal fast-forwards with its parent pins. [Qualification](/tmp/LIR21-law-viewer-join-code-only-parent-pins/actual-current-exact-law-viewer-join-26-offline-tests.json) · [Code publication](/tmp/LIR21-law-viewer-join-code-only-parent-pins/actual-LIR21-law-viewer-join-code-only-normal-FF-publication.json)
+The artifact writer checks that the named release root and resolved
+artifact directory still match the held directories before linking and
+after directory sync. A directory move refuses publication and rolls
+back the writer's own entries. The replacement directory is preserved,
+and a later retry can publish at the intended path.
 
-The bounded metadata observation of public Hub revision `5700d4d428fe014148fcfd5bcd9ba3dd48a501c5` found the default `publicus-ir-graphrag/v2`, no explicit wire profile and no `publicus-ir-graphrag-v2` alias in Dataset Infos. The strict viewer receipt and coherent release selection remain pending. LIR-21 remains proposed. [Metadata observation](/tmp/LIR21-existing-public-Hub-metadata-only-pdtph5bs/actual-LIR21-public-Hub-wire-input-audit.json)
+The staging writer checks protected legacy files before writing candidate artifacts. The local coordinator verifies staged bytes and publishes each artifact and receipt atomically without replacement. The explicit viewer canary checks five pinned metadata files and every declared default Parquet member at the selected immutable revision. Datasets commit `be6cab89068d12ae80c744fb42dbe4d69d79a7ba` passed 269 offline software cases and was published through normal fast-forwards with its parent pins. [Qualification](<TEMP>/LIR21-Guide587-code-only-parent-pins/actual-current-exact-candidate-269-offline-tests.json) · [Code publication](<TEMP>/LIR21-Guide587-code-only-parent-pins/actual-LIR21-code-only-normal-FF-publication.json)
 
-The publication seal matches the exact ordered mutations and validates the approval against an independently held decision digest. The IR publisher requires a commit-bound inventory and pinned Hub-client payload reads to report live verification. The catalog verifier accommodates the current evidence size under its own bounded read. The combined offline suite passed 148 cases, including 63 seal and handoff, 28 IR publication and packaging, and 57 catalog cases. The tracked catalog checker also passed. The live release selection remains pending. [Combined qualification](/tmp/LIR21-publication-seal-scope-CFw4Eb1j/actual-LIR21-cutover-readback-and-catalog-148-offline-tests.json)
+The opt-in V4 coordinator check binds the independently verified original-owner receipt to the exact reproduced law package and selected revision. A separate suite on Datasets commit `f345754ddc0927cfb07306c744099a74de73deaa` passed 26 offline cases using a modeled readback verifier. This change was also published through normal fast-forwards with its parent pins. [Qualification](<TEMP>/LIR21-law-viewer-join-code-only-parent-pins/actual-current-exact-law-viewer-join-26-offline-tests.json) · [Code publication](<TEMP>/LIR21-law-viewer-join-code-only-parent-pins/actual-LIR21-law-viewer-join-code-only-normal-FF-publication.json)
 
+The bounded metadata observation of public Hub revision `5700d4d428fe014148fcfd5bcd9ba3dd48a501c5` found the default `publicus-ir-graphrag/v2`, no explicit wire profile and no `publicus-ir-graphrag-v2` alias in Dataset Infos. The strict viewer receipt and coherent release selection remain pending. LIR-21 remains proposed. [Metadata observation](<TEMP>/LIR21-existing-public-Hub-metadata-only-pdtph5bs/actual-LIR21-public-Hub-wire-input-audit.json)
+
+The publication seal matches the exact ordered mutations and validates the approval against an independently held decision digest. The IR publisher requires a commit-bound inventory and pinned Hub-client payload reads to report live verification. The catalog verifier accommodates the current evidence size under its own bounded read. The combined offline suite passed 148 cases, including 63 seal and handoff, 28 IR publication and packaging, and 57 catalog cases. The tracked catalog checker also passed. The live release selection remains pending. [Combined qualification](<TEMP>/LIR21-publication-seal-scope-CFw4Eb1j/actual-LIR21-cutover-readback-and-catalog-148-offline-tests.json)
+
+
+The shared publisher requires an observed commit SHA for every path in
+the post-publication inventory. If a path lacks that observation, the
+blocked receipt retains the returned commit and the publisher stops before
+pinned redownload. Local publisher and IR fixtures exercise this check and
+the successful exact-commit path.
 
 ## Evidence589 — Guard local artifacts and coherent release selection
 
-The local coordinator verifies that each referenced file is regular and matches its recorded size and digest before sealing. It opens nested directories relative to the release root and rejects linked parents. Before reporting local publication success, it checks that the final entry has the identity of the file it staged and verified. The existing 1,000,000-byte artifact ceiling remains in effect. The exact candidate commit `56cf8eab1dcef6fc16b24ade61909a6015df9b7e` passed 40 offline cases. Three previously failing cases exercised oversized replacement and linked parents on artifact writing and receipt sealing. Two further baseline failures exercised final-entry replacement on the artifact and receipt paths. [Qualification and prior failures](/tmp/LIR21-local-release-artifact-fence-Gmi8WC8e/actual-current-local-artifact-fence-qualified-40.json)
+The local coordinator verifies that each referenced file is regular and matches its recorded size and digest before sealing. It opens nested directories relative to the release root and rejects linked parents. Before reporting local publication success, it checks that the final entry has the identity of the file it staged and verified. The existing 1,000,000-byte artifact ceiling remains in effect. The exact candidate commit `56cf8eab1dcef6fc16b24ade61909a6015df9b7e` passed 40 offline cases. Three previously failing cases exercised oversized replacement and linked parents on artifact writing and receipt sealing. Two further baseline failures exercised final-entry replacement on the artifact and receipt paths. [Qualification and prior failures](<TEMP>/LIR21-local-release-artifact-fence-Gmi8WC8e/actual-current-local-artifact-fence-qualified-40.json)
 
-The generic publisher prepares runtime pointers only after original pinned readback through its configured Hub client. The readback must cover the same repository, approved plan, commit, ordered file paths, and byte count. Patent and Abby pointer rehearsals remain marked as non-runtime. The selected compatibility suite passed 143 offline cases, including nine earlier false-acceptance cases. Eight cases were outside this run due to State Law import dependencies or legacy Abby fixture and script requirements. [Pointer qualification](/tmp/LIR21-pointer-readback-provenance-lepd1z2e/actual-isolated-pointer-provenance-software-qualified.json)
+The generic publisher prepares runtime pointers only after original pinned readback through its configured Hub client. The readback must cover the same repository, approved plan, commit, ordered file paths, and byte count. Patent and Abby pointer rehearsals remain marked as non-runtime. The selected compatibility suite passed 143 offline cases, including nine earlier false-acceptance cases. Eight cases were outside this run due to State Law import dependencies or legacy Abby fixture and script requirements. [Pointer qualification](<TEMP>/LIR21-pointer-readback-provenance-lepd1z2e/actual-isolated-pointer-provenance-software-qualified.json)
 
-The six separate State Law controls then passed with their tracked fixture and import files present. The pointer work has 149 passing offline cases across both runs. Two Abby checks remain unqualified because their expected assets are absent. [Additional State Law qualification](/tmp/LIR21-pointer-readback-provenance-lepd1z2e/actual-isolated-pointer-provenance-149-two-disjoint-offline-cohorts.json)
+The six separate State Law controls then passed with their tracked fixture and import files present. The pointer work has 149 passing offline cases across both runs. Two Abby checks remain unqualified because their expected assets are absent. [Additional State Law qualification](<TEMP>/LIR21-pointer-readback-provenance-lepd1z2e/actual-isolated-pointer-provenance-149-two-disjoint-offline-cohorts.json)
 
 Live Hub release selection, immutable remote readback, and independent statutory review remain pending. LIR-21 remains proposed.
 
 
 ## Evidence590 — Preserve interrupted IR publications
 
-Both previously unqualified Abby compatibility checks passed offline on Datasets `5554a3c1b15a6839e0ebc844cdd51deee8a69b23` using the exact CLI and legacy manifest from retained `211-AI` commit `d2af9e4dcf7a4473187ace7dcc76f1e4134716f6`. The checks cover CLI source discoverability and descriptor-only dry-run planning. The 13 physical payloads were absent, and the recovered CLI was inspected as source text. [Abby qualification](/tmp/LIR21-abby-retained-compat-VGbHG4L7/actual-retained-abby-two-offline-qualification.json)
+Both previously unqualified Abby compatibility checks passed offline on Datasets `5554a3c1b15a6839e0ebc844cdd51deee8a69b23` using the exact CLI and legacy manifest from retained `211-AI` commit `d2af9e4dcf7a4473187ace7dcc76f1e4134716f6`. The checks cover CLI source discoverability and descriptor-only dry-run planning. The 13 physical payloads were absent, and the recovered CLI was inspected as source text. [Abby qualification](<TEMP>/LIR21-abby-retained-compat-VGbHG4L7/actual-retained-abby-two-offline-qualification.json)
 
-The retained LIR-2102 local54 acceptance and independent post-installation review record the earlier local candidate. The independent review covered 57 installed files comprising 54 sealed candidate payloads, the coordinator receipt, and two separate unsealed custody records. It verified the original 55-file population including the coordinator and recorded coordinator body digest `903c12c8c51a5531ee0f1ed0655026f44f938ccc82a20a92ae386278f05e686b`. These are retained results from the earlier materialization. [Local54 acceptance](/tmp/legal-ir-current-local54-ir33-docs-20261107-v01/evidence/local54_acceptance.json) · [Independent installation review](/tmp/legal-ir-LIR2102-canonical-candidate-postinstallation-independent-review-20261107-v01.json)
+The retained LIR-2102 local54 acceptance and independent post-installation review record the earlier local candidate. The independent review covered 57 installed files comprising 54 sealed candidate payloads, the coordinator receipt, and two separate unsealed custody records. It verified the original 55-file population including the coordinator and recorded coordinator body digest `903c12c8c51a5531ee0f1ed0655026f44f938ccc82a20a92ae386278f05e686b`. These are retained results from the earlier materialization. [Local54 acceptance](<TEMP>/legal-ir-current-local54-ir33-docs-20261107-v01/evidence/local54_acceptance.json) · [Independent installation review](<TEMP>/legal-ir-LIR2102-canonical-candidate-postinstallation-independent-review-20261107-v01.json)
 
-After an immutable Hub commit returns, the IR publisher records the revision before beginning readback when a writable receipt path is supplied. Readback failure retains the commit and a blocked receipt without another upload. A process interruption during readback leaves the initial checkpoint in place. The software suite passed 33 offline cases, including four previously failing recovery controls. [IR recovery qualification](/tmp/LIR21-IR-post-commit-recovery-4r9DSY3n/actual-current-ir-post-commit-recovery-qualified-33.json)
+After an immutable Hub commit returns, the IR publisher records the revision before beginning readback when a writable receipt path is supplied. Readback failure retains the commit and a blocked receipt without another upload. A process interruption during readback leaves the initial checkpoint in place. The software suite passed 33 offline cases, including four previously failing recovery controls. [IR recovery qualification](<TEMP>/LIR21-IR-post-commit-recovery-4r9DSY3n/actual-current-ir-post-commit-recovery-qualified-33.json)
 
 Live Hub release selection, immutable remote readback, and independent statutory review remain pending. LIR-21 remains proposed.
 
 
 ## Evidence591 — Carry signed source replay into reviewed evaluation
 
-The Phase 2 path carries the signed source-history replay into mixed-sort V3 preparation and the existing opt-in reviewed consumer and heldout evaluator. Fictional review prepares zero training and evaluation-gold masks. Producer arguments contain the selected source text and permitted context, while source-history replay inputs remain at the admission gates. Three composed tests verified the training callback, held-out evaluation, and refusal after a source-pin change. A source-owner test caught a mislabeled report schema. After correction, six focused cases passed, preserving the 25 prior legacy results. The retained consumer and evaluator cohorts passed 180 and 44 offline tests. The evaluator cohort uses controlled review fixtures. [Composed qualification](/tmp/P2-current-V3-bound-source-consumer-UaMcnurb/actual-current-mixed-source-consumer-evaluator-composed-qualified-v02.json) · [Source owner](/tmp/P2-bound-current-mixed-V3-source-owner-1vKv8Jv2/actual-current-bound-V3-source-owner-qualified-six.json) · [Evaluator](/tmp/Phase2-evaluator-bound-component-dQrRYuZZ/actual-current-phase2-evaluator-bound-component-qualified-44.json)
+The Phase 2 path carries the signed source-history replay into mixed-sort V3 preparation and the existing opt-in reviewed consumer and heldout evaluator. Fictional review prepares zero training and evaluation-gold masks. Producer arguments contain the selected source text and permitted context, while source-history replay inputs remain at the admission gates. Three composed tests verified the training callback, held-out evaluation, and refusal after a source-pin change. A source-owner test caught a mislabeled report schema. After correction, six focused cases passed, preserving the 25 prior legacy results. The retained consumer and evaluator cohorts passed 180 and 44 offline tests. The evaluator cohort uses controlled review fixtures. [Composed qualification](<TEMP>/P2-current-V3-bound-source-consumer-UaMcnurb/actual-current-mixed-source-consumer-evaluator-composed-qualified-v02.json) · [Source owner](<TEMP>/P2-bound-current-mixed-V3-source-owner-1vKv8Jv2/actual-current-bound-V3-source-owner-qualified-six.json) · [Evaluator](<TEMP>/Phase2-evaluator-bound-component-dQrRYuZZ/actual-current-phase2-evaluator-bound-component-qualified-44.json)
 
-The Title 10 pilot for §§ 101, 7213, and 7214 still awaits independent legal and formal review for the exact selected subject and current trust. [Review input requirements](/tmp/P2-current-reviewed-pilot-existing-API-input-requirements-v05.json)
+The Title 10 pilot for §§ 101, 7213, and 7214 still awaits independent legal and formal review for the exact selected subject and current trust. [Review input requirements](<TEMP>/P2-current-reviewed-pilot-existing-API-input-requirements-v05.json)
 
 GitHub Actions run 46067186611 at Datasets commit `487e0c27a4574cf14b1e3d4624893b4ce9245c1b` ended with all 18 jobs failing before any step ran. GitHub reported an account billing lock for the observed hosted Native job 140735356040. The run provides zero native execution evidence. [GitHub Actions job](https://github.com/endomorphosis/ipfs_datasets_py/actions/runs/46067186611/job/140735356040)
 
@@ -4535,7 +5545,7 @@ GitHub Actions run 46067186611 at Datasets commit `487e0c27a4574cf14b1e3d4624893
 
 The Phase 2 V5 stage preserves signed source-history replay in a separate registry artifact. The decoder checks the independently supplied current component replay against the staged commitment and retains the bound identity in its receipt. The source and target token wires keep their existing fields.
 
-The signed stage-to-decoder cohort passed 1 offline cases. The tests cover exact transported bytes and complete target round trips, and they check that the V4 reader, missing current bindings, and a changed report commitment refuse before tokenization. The successor stage also rejected a resealed historical transport with a corrupt commitment before writing artifacts. The separate legacy mixed V4 cohort passed 25 offline cases. [Software qualification](/tmp/P2-V5-historical-source-custody-mbnF3nY4/actual-stage-decoder-software-qualification.json)
+The signed stage-to-decoder cohort passed 1 offline cases. The tests cover exact transported bytes and complete target round trips, and they check that the V4 reader, missing current bindings, and a changed report commitment refuse before tokenization. The successor stage also rejected a resealed historical transport with a corrupt commitment before writing artifacts. The separate legacy mixed V4 cohort passed 25 offline cases. [Software qualification](<TEMP>/P2-V5-historical-source-custody-mbnF3nY4/actual-stage-decoder-software-qualification.json)
 
 The signed fictional fixture carries a training mask of zero. The qualification covers training-input preparation and tokenizer transport. Independent statutory and formal review for Title 10 §§ 101, 7213, and 7214 remains pending.
 
@@ -4544,7 +5554,7 @@ The signed fictional fixture carries a training mask of zero. The qualification 
 
 An explicit V5 job binds the stage and an independently pinned current source-history provider. The worker checks both commitments before checkpoint inspection, restoration, and updates. Its distinct checkpoint schema resumes an exact training binding for the same stage. The built-in local loader checks the V5 job, source binding, and paired checkpoint before restoration.
 
-The signed fictional worker cohort passed 1 offline case. The job-file route reached backend record validation with complete source and target records. A provider change then stopped the job before checkpoint inspection or restoration. The separate 17-case cohort covered exact-resume envelope checks, loader refusals before model import, and retained V10 compatibility. [Software qualification](/tmp/P2-source-bound-reviewed-worker-v5-8CFcjNNd/actual-v5-worker-software-qualification.json)
+The signed fictional worker cohort passed 1 offline case. The job-file route reached backend record validation with complete source and target records. A provider change then stopped the job before checkpoint inspection or restoration. The separate 17-case cohort covered exact-resume envelope checks, loader refusals before model import, and retained V10 compatibility. [Software qualification](<TEMP>/P2-source-bound-reviewed-worker-v5-8CFcjNNd/actual-v5-worker-software-qualification.json)
 
 The signed fictional fixture retains a zero training mask. Production fitting, independent statutory and formal review for Title 10 §§ 101, 7213, and 7214, and corpus admission remain pending.
 
@@ -4553,7 +5563,7 @@ The signed fictional fixture retains a zero training mask. Production fitting, i
 
 A signed fictional case passed through the built-in V5 loader with a tiny offline CPU T5 decoder. The test prepared a V5 job for the selected stage and constructed its exact-resume envelope around a pristine fixture pair. The loader restored the matching model and optimizer pair at step zero, restored CPU RNG state, and retained the original artifacts byte for byte. The staged and current source commitments matched, with zero fitting or downloads.
 
-A separate signed case prepared a complete target that exceeded the fixture model's sequence capacity. The loader rejected it before checkpoint inspection or restore. The exact-resume test also verified that checkpoint parent comparisons reject substitutions between JSON booleans and numbers. The existing V3 encoder-decoder and causal-language-model paired-restore cases also passed. [Paired restore and guard qualification](/tmp/P2-V5-signed-paired-restore-ttSxMhAt/actual-v5-paired-restore-software-qualification.json)
+A separate signed case prepared a complete target that exceeded the fixture model's sequence capacity. The loader rejected it before checkpoint inspection or restore. The exact-resume test also verified that checkpoint parent comparisons reject substitutions between JSON booleans and numbers. The existing V3 encoder-decoder and causal-language-model paired-restore cases also passed. [Paired restore and guard qualification](<TEMP>/P2-V5-signed-paired-restore-ttSxMhAt/actual-v5-paired-restore-software-qualification.json)
 
 Production fitting, independent statutory and formal review for Title 10 §§ 101, 7213, and 7214, and corpus admission remain pending.
 
@@ -4562,7 +5572,7 @@ Production fitting, independent statutory and formal review for Title 10 §§ 10
 
 A signed fictional three-record fixture exercised the public V5 training-job file entry point with the analytic backend. An uninterrupted two-batch reference supplied the exact step-one model and optimizer pair. The worker restored that pair, consumed the one remaining record, and advanced from step one to step two. The exported model and optimizer matched the uninterrupted reference byte for byte.
 
-The test checked checkpoint lineage, original pair bytes, and repeated checks of current admission and signed source bindings. The fixture retained its zero training mask. [Exact V5 worker resume qualification](/tmp/P2-V5-public-worker-signed-resume-viJC7fdB/actual-v5-exact-signed-resume-qualification.json)
+The test checked checkpoint lineage, original pair bytes, and repeated checks of current admission and signed source bindings. The fixture retained its zero training mask. [Exact V5 worker resume qualification](<TEMP>/P2-V5-public-worker-signed-resume-viJC7fdB/actual-v5-exact-signed-resume-qualification.json)
 
 Production fitting, independent statutory and formal review for Title 10 §§ 101, 7213, and 7214, and corpus admission remain pending.
 
@@ -4571,7 +5581,7 @@ Production fitting, independent statutory and formal review for Title 10 §§ 10
 
 The V4 candidate graph replays the current signed source binding alongside complete V3 meaning admission. The V4 mixed-preservation preparation validates the graph again and carries the binding identity and input digest into its manifest and project bindings. The signed fictional case retained all three units across both child families, their child files, and 15 proposed preservation obligations. Its controls checked refusal by the legacy entry point and refusal after an independent pin change.
 
-Nine selected offline cases passed. The retained cases cover both V3 consumer entry points, the V2 source attachment, V3 preservation, and the evaluator's three source-replay gates. [Graph and preservation software qualification](/tmp/P2-bound-mixed-preservation-qual-flat-pehFm7lN/actual-source-bound-graph-preservation-qualification.json)
+Nine selected offline cases passed. The retained cases cover both V3 consumer entry points, the V2 source attachment, V3 preservation, and the evaluator's three source-replay gates. [Graph and preservation software qualification](<TEMP>/P2-bound-mixed-preservation-qual-flat-pehFm7lN/actual-source-bound-graph-preservation-qualification.json)
 
 Native build, independent statutory and formal review for Title 10 §§ 101, 7213, and 7214, corpus admission, and release remain pending.
 
@@ -4580,7 +5590,7 @@ Native build, independent statutory and formal review for Title 10 §§ 101, 721
 
 The V2 realization preparation replays the V4 source-bound graph and preservation inputs. It retains the bound identity, input digest, upstream units, and 15 preservation obligations. The signed fictional project contains 10 modules and 30 proposed obligations, including four application obligations across two distinct uses. Each whole-norm equivalence remains conditional on its independently denoted source-definition premise.
 
-Four selected offline cases passed. They cover the new source-bound realization, both existing V1 whole-norm parametrizations, and retained V4 preservation. The new case also checks the exact independent source pin and refusal by the legacy entry point. [Definition realization software qualification](/tmp/P2-source-bound-definition-realization-kyykelBy/actual-source-bound-definition-realization-qualification.json)
+Four selected offline cases passed. They cover the new source-bound realization, both existing V1 whole-norm parametrizations, and retained V4 preservation. The new case also checks the exact independent source pin and refusal by the legacy entry point. [Definition realization software qualification](<TEMP>/P2-source-bound-definition-realization-kyykelBy/actual-source-bound-definition-realization-qualification.json)
 
 Native build, independent statutory and formal review for Title 10 §§ 101, 7213, and 7214, corpus admission, and release remain pending.
 
@@ -4589,553 +5599,647 @@ Native build, independent statutory and formal review for Title 10 §§ 101, 721
 
 The source-bound V2 Native entry points replay the V4 preservation project and carry its exact bound component identity and independent input digest into the build, detached receipt, and guarded original-handle route. The signed fictional project keeps both definition uses, 10 modules, and 30 proposed conditional obligations. Existing nonphysical and physical entry points continue to require their own profiles.
 
-Five new preflight and refusal cases, 11 existing cases, and one authored-packet replay case passed. The packet check reopened the complete current preparation and refused a resealed receipt with a different source-history digest. The original managed attempt stopped before dispatch because the older launcher expected a 250 GB ledger and the current ledger records 280 GB. The existing validation owner now supports a SHA-pinned request that names the approved persisted cap. The default remains 250 GB and the live cap and scheduler policy were unchanged. The 38-case validation-resource cohort and 13 existing capacity and refusal cases passed. An earlier installed run compiled the project and reached the validation deadline during the longer replay test. The revised installed case uses the independent detached replay already performed by the original-handle loader. One managed Lean 4.34.1 case passed. It checked all 30 conditional obligations across 10 modules and verified detached replay through original-handle readback. Statutory review, corpus eligibility, and release remain pending. [Qualification and the retained admission refusals](/tmp/P2-source-bound-native-owner-jkxv16fd/actual-source-bound-native-realization-qualification.json)
+Five new preflight and refusal cases, 11 existing cases, and one authored-packet replay case passed. The packet check reopened the complete current preparation and refused a resealed receipt with a different source-history digest. The original managed attempt stopped before dispatch because the older launcher expected a 250 GB ledger and the current ledger records 280 GB. The existing validation owner now supports a SHA-pinned request that names the approved persisted cap. The default remains 250 GB and the live cap and scheduler policy were unchanged. The 38-case validation-resource cohort and 13 existing capacity and refusal cases passed. An earlier installed run compiled the project and reached the validation deadline during the longer replay test. The revised installed case uses the independent detached replay already performed by the original-handle loader. One managed Lean 4.34.1 case passed. It checked all 30 conditional obligations across 10 modules and verified detached replay through original-handle readback. Statutory review, corpus eligibility, and release remain pending. [Qualification and the retained admission refusals](<TEMP>/P2-source-bound-native-owner-jkxv16fd/actual-source-bound-native-realization-qualification.json)
 
 
 ## Evidence599 — Observe a source-bound component in the release coordinator
 
 The existing coordinator joins current review and dependency observations to an original source-bound Lean handle. The signed fictional case verifies complete source history, all 10 compiled modules, and 30 conditional obligations with empty axiom reports. Each compiled artifact has its own SHA-256 pin. Six ordinary cases cover review revocation, stale dependencies, invalid selections, and replacement of the loaded review delegate. Ten existing physical-release cases also passed. The earlier managed attempt closed before running Lean after an independent review found the missing loaded-owner guard.
 
-The declared reviewed graph can cite the current observation and the release report records passed conditional compilation. The corpus proof requirement remains pending because the original source-definition premise remains explicit. Independent Title 10 review, training and gold admission, checked corpus promotion, and release remain pending. [Source-bound release qualification](/tmp/P2-source-bound-release-owner-n44uvv9h/actual-source-bound-release-coordinator-qualification.json)
+The declared reviewed graph can cite the current observation and the release report records passed conditional compilation. The corpus proof requirement remains pending because the original source-definition premise remains explicit. Independent Title 10 review, training and gold admission, checked corpus promotion, and release remain pending. [Source-bound release qualification](<TEMP>/P2-source-bound-release-owner-n44uvv9h/actual-source-bound-release-coordinator-qualification.json)
 
+
+The source-bound observation can also replay a separately pinned newer
+source-binding registry and policy. This check runs even when the requested
+review time matches the original admission. It uses the source-binding
+review domain and keeps the original component and Native packet
+commitments. Local signed fictional controls accepted a healthy newer
+registry and refused revoked keys or principals, changed pins, a different
+review domain, and an unadvanced registry. All 20 release controls and the
+separate V3 compatibility case passed. Registry and clock freshness remain
+caller-supplied observations.
 
 ## Evidence600 — Tie Lean results to the selected compiler command
 
 The Lean backend compares the returned command with the exact original request before it accepts an axiom report. The report filename comes from the instrumented source in that request. A changed executable, flag, or consistent alternate filename now returns a rejected result. The pre-fix controls reproduced two incorrect acceptances and an exception. The full owning software module passed 427 cases, with four opt-in Native cases skipped in that invocation.
 
-The managed installed Lean 4.34.1 case passed the fictional positive proof, expected-type refusal, and unapproved-dependency refusal. Source custody and resource release closed. Independent statutory review and corpus and model qualification remain pending. [Lean command-binding qualification](/tmp/P1-Lean-returned-command-binding-7kdokpme/actual-Lean-selected-command-qualification.json)
+The managed installed Lean 4.34.1 case passed the fictional positive proof, expected-type refusal, and unapproved-dependency refusal. Source custody and resource release closed. Independent statutory review and corpus and model qualification remain pending. [Lean command-binding qualification](<TEMP>/P1-Lean-returned-command-binding-7kdokpme/actual-Lean-selected-command-qualification.json)
 
 
 ## Evidence601 — Replay source history in rich TRAIN contexts
 
 The existing V3 and aggregate V4 context consumers require the current source replay inputs and an independently supplied SHA-256 for every source-bound TRAIN component. They check the commitment against the prepared binding and revalidate it through the existing consumer. The aggregate route also replays unselected components. Callback arguments retain complete reviewed examples and governing definitions, and the existing heldout population and leakage checks still apply.
 
-The two signed-fixture failures reproduced on Guide599. The isolated fix passed 12 signed source replay cases, 19 existing direct-context cases, and five existing heldout integration cases. A history-preserving merge carries the exact tested changes forward to Guide600. These ordinary fictional fixtures qualify source replay in the existing context path. Production admission, inference permission, model execution, and training authority remain outside this evidence. [Exact Phase 4 fixture and merge evidence](/tmp/P4-rich-bound-train-onubtv2a/Guide601-isolated/actual-Guide601-P4-qualified-fixture-integration.json)
+The two signed-fixture failures reproduced on Guide599. The isolated fix passed 12 signed source replay cases, 19 existing direct-context cases, and five existing heldout integration cases. A history-preserving merge carries the exact tested changes forward to Guide600. These ordinary fictional fixtures qualify source replay in the existing context path. Production admission, inference permission, model execution, and training authority remain outside this evidence. [Exact Phase 4 fixture and merge evidence](<TEMP>/P4-rich-bound-train-onubtv2a/Guide601-isolated/actual-Guide601-P4-qualified-fixture-integration.json)
 
+
+The single-component V3 held-out producer evaluator accepts the current source replay inputs and independent SHA-256 together inside its reviewed TRAIN context. It delegates admission replay to the existing rich-context consumer before dispatch and after the producer returns. A changed governing definition requires a current TRAIN binding. The producer receives the permitted examples and governing definitions. The evaluator retains the reviewed context digest.
+
+The direct V3 decoder factory accepts the same source-bound TRAIN replay pair from its live context provider. Its existing independent context digest covers the prepared TRAIN binding receipt. Every provider check verifies the current source inputs against that receipt, including after context policy. The worker passes the pair through the existing structured replay and evaluator. The physical request DATA profiles retain their existing TRAIN descriptor fields.
+
+The reviewed source evaluation request/v13 uses the mixed-sort V3 rich held-out path with an explicitly pinned TRAIN bound-component transport and independent source digest. The original parent supplies live `admission_inputs` and `bound_component_inputs` through its existing TRAIN provider. The child checks both local transports against the acknowledged pair before loading assets and again during context replay. After the child exits, the parent rechecks the live pair and joins the saved generation and evaluation context to its accepted policy. The V13 audit also checks the saved context receipt, verifies BOS and EOS behavior against the request-pinned tokenizer and model configuration, and decodes nonempty EOS bodies before accepting their saved text or structured candidates. The V5 query and checkpoint source replay remains in request/v12.
+
+V13 rejects a scored decoder declaration that names a different backend or model checkpoint before loading assets. The original parent checks the saved loader observation against the exact recipe, model configuration, tokenizer, license, model checkpoint, optimizer checkpoint, and producer pins in the request. It recomputes the canonical JSON identities of the three JSON inputs from their pinned bytes. The verification covers the saved checkpoint evidence and leaves model quality, legal traceability, and native execution qualification to their existing owners.
 
 ## Evidence602 — Compare frozen V4 retrieval rankings
 
 The existing posthoc scorer accepts frozen V4 rankings when all methods share the same checkpoint, index, query, and context-set commitments. It checks the V3 endpoint-admission domain and matches each selected endpoint’s scope to the independently pinned TRAIN payload. Candidate eligibility and attempted query counts remain shared across methods and cutoffs, including explicit abstentions.
 
-The old scorer refused the signed fictional fixture’s completed lexical and raw fixed-vector V4 rankings. The fix passed all 10 V4 controls, including abstentions across lexical, raw, and joint modes, and all 128 existing scorer tests. The fixture did not restore, execute, or fit a learned model. The results cover literal structural and custody comparisons. Semantic relevance, legal applicability, and statutory review remain outside their scope. [Exact fixture, hashes and results](/tmp/P8-v4-frozen-ranking-comparator-lumab68q/actual-Guide602-frozen-V4-retrieval-evidence.json)
+The old scorer refused the signed fictional fixture’s completed lexical and raw fixed-vector V4 rankings. The fix passed all 10 V4 controls, including abstentions across lexical, raw, and joint modes, and all 128 existing scorer tests. The fixture did not restore, execute, or fit a learned model. The results cover literal structural and custody comparisons. Semantic relevance, legal applicability, and statutory review remain outside their scope. [Exact fixture, hashes and results](<TEMP>/P8-v4-frozen-ranking-comparator-lumab68q/actual-Guide602-frozen-V4-retrieval-evidence.json)
 
 
 ## Evidence603 — Replay V5 checkpoint history in V12 heldout evaluation
 
 The existing original inference parent restored the matched pristine CPU T5 model and optimizer at step zero, replayed the four signed fictional admission and source inputs, and completed one generation and evaluation call. The heldout population contained three cases disjoint from the three TRAIN fixtures. All three reached the configured three-token limit without EOS and remained in the denominator as incomplete. Exact full-payload accuracy was 0/3. Accepted semantic count and cost per correctly accepted formalization remain unmeasured.
 
-The bounded JSON preflight scans ASCII escape characters without changing serialized bytes or byte limits. All 90 owning serialization cases passed. The earlier setup refusal and child deadline are retained. The successful managed run used the same limits, rechecked artifacts and admission after the child exited, and closed its Source and resource leases. The inner fixture kept its disk reservation for saved artifacts. Evidence covers fictional source binding, checkpoint custody, and output accounting. Independent legal review, formal validity, trained-model benefit, and production cost remain open. [Exact source, fixture and run evidence](/tmp/P8-V12-b1256-regenerated-fictional-data-XbptNbvP/actual-closed-V12-original-parent-v03-software-qualification.json)
+The bounded JSON preflight scans ASCII escape characters without changing serialized bytes or byte limits. All 90 owning serialization cases passed. The earlier setup refusal and child deadline are retained. The successful managed run used the same limits, rechecked artifacts and admission after the child exited, and closed its Source and resource leases. The inner fixture kept its disk reservation for saved artifacts. Evidence covers fictional source binding, checkpoint custody, and output accounting. Independent legal review, formal validity, trained-model benefit, and production cost remain open. [Exact source, fixture and run evidence](<TEMP>/P8-V12-b1256-regenerated-fictional-data-XbptNbvP/actual-closed-V12-original-parent-v03-software-qualification.json)
 
 
 ## Evidence604 — Check source-bound V5 stage ancestry
 
 The existing training input owner now checks V5 stage history against all seven current producer source pins, both independently pinned endpoint receipts, archived bound-component transport, ordered rows, and the frozen split. The signed fictional chain covered a bootstrap, corrected and added rows, withdrawal, and readmission. The current run passed all 17 cases, including 14 altered inputs, exact V4 proof compatibility, and the existing V5 exact-resume control.
 
-This evidence covers ancestry metadata. A production changed-stage V5 job still needs a worker route that joins the numerical checkpoint to the current preparation. Model weights and optimizer state were never loaded. The Guide 603 inference result remains bound to its original source pins. [Exact source and test evidence](/tmp/P7-v5-guide604-current-kbFwrP7y/actual-current-V5-source-bound-stage-ancestry-qualification.json)
+This evidence covers ancestry metadata. A production changed-stage V5 job still needs a worker route that joins the numerical checkpoint to the current preparation. Model weights and optimizer state were never loaded. The Guide 603 inference result remains bound to its original source pins. [Exact source and test evidence](<TEMP>/P7-v5-guide604-current-kbFwrP7y/actual-current-V5-source-bound-stage-ancestry-qualification.json)
 
 
 ## Evidence605 — Continue reviewed V5 training across signed stages
 
 The existing worker accepts an explicit same-source V5 continuation profile. It checks the historical checkpoint and fresh stage preparation, starts epoch and cursor at zero for a changed population, preserves optimizer progress, and saves the ancestry alongside the numerical pair. The signed fictional worker test advanced from global step one through steps two and three. Its changed-stage update and subsequent exact resume matched the analytic reference pair. A stage change without opt-in stopped before backend inspection.
 
-The local loader restored the exact miniature T5 and AdamW checkpoint trained on an earlier signed fictional row. Evaluation refused the pending stage before model construction, and the training load left the evaluation source anchor unset. Saved V12 validation requires a positive step on the selected stage and verifies the typed offset against the pinned checkpoint. Four controls reproduced the earlier gap and passed after the fix. Forty compatibility and boundary checks, one retained V4 corrected-stage case, the signed worker case, and the miniature loader case passed in separate cohorts. [Exact worker and loader evidence](/tmp/P7-v5-worker-guide605-current-hd0V27gS/actual-composed-v5-worker-transition-qualification.json)
+The local loader restored the exact miniature T5 and AdamW checkpoint trained on an earlier signed fictional row. Evaluation refused the pending stage before model construction, and the training load left the evaluation source anchor unset. Saved V12 validation requires a positive step on the selected stage and verifies the typed offset against the pinned checkpoint. Four controls reproduced the earlier gap and passed after the fix. Forty compatibility and boundary checks, one retained V4 corrected-stage case, the signed worker case, and the miniature loader case passed in separate cohorts. [Exact worker and loader evidence](<TEMP>/P7-v5-worker-guide605-current-hd0V27gS/actual-composed-v5-worker-transition-qualification.json)
 
 
 ## Evidence606 — Retain deadline candidates with unresolved dates
 
-The civil deadline round-trip scorer retains a parsed candidate when only its due date cannot be evaluated in the supplied context. The attempt stays in the denominator, prose and typed measurements remain available, and date equality remains unknown. Invalid reference context still raises. Lexical abstention and ordered deadline attachment remain distinct. Five focused regressions reproduced the exception. All 182 owning tests passed in isolation and on the combined source. [Exact scorer test evidence](/tmp/P7-v5-worker-guide605-current-hd0V27gS/actual-composed-civil-deadline-score-coverage-qualification.json)
+The civil deadline round-trip scorer retains a parsed candidate when only its due date cannot be evaluated in the supplied context. The attempt stays in the denominator, prose and typed measurements remain available, and date equality remains unknown. Invalid reference context still raises. Lexical abstention and ordered deadline attachment remain distinct. Five focused regressions reproduced the exception. All 182 owning tests passed in isolation and on the combined source. [Exact scorer test evidence](<TEMP>/P7-v5-worker-guide605-current-hd0V27gS/actual-composed-civil-deadline-score-coverage-qualification.json)
 
+The deadline comparison also requires the same typed norm at the same
+statement position. It retains the scope and exceptions on that norm and
+compares its deadlines as ordered civil dates. Calendar and business-day
+clauses can agree under the supplied calendar. Three regressions reproduced
+false agreement after changing the norm, its scope or its exception.
+The owning suite passed 240 tests at `0af8ab71`. This measures fixture
+fidelity under the supplied context.
+
+
+## Conditional modal definition expansion
+
+The existing nonphysical source-bound V2 realization path accepts the
+explicit `modal-whole-norm-definition-expansion/v1` selector with
+`reviewed-source-use/v1`. Expansion keeps the original deontic operator,
+selected occurrence paths, binders and ordered roles. An application that
+crosses a modal child carries the independently denoted original source
+definition at every time and pointwise modal congruence as theorem
+parameters. The original profiles still refuse rewriting in an opaque
+modal body.
+
+A signed fictional fixture reproduced the original refusal and yielded
+an authored project of 10 modules and 30 obligations, including four
+definition-application obligations. The Shared and retained-packet checks
+preserved the explicit premises, rejected omitted profile selection, and
+kept the evidence masks at zero. The existing workflow's local
+definition-use contract slice passed 26 cases with the new profile
+selection control. Installed Lean, live release observation and
+independent review of the retained §7214 alternatives remain pending.
 
 ## Evidence607 — Exact required citation scoring
 
-External benchmark citation credit now requires the selected U.S. Code section and full case-sensitive subdivision path. Dotted and plain reporter abbreviations and subdivision spacing are accepted. Citations grouped together for split assignment still earn credit individually. Unparsed text retains its normalization under a separate key, and repeated terminal periods fail structured recognition. The first focused run reproduced ten failures. Three additional cases exposed key collisions and malformed punctuation before the follow-up fix. The final run passed 60 owning and nine downstream gate tests. Packet and split identities remain stable. [Citation scorer fixture evidence](/tmp/P8-external-citation-identity-private-y3MYOQWy/actual-exact-citation-benchmark-qualification.json)
+External benchmark citation credit now requires the selected U.S. Code section and full case-sensitive subdivision path. Dotted and plain reporter abbreviations and subdivision spacing are accepted. Citations grouped together for split assignment still earn credit individually. Unparsed text retains its normalization under a separate key, and repeated terminal periods fail structured recognition. The first focused run reproduced ten failures. Three additional cases exposed key collisions and malformed punctuation before the follow-up fix. The final run passed 60 owning and nine downstream gate tests. Packet and split identities remain stable. [Citation scorer fixture evidence](<TEMP>/P8-external-citation-identity-private-y3MYOQWy/actual-exact-citation-benchmark-qualification.json)
 
 
 ## Evidence608 — Persist and reopen a miniature successor
 
-The offline V5 fixture restored the prior model and optimizer at step 1 and persisted step 2 after one supervised update on the selected signed fictional stage. The existing V12 owner reopened the exact saved pair and evaluated three independently held-out fictional cases with training disabled. The output census was 3 incomplete. Full typed-payload exactness was 0/3. The saved optimizer offset and complete stage ancestry remained bound to the checkpoint. The worker setup failure from a missing test helper is retained alongside the passing rerun. [Exact miniature fixture evidence](/tmp/P7-P8-persisted-v5-v12-public-composition-INERT-z0p32dud/actual-composed-miniature-V5-and-V12-fixture-qualification.json)
+The offline V5 fixture restored the prior model and optimizer at step 1 and persisted step 2 after one supervised update on the selected signed fictional stage. The existing V12 owner reopened the exact saved pair and evaluated three independently held-out fictional cases with training disabled. The output census was 3 incomplete. Full typed-payload exactness was 0/3. The saved optimizer offset and complete stage ancestry remained bound to the checkpoint. The worker setup failure from a missing test helper is retained alongside the passing rerun. [Exact miniature fixture evidence](<TEMP>/P7-P8-persisted-v5-v12-public-composition-INERT-z0p32dud/actual-composed-miniature-V5-and-V12-fixture-qualification.json)
 
 
 ## Evidence609 — Versioned U.S. Code section grouping
 
-Select `LegalIREvalSplitConfig(citation_grouping_policy="us-code-section/v2")` for new source/dependency-grouped splits. The builder groups dotted and plain U.S. Code citations at the section boundary and records the selected policy in sealed manifests. Twelve retained legacy files matched byte for byte. A legacy title-only key cannot establish the section, so ambiguous citation-only requests crossing a protected title are refused. The final run passed 187 owning, split-membership, and external benchmark tests. The earlier miniature V5 and V12 evidence remains tied to its own source. [Split grouping fixture evidence](/tmp/P7-P8-persisted-v5-v12-public-composition-INERT-z0p32dud/actual-citation-section-split-grouping-qualification.json)
+Select `LegalIREvalSplitConfig(citation_grouping_policy="us-code-section/v2")` for new source/dependency-grouped splits. The builder groups dotted and plain U.S. Code citations at the section boundary and records the selected policy in sealed manifests. Twelve retained legacy files matched byte for byte. A legacy title-only key cannot establish the section, so ambiguous citation-only requests crossing a protected title are refused. The final run passed 187 owning, split-membership, and external benchmark tests. The earlier miniature V5 and V12 evidence remains tied to its own source. [Split grouping fixture evidence](<TEMP>/P7-P8-persisted-v5-v12-public-composition-INERT-z0p32dud/actual-citation-section-split-grouping-qualification.json)
 
 
 ## Evidence610 — Current Lean verifier profile
 
-New accepted receipts name `lean-kernel-verification/v3`. Archived v2 cache bytes remain readable with their original identities. Current reuse, accepted outcomes and theorem coverage require the new profile. Three focused checks reproduced the old behavior. The same 12 checks and 614 ordinary kernel and cache cases passed after the change. Installed Lean 4.34.1 passed the cache case with one version probe, two actual compilations, exact reuse and zero extra native commands during cache comparisons. An earlier collection attempt stopped at a missing tracked import and closed. The owned temporary DuckDB run passed 4 persisted coverage cases. [Lean verification and cache evidence](/tmp/P1-P3-Guide609-current-verified-restorations-TcePVYCc/actual-current-Lean-profile-and-managed-cache-qualification.json)
+New accepted receipts name `lean-kernel-verification/v3`. Archived v2 cache bytes remain readable with their original identities. Current reuse, accepted outcomes and theorem coverage require the new profile. Three focused checks reproduced the old behavior. The same 12 checks and 614 ordinary kernel and cache cases passed after the change. Installed Lean 4.34.1 passed the cache case with one version probe, two actual compilations, exact reuse and zero extra native commands during cache comparisons. An earlier collection attempt stopped at a missing tracked import and closed. The owned temporary DuckDB run passed 4 persisted coverage cases. [Lean verification and cache evidence](<TEMP>/P1-P3-Guide609-current-verified-restorations-TcePVYCc/actual-current-Lean-profile-and-managed-cache-qualification.json)
 
 ## Evidence611 — Counted V4 preparation and compact positive quantities
 
 The counted V4 owner now pins the reviewed mixed relational source. The intervening owner change concerns candidate digest limits. The selected typed preparation and Lean emitter dependencies were byte-identical. All 26 formerly refused cases passed. The threshold suite passed 125 cases and the separate preservation preparation suite passed 329.
 
-The opt-in `source-withheld-authored-positive-counted-legal-prose/v1` profile round-trips authored lower and exact cardinalities within their existing capacities. It preserves ordered membership roles and refuses changed quantifiers, missing coverage and trailing unsupported input. The existing scorer detects a changed operator or threshold. All 515 selected round-trip tests passed, including 23 new cases. [Counted preparation and prose evidence](/tmp/P1-P3-Guide609-current-verified-restorations-TcePVYCc/actual-current-counted-and-compact-prose-qualification.json)
+The opt-in `source-withheld-authored-positive-counted-legal-prose/v1` profile round-trips authored lower and exact cardinalities within their existing capacities. It preserves ordered membership roles and refuses changed quantifiers, missing coverage and trailing unsupported input. The existing scorer detects a changed operator or threshold. All 515 selected round-trip tests passed, including 23 new cases. [Counted preparation and prose evidence](<TEMP>/P1-P3-Guide609-current-verified-restorations-TcePVYCc/actual-current-counted-and-compact-prose-qualification.json)
 
 ## Evidence612 — Bind the signed split to its citation policy
 
-The V5 history reader checks that every current and historical frozen manifest names the citation grouping policy selected by its exact configuration. The frozen and recomputed guard views retain the same policy. Two inconsistent signed fixtures previously reached staging. Both now refuse before writing a stage. The disjoint case reaches decoder preparation, and the same-section alias remains blocked. Thirty distinct tests passed across the main run and the exact tracked-fixture recovery, including four signed V5 controls and four V12 isolation cases. [Signed split and V12 isolation evidence](/tmp/P1-P3-Guide609-current-verified-restorations-TcePVYCc/actual-current-signed-split-policy-qualification.json)
+The V5 history reader checks that every current and historical frozen manifest names the citation grouping policy selected by its exact configuration. The frozen and recomputed guard views retain the same policy. Two inconsistent signed fixtures previously reached staging. Both now refuse before writing a stage. The disjoint case reaches decoder preparation, and the same-section alias remains blocked. Thirty distinct tests passed across the main run and the exact tracked-fixture recovery, including four signed V5 controls and four V12 isolation cases. [Signed split and V12 isolation evidence](<TEMP>/P1-P3-Guide609-current-verified-restorations-TcePVYCc/actual-current-signed-split-policy-qualification.json)
 
+
+## Refuse malformed operands in counted mixed equality
+
+The mixed preservation preparation and replay now check both equality operands
+as bound, same-sort variables. In the authored exact-two fixture, a null left
+operand or a missing left sort raised an incidental Python exception on each
+public entry point. All four cases now raise `ValueError` before loading
+operation owners. The owning local software suite passed 340 cases. This
+qualification covers preparation and replay, without an installed Lean run.
 
 ## Evidence613 — Current finite counted codec factory
 
-The current finite counted codec authenticates the current typed factory. The historical source declaration is refused as current. Its three counted forms preserve all 117, 195 and 293 token IDs, typed expressions and context. [Exact qualification evidence](/tmp/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence613.json)
+The current finite counted codec authenticates the current typed factory. The historical source declaration is refused as current. Its three counted forms preserve all 117, 195 and 293 token IDs, typed expressions and context. [Exact qualification evidence](<TEMP>/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence613.json)
 
 
 ## Evidence614 — Configured rich-context held-out overlap threshold
 
-Held-out near-duplicate checks validate the declared finite cutoff and use the stricter of that cutoff and the existing default. The existing tokenization views and bookkeeping are preserved. [Exact qualification evidence](/tmp/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence614.json)
+Held-out near-duplicate checks validate the declared finite cutoff and use the stricter of that cutoff and the existing default. The existing tokenization views and bookkeeping are preserved. [Exact qualification evidence](<TEMP>/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence614.json)
 
 
 ## Evidence615 — V12 saved terminal token and producer evidence
 
-V12 saved result replay checks token bounds and terminal markers, ordered unit identities and the producer output using the request-pinned contract. The original signed fictional saved report still replays. [Exact qualification evidence](/tmp/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence615.json)
+The saved V12 exact-resume reader now compares reported optimizer steps
+with the request-pinned parent checkpoint. If that parent carries a
+training binding, its digest must also match the saved loader
+observation. The pristine path requires explicit zero progress.
+
+V12 saved result replay checks token bounds and terminal markers, ordered unit identities and the producer output using the request-pinned contract. The original signed fictional saved report still replays. [Exact qualification evidence](<TEMP>/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence615.json)
 
 
 ## Evidence616 — Canonical U.S. Code identity in physical replay
 
-Physical replay compares the full normalized U.S. Code identities of the captured and reviewed provisions, including qualifiers. It rejects mismatched section or note identities and unknown or duplicate qualifiers. Older non-U.S.-Code fixture labels retain their existing comparison. [Exact qualification evidence](/tmp/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence616.json)
+Physical replay compares the full normalized U.S. Code identities of the captured and reviewed provisions, including qualifiers. It rejects mismatched section or note identities and unknown or duplicate qualifiers. Older non-U.S.-Code fixture labels retain their existing comparison. [Exact qualification evidence](<TEMP>/Guide612-current-verified-continuation-jzQ7hESc/actual-composed-qualification-Evidence616.json)
 
 
 ## Evidence617 — Captured release identity in physical corpus replay
 
-The signed reviewed source version must name the release in the replayed physical capture. A same-byte source labelled as another release now refuses before the earlier canonical provision identity check. [Exact qualification evidence](/tmp/Guide616-current-verified-integration-ZQ1EnK4x/actual-composed-qualification-Evidence617.json)
+The signed reviewed source version must name the release in the replayed physical capture. A same-byte source labelled as another release now refuses before the earlier canonical provision identity check. [Exact qualification evidence](<TEMP>/Guide616-current-verified-integration-ZQ1EnK4x/actual-composed-qualification-Evidence617.json)
 
 
 ## Evidence618 — V12 text replay from pinned token IDs
 
-For a nonempty EOS-terminated body, the saved verifier reopens the pinned tokenizer and recipe to re-decode the token IDs. Reported text and reported transport failures must agree with the result. The verification does not load model weights or identify the logits that produced the IDs. [Exact qualification evidence](/tmp/Guide616-current-verified-integration-ZQ1EnK4x/actual-composed-qualification-Evidence618.json)
+For a nonempty EOS-terminated body, the saved verifier reopens the pinned tokenizer and recipe to re-decode the token IDs. Reported text and reported transport failures must agree with the result. The verification does not load model weights or identify the logits that produced the IDs. [Exact qualification evidence](<TEMP>/Guide616-current-verified-integration-ZQ1EnK4x/actual-composed-qualification-Evidence618.json)
 
 
 ## Evidence619 — Reviewed cycle history and withdrawal closeout
 
-The existing staging owner repeats its authenticated historical and retirement-reason reads after metadata staging. A late change prevents the caller from receiving a completed stage reference. [Exact qualification evidence](/tmp/Guide616-current-verified-integration-ZQ1EnK4x/actual-composed-qualification-Evidence619.json)
+The existing staging owner repeats its authenticated historical and retirement-reason reads after metadata staging. A late change prevents the caller from receiving a completed stage reference. [Exact qualification evidence](<TEMP>/Guide616-current-verified-integration-ZQ1EnK4x/actual-composed-qualification-Evidence619.json)
+
+Reviewed readmission directly after a withdrawal also checks each assessment against the archived withdrawal's declared UTC time. Signed fictional controls cover an earlier assessment that remains historically valid although its reviewer key is revoked at withdrawal. The same source and typed targets with new row IDs are refused before successor staging, and the old assessment is refused before tokenization of a freshly staged successor. [Owning controls](../../../../tests/unit/logic/test_autoformal_campaign_training_inputs.py)
+
+Later positive descendants retain the assessment clock through the archived stage receipts. Staging reads the active parent's assessment, and token preparation reads the selected stage's assessment. The signed fictional controls cover both later rollback paths and a resealed artifact whose clock disagrees with its consumer receipt. [Owning controls](../../../../tests/unit/logic/test_autoformal_campaign_training_inputs.py)
 
 
 ## Evidence620 — Finite evaluation cache duration accounting
 
-The cache treats unrepresentable duration values and nonfinite totals as cache misses. Such entries do not contribute saved-time credit. [Exact qualification evidence](/tmp/Guide616-current-verified-integration-ZQ1EnK4x/actual-composed-qualification-Evidence620.json)
+The cache treats unrepresentable duration values and nonfinite totals as cache misses. Such entries do not contribute saved-time credit. [Exact qualification evidence](<TEMP>/Guide616-current-verified-integration-ZQ1EnK4x/actual-composed-qualification-Evidence620.json)
 
 
 ## Evidence621 — Unambiguous modal polarity in source-withheld prose
 
-Leading action negation in an opaque atom now abstains with an explicit action diagnostic. Before the change, an obligation using not_file emitted the same controlled sentence as an explicit prohibition. The existing inverse read that sentence as a prohibition. [Exact qualification evidence](/tmp/Guide620-current-verified-integration-ut8jf6gp/actual-composed-qualification-Evidence621.json)
+Reverse evaluation reports built-in canonical rendering under its deterministic route. Text returned by a supplied renderer has a separate route label, including when the renderer reproduces the original words. Literal UTF-8 recovery and structure after reparsing remain separately measured.
+
+Leading action negation in an opaque atom now abstains with an explicit action diagnostic. Before the change, an obligation using not_file emitted the same controlled sentence as an explicit prohibition. The existing inverse read that sentence as a prohibition. [Exact qualification evidence](<TEMP>/Guide620-current-verified-integration-ut8jf6gp/actual-composed-qualification-Evidence621.json)
 
 
 ## Evidence622 — Exact admitted source identity in saved retention
 
-The existing retention comparator now joins each canonical reference to its admitted dependency-group source version and occurrence. Matching before and after manifests cannot authorize mismatches to either field. [Exact qualification evidence](/tmp/Guide620-current-verified-integration-ut8jf6gp/actual-composed-qualification-Evidence622.json)
+The existing retention comparator now joins each canonical reference to its admitted dependency-group source version and occurrence. Matching before and after manifests cannot authorize mismatches to either field. [Exact qualification evidence](<TEMP>/Guide620-current-verified-integration-ut8jf6gp/actual-composed-qualification-Evidence622.json)
 
 
 ## Evidence623 — Lean deadline through final proof evidence validation
 
-The backend checks the original request deadline after it finishes constructing and validating the accepted outcome. An expired request returns TIMEOUT and an unaccepted receipt while preserving the checked evidence. This does not issue a second compiler call. [Exact qualification evidence](/tmp/Guide622-current-verified-integration-yw_uedkq/actual-composed-qualification-Evidence623.json)
+The backend checks the original request deadline after it finishes constructing and validating the accepted outcome. An expired request returns TIMEOUT and an unaccepted receipt while preserving the checked evidence. This does not issue a second compiler call. [Exact qualification evidence](<TEMP>/Guide622-current-verified-integration-yw_uedkq/actual-composed-qualification-Evidence623.json)
 
 
 ## Evidence624 — Explicit definition selection for reviewed normative uses
 
-A reviewed norm must explicitly select a governing definition for each matching local predicate. Matching uses the predicate name, ordered domain sorts, and ordered roles. Both signed fictional omissions failed before the change, and all 329 owning tests passed afterward. [Exact qualification evidence](/tmp/Guide623-current-verified-integration-j_rjhkfn/actual-composed-qualification-Evidence624.json)
+A reviewed norm must explicitly select a governing definition for each matching local predicate. Matching uses the predicate name, ordered domain sorts, and ordered roles. Both signed fictional omissions failed before the change, and all 329 owning tests passed afterward. [Exact qualification evidence](<TEMP>/Guide623-current-verified-integration-j_rjhkfn/actual-composed-qualification-Evidence624.json)
 
 
 ## Evidence625 — Unmeasured deadlines withhold temporal agreement credit
 
-An explicitly present deadline or duration that the legacy parser cannot measure now withholds temporal agreement credit. Existing measures for absent constraints and recognized dates still apply. An advertised temporal score cannot fill that missing measurement. [Exact qualification evidence](/tmp/Guide623-current-verified-integration-j_rjhkfn/actual-composed-qualification-Evidence625.json)
+An explicitly present deadline or duration that the legacy parser cannot measure now withholds temporal agreement credit. Existing measures for absent constraints and recognized dates still apply. An advertised temporal score cannot fill that missing measurement. [Exact qualification evidence](<TEMP>/Guide623-current-verified-integration-j_rjhkfn/actual-composed-qualification-Evidence625.json)
 
 
 ## Evidence626 — Opt-in paragraph embedding shuffle with fixed clause context
 
-The opt-in paragraph-only shuffle substitutes a same-length paragraph embedding while preserving the original clause context and the complete evaluation population. The existing source fidelity scorer records the actual paragraph donor and retains missing predictions in the denominator. [Exact qualification evidence](/tmp/Guide623-current-verified-integration-j_rjhkfn/actual-composed-qualification-Evidence626.json)
+The opt-in paragraph-only shuffle substitutes a same-length paragraph embedding while preserving the original clause context and the complete evaluation population. The existing source fidelity scorer records the actual paragraph donor and retains missing predictions in the denominator. [Exact qualification evidence](<TEMP>/Guide623-current-verified-integration-j_rjhkfn/actual-composed-qualification-Evidence626.json)
 
 
 ## Evidence627 — Retain the candidate census when one native family is malformed
 
-Array and object values in a native candidate family now produce that row’s unsupported disposition. The ordered census and each valid sibling are retained. [Exact qualification evidence](/tmp/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence627.json)
+Array and object values in a native candidate family now produce that row’s unsupported disposition. The ordered census and each valid sibling are retained. [Exact qualification evidence](<TEMP>/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence627.json)
 
 
 ## Evidence628 — Refuse ambiguous modal words in actor labels
 
-The canonical renderer abstains before emitting a sentence when an actor label contains a standalone modal word in the frozen grammar. Previously different typed actor and modality combinations could emit the same sentence. [Exact qualification evidence](/tmp/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence628.json)
+The canonical renderer abstains before emitting a sentence when an actor label contains a standalone modal word in the frozen grammar. Previously different typed actor and modality combinations could emit the same sentence. [Exact qualification evidence](<TEMP>/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence628.json)
 
 
 ## Evidence629 — Keep original-language citation identity in external benchmark scoring
 
-When an unparsed citation contains non-ASCII characters, the external benchmark compares the complete NFC-normalized label. Exact non-Latin citations receive credit and distinct laws sharing an article number remain separate required citations. Parsed U.S. Code and legacy ASCII matching keep their existing behavior. [Exact qualification evidence](/tmp/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence629.json)
+When an unparsed citation contains non-ASCII characters, the external benchmark compares the complete NFC-normalized label. Exact non-Latin citations receive credit and distinct laws sharing an article number remain separate required citations. Parsed U.S. Code and legacy ASCII matching keep their existing behavior. [Exact qualification evidence](<TEMP>/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence629.json)
 
 
 ## Evidence630 — Allow the current pinned worker in retained-cache preflight
 
-The existing retained-cache runtime accepts up to one MiB for its exact named training worker source file. Its tracked source exceeded the former per-file validation limit. Other file limits, the aggregate source limit, exact hash checks and runtime caps remain in place. [Exact qualification evidence](/tmp/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence630.json)
+The existing retained-cache runtime accepts up to one MiB for its exact named training worker source file. Its tracked source exceeded the former per-file validation limit. Other file limits, the aggregate source limit, exact hash checks and runtime caps remain in place. [Exact qualification evidence](<TEMP>/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence630.json)
 
 
 ## Evidence631 — Keep original-language citations together across protected splits
 
-The existing citation grouping setting now accepts `unicode-citation/v1`. It groups identical original-language labels across distinct source records, joins canonically equivalent Unicode forms, and retains existing U.S. Code section grouping. Existing split policies and their archived manifests retain their behavior. [Exact qualification evidence](/tmp/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence631.json)
+The existing citation grouping setting now accepts `unicode-citation/v1`. It groups identical original-language labels across distinct source records, joins canonically equivalent Unicode forms, and retains existing U.S. Code section grouping. Existing split policies and their archived manifests retain their behavior. [Exact qualification evidence](<TEMP>/Guide626-current-verified-integration-2akfxaue/actual-composed-qualification-Evidence631.json)
 
 
 ## Evidence632 — Opt-in matched retained-cache decoder comparison with one deadline
 
-The existing retained-cache runtime can explicitly compare conditioned input against a paragraph-only shuffle using one loaded checkpoint and the same ordered rows and clause contexts. The added control source counts toward the existing custody limit. Each arm carries the original monotonic deadline through numerical checks, batch preparation, projection, decoder start and token generation. A late aggregate preserves the raw reports and all row outcomes and remains incomplete. [Exact qualification evidence](/tmp/Guide631-current-matched-decoder-integration-504at1dt/actual-composed-qualification-Evidence632.json)
+The existing retained-cache runtime can explicitly compare conditioned input against a paragraph-only shuffle using one loaded checkpoint and the same ordered rows and clause contexts. The added control source counts toward the existing custody limit. Each arm carries the original monotonic deadline through numerical checks, batch preparation, projection, decoder start and token generation. A late aggregate preserves the raw reports and all row outcomes and remains incomplete. [Exact qualification evidence](<TEMP>/Guide631-current-matched-decoder-integration-504at1dt/actual-composed-qualification-Evidence632.json)
 
 
 ## Evidence633 — Incremental realization checks the deadline through receipt readback
 
-The incremental realization build now checks its monotonic operation deadline after the final source and policy fence and again after reading back the build receipt. Caller cancellation is checked before the final fence. The three regression cases cover timeout at either check and a successful on-time return. [Exact qualification evidence](/tmp/Guide632-incremental-deadline-publication-PA8fMeDX/actual-composed-qualification-Evidence633.json)
+The incremental realization build now checks its monotonic operation deadline after the final source and policy fence and again after reading back the build receipt. Caller cancellation is checked before the final fence. The three regression cases cover timeout at either check and a successful on-time return. [Exact qualification evidence](<TEMP>/Guide632-incremental-deadline-publication-PA8fMeDX/actual-composed-qualification-Evidence633.json)
 
 
 ## Evidence634 — Stable masked contrastive loss and gradients under large common logits
 
-The contrastive loss now centers the positive and permitted log-mass terms separately and applies negative weights after removing the common logit. The compatibility check considers normalized pair probabilities as well as the forward loss, covering cases where the scalar agrees but the gradients differ. [Exact qualification evidence](/tmp/Guide633-masked-contrastive-publication-iSjmL5WF/actual-composed-qualification-Evidence634.json)
+The contrastive loss now centers the positive and permitted log-mass terms separately and applies negative weights after removing the common logit. The compatibility check considers normalized pair probabilities as well as the forward loss, covering cases where the scalar agrees but the gradients differ. [Exact qualification evidence](<TEMP>/Guide633-masked-contrastive-publication-iSjmL5WF/actual-composed-qualification-Evidence634.json)
 
 
 ## Evidence635 — Restore three reviewed incremental retention controls
 
-The exception control now moves the condition under the obligation while retaining its predicate and source occurrence. The cardinality control uses binary connectives and still checks all required pairwise equalities. The single-namespace case keeps a genuine mixed-sort use together with the original source occurrences and formula trees. [Exact qualification evidence](/tmp/Guide634-current-release-and-retention-integration-FfzDv80V/actual-composed-qualification-Evidence635.json)
+The exception control now moves the condition under the obligation while retaining its predicate and source occurrence. The cardinality control uses binary connectives and still checks all required pairwise equalities. The single-namespace case keeps a genuine mixed-sort use together with the original source occurrences and formula trees. [Exact qualification evidence](<TEMP>/Guide634-current-release-and-retention-integration-FfzDv80V/actual-composed-qualification-Evidence635.json)
 
 
 ## Evidence636 — Order local artifact publication against release receipt sealing
 
-Artifact writers take a shared lock on the release directory before checking for a receipt. The sealer takes an exclusive lock on that same directory through verification and receipt publication. Separate release directories can proceed independently. [Exact qualification evidence](/tmp/Guide634-current-release-and-retention-integration-FfzDv80V/actual-composed-qualification-Evidence636.json)
+Artifact writers take a shared lock on the release directory before checking for a receipt. The sealer takes an exclusive lock on that same directory through verification and receipt publication. Separate release directories can proceed independently. [Exact qualification evidence](<TEMP>/Guide634-current-release-and-retention-integration-FfzDv80V/actual-composed-qualification-Evidence636.json)
 
 
 ## Evidence637 — Preserve durable proof selections during exact CID reads
 
-An exact CID read now verifies and caches the requested envelope without selecting it for a profile or source. When the disk selectors need refreshing, the existing verified reload runs before profile and source lookup, index export, or a new write. A failed record write restores the prior in-memory state. [Exact qualification evidence](/tmp/Guide636-current-cache-and-alias-integration-B5CRXHpw/actual-composed-qualification-Evidence637.json)
+An exact CID read now verifies and caches the requested envelope without selecting it for a profile or source. When the disk selectors need refreshing, the existing verified reload runs before profile and source lookup, index export, or a new write. A failed record write restores the prior in-memory state. [Exact qualification evidence](<TEMP>/Guide636-current-cache-and-alias-integration-B5CRXHpw/actual-composed-qualification-Evidence637.json)
 
 
 ## Evidence638 — Honor declared document and scope for aliases resolved by ID
 
-An alias that names its definition by ID now checks that definition against any explicitly declared target document and scope. Contradictions return the existing unresolved diagnostic through both symbol resolution and scoped lookup. [Exact qualification evidence](/tmp/Guide636-current-cache-and-alias-integration-B5CRXHpw/actual-composed-qualification-Evidence638.json)
+An alias that names its definition by ID now checks that definition against any explicitly declared target document and scope. Contradictions return the existing unresolved diagnostic through both symbol resolution and scoped lookup. [Exact qualification evidence](<TEMP>/Guide636-current-cache-and-alias-integration-B5CRXHpw/actual-composed-qualification-Evidence638.json)
 
 
 ## Evidence639 — Keep one reviewed cross-reference per unit and dependency
 
-The reviewed dependency check rejects repeated citations to the same artifact from the same unit. Distinct units can still cite the same versioned artifact. [Exact qualification evidence](/tmp/Guide638-current-reviewed-references-and-prose-integration-wgEyXHWT/actual-composed-qualification-Evidence639.json)
+The reviewed dependency check rejects repeated citations to the same artifact from the same unit. Distinct units can still cite the same versioned artifact. [Exact qualification evidence](<TEMP>/Guide638-current-reviewed-references-and-prose-integration-wgEyXHWT/actual-composed-qualification-Evidence639.json)
 
 
 ## Evidence640 — Refuse ambiguous temporal conjunctions and erased atoms in canonical prose
 
-A temporal atom with a literal conjunction can render identically to two separate qualifiers. The renderer now applies the existing ambiguity check to temporal atoms and abstains when normalizing a nonblank atom would erase its surface. [Exact qualification evidence](/tmp/Guide638-current-reviewed-references-and-prose-integration-wgEyXHWT/actual-composed-qualification-Evidence640.json)
+A temporal atom with a literal conjunction can render identically to two separate qualifiers. The renderer now applies the existing ambiguity check to temporal atoms and abstains when normalizing a nonblank atom would erase its surface. [Exact qualification evidence](<TEMP>/Guide638-current-reviewed-references-and-prose-integration-wgEyXHWT/actual-composed-qualification-Evidence640.json)
 
 
 ## Evidence641 — Verify the Guide 638 proof-cache round trip with Lean 4.34.1
 
-The managed cache case on Guide 638 ran one Lean version probe and two successful compilations. Disk reopen and exact reuse passed, and the context and artifact refusals triggered zero additional Lean commands. [Exact qualification evidence](/tmp/Guide638-native-cache-one-case-retry-INERT-5ihpqtfv/actual-guide638-native-cache-roundtrip-qualified-closed.json)
+The managed cache case on Guide 638 ran one Lean version probe and two successful compilations. Disk reopen and exact reuse passed, and the context and artifact refusals triggered zero additional Lean commands. [Exact qualification evidence](<TEMP>/Guide638-native-cache-one-case-retry-INERT-5ihpqtfv/actual-guide638-native-cache-roundtrip-qualified-closed.json)
 
 
 ## Evidence642 — Select the namespaced declaration test in pinned Lean CI
 
-The existing Lean 4.34.1 native matrix now runs the namespaced declaration regression and uploads its own JSON and JUnit files. The gate requires the exact selected case to pass without a skip. [Exact qualification evidence](/tmp/Guide641-namespace-ci-integration-RSSIq5IJ/actual-Guide642-namespaced-evidence.json)
+The existing Lean 4.34.1 native matrix now runs the namespaced declaration regression and uploads its own JSON and JUnit files. The gate requires the exact selected case to pass without a skip. [Exact qualification evidence](<TEMP>/Guide641-namespace-ci-integration-RSSIq5IJ/actual-Guide642-namespaced-evidence.json)
 
 
 ## Evidence643 — Match exact translation metadata before accepting or reusing a Lean proof
 
-Outcome reconstruction and cache reuse compare the canonical translation payload, preserving the distinction between integer, Boolean and floating-point values. [Exact qualification evidence](/tmp/Guide642-exact-evaluation-and-proof-integration-9p1lxsAV/actual-composed-qualification-Evidence643.json)
+Outcome reconstruction and cache reuse compare the canonical translation payload, preserving the distinction between integer, Boolean and floating-point values. [Exact qualification evidence](<TEMP>/Guide642-exact-evaluation-and-proof-integration-9p1lxsAV/actual-composed-qualification-Evidence643.json)
 
 
 ## Evidence644 — Recheck the current evaluation split before allowing promotion
 
-The existing gate revalidates a supplied full split manifest before using compact guard evidence. Freshly detected overlap blocks promotion, and compact refusal evidence continues to block when supplied. [Exact qualification evidence](/tmp/Guide642-exact-evaluation-and-proof-integration-9p1lxsAV/actual-composed-qualification-Evidence644.json)
+The existing gate revalidates a supplied full split manifest before using compact guard evidence. Freshly detected overlap blocks promotion, and compact refusal evidence continues to block when supplied. [Exact qualification evidence](<TEMP>/Guide642-exact-evaluation-and-proof-integration-9p1lxsAV/actual-composed-qualification-Evidence644.json)
 
 Reports that carry both direct and nested split manifests now validate both views. The guard requires canonical digest agreement for complete views and assignment agreement for legacy membership-only projections. It retains saved refusals. The three owning files passed 201 ordinary cases, with 58 additional subtest outcomes. See the [split membership guide](guides/legal_ir_split_membership.md#direct-and-nested-manifest-evidence).
+
+A single manifest also requires its sample-to-split assignments and its partition membership lists to agree when it provides both. A conflicting or malformed pair blocks training authorization, hyperparameter selection, and promotion. A manifest with one membership view still follows its existing checks.
 
 
 ## Evidence645 — Require a deontic operator in reviewed normative uses
 
-Reviewed admission now checks the modal nodes returned by its typed IR replay. A unit declared normative needs a deontic operator. Relational definitions still use the existing definition rules. [Exact qualification evidence](/tmp/Guide644-reviewed-reconstruction-and-benchmark-integration-qINchfly/actual-composed-qualification-Evidence645.json)
+Reviewed admission now checks the modal nodes returned by its typed IR replay. A unit declared normative needs a deontic operator. Relational definitions still use the existing definition rules. [Exact qualification evidence](<TEMP>/Guide644-reviewed-reconstruction-and-benchmark-integration-qINchfly/actual-composed-qualification-Evidence645.json)
 
 
 ## Evidence646 — Compare exact rule occurrences before diagnosing facet changes
 
-The comparison first matches exact rule occurrences. It attributes a facet change only when each side has exactly one unmatched rule for that predicate. Ambiguous leftovers are reported as added or dropped rules. [Exact qualification evidence](/tmp/Guide644-reviewed-reconstruction-and-benchmark-integration-qINchfly/actual-composed-qualification-Evidence646.json)
+The comparison first matches exact rule occurrences. It attributes a facet change only when each side has exactly one unmatched rule for that predicate. Ambiguous leftovers are reported as added or dropped rules. [Exact qualification evidence](<TEMP>/Guide644-reviewed-reconstruction-and-benchmark-integration-qINchfly/actual-composed-qualification-Evidence646.json)
 
 
 ## Evidence647 — Compare benchmark decompiler terms in Unicode NFC
 
-Term comparison normalizes both candidate text and expected terms to Unicode NFC before the existing case-insensitive comparison. The original text, packet digests and benchmark denominator stay exact. [Exact qualification evidence](/tmp/Guide644-reviewed-reconstruction-and-benchmark-integration-qINchfly/actual-composed-qualification-Evidence647.json)
+Term comparison normalizes both candidate text and expected terms to Unicode NFC before the existing case-insensitive comparison. The original text, packet digests and benchmark denominator stay exact. [Exact qualification evidence](<TEMP>/Guide644-reviewed-reconstruction-and-benchmark-integration-qINchfly/actual-composed-qualification-Evidence647.json)
 
 
 ## Evidence648 — Check typed duration quantities against compiled phrases
 
-When the parser recognizes the quantity in the canonical temporal phrase, its typed duration sidecar must preserve that number. Opaque phrases and existing sidecar conflict checking retain their prior behavior. [Exact qualification evidence](/tmp/Guide647-fidelity-and-feedback-integration-Ydg3Ifm6/actual-composed-qualification-Evidence648.json)
+When the parser recognizes the quantity in the canonical temporal phrase, its typed duration sidecar must preserve that number. Opaque phrases and existing sidecar conflict checking retain their prior behavior. [Exact qualification evidence](<TEMP>/Guide647-fidelity-and-feedback-integration-Ydg3Ifm6/actual-composed-qualification-Evidence648.json)
 
 
 ## Evidence649 — Hash the serialized preservation class for failed recompilation
 
-Failed recompilation uses the same unsupported preservation class in its comparison CID and public result payload. Abstention and successful recompilation retain their existing classifications and admission behavior. [Exact qualification evidence](/tmp/Guide647-fidelity-and-feedback-integration-Ydg3Ifm6/actual-composed-qualification-Evidence649.json)
+Failed recompilation uses the same unsupported preservation class in its comparison CID and public result payload. Abstention and successful recompilation retain their existing classifications and admission behavior. [Exact qualification evidence](<TEMP>/Guide647-fidelity-and-feedback-integration-Ydg3Ifm6/actual-composed-qualification-Evidence649.json)
 
 
 ## Evidence650 — Require a Boolean at the trusted feedback production selector
 
-Trusted feedback treats real Booleans as explicit production choices and uses the configured Boolean when the override is None. Non-Boolean selectors are rejected before feedback processing. [Exact qualification evidence](/tmp/Guide647-fidelity-and-feedback-integration-Ydg3Ifm6/actual-composed-qualification-Evidence650.json)
+Trusted feedback treats real Booleans as explicit production choices and uses the configured Boolean when the override is None. Non-Boolean selectors are rejected before feedback processing. [Exact qualification evidence](<TEMP>/Guide647-fidelity-and-feedback-integration-Ydg3Ifm6/actual-composed-qualification-Evidence650.json)
 
 
 ## Evidence651 — Bind Lean results to the version observed in the receipt
 
-A proved or rejected Lean result must report the version in its receipt when the receipt contains an observed native identity. Receipts without an observed identity retain their existing behavior. [Exact qualification evidence](/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence651.json)
+A proved or rejected Lean result must report the version in its receipt when the receipt contains an observed native identity. Receipts without an observed identity retain their existing behavior. [Exact qualification evidence](<TEMP>/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence651.json)
 
 
 ## Evidence652 — Keep explicitly linked source and derivative records in one split
 
-An enrolled source record and its derivatives stay in one partition when an explicit parent identifier links them. Builders and validation use the same exact parent relation, including case and original script. [Exact qualification evidence](/tmp/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence652.json)
+An enrolled source record and its derivatives stay in one partition when an explicit parent identifier links them. Builders and validation use the same exact parent relation, including case and original script. [Exact qualification evidence](<TEMP>/Guide650-kernel-and-dependency-split-integration-IQQBi6nU/actual-composed-qualification-Evidence652.json)
 
 
 ## Evidence653 — Order durable proof-cache index exports with cache writes
 
-An export targeting the live index holds the cache lock through atomic replacement so it cannot publish selectors older than a completed write from the same cache instance. Detached exports keep their snapshot behavior. [Exact qualification evidence](/tmp/Guide652-durable-proof-cache-index-integration-bYcc1ZAn/actual-composed-qualification-Evidence653.json)
+An export targeting the live index holds the cache lock through atomic replacement so it cannot publish selectors older than a completed write from the same cache instance. Detached exports keep their snapshot behavior. [Exact qualification evidence](<TEMP>/Guide652-durable-proof-cache-index-integration-bYcc1ZAn/actual-composed-qualification-Evidence653.json)
 
 
 ## Evidence654 — Honor cancellation and deadline through final Lean evidence validation
 
-The Lean backend observes cancellation before releasing a proved result and checks the deadline again after the cancellation observation. Expired requests return timeout and cancelled requests within the deadline return an error. Both retain checked evidence with acceptance withdrawn. [Exact qualification evidence](/tmp/Guide653-final-lean-publication-boundary-ix4dKCqM/integration/actual-composed-qualification-Evidence654.json)
+The Lean backend observes cancellation before releasing a proved result and checks the deadline again after the cancellation observation. Expired requests return timeout and cancelled requests within the deadline return an error. Both retain checked evidence with acceptance withdrawn. [Exact qualification evidence](<TEMP>/Guide653-final-lean-publication-boundary-ix4dKCqM/integration/actual-composed-qualification-Evidence654.json)
 
 
 ## Evidence655 — Restore the feedback transaction when exit capture fails
 
-If postimage capture fails during context exit, the transaction restores its journal and releases the writer. A rollback capture failure preserves the body exception when restoration succeeds. Restoration failures still propagate. [Exact qualification evidence](/tmp/Guide654-transaction-exit-integration-ZWtk0vH4/actual-composed-qualification-Evidence655.json)
+If postimage capture fails during context exit, the transaction restores its journal and releases the writer. A rollback capture failure preserves the body exception when restoration succeeds. Restoration failures still propagate. [Exact qualification evidence](<TEMP>/Guide654-transaction-exit-integration-ZWtk0vH4/actual-composed-qualification-Evidence655.json)
 
 
 ## Evidence656 — Honor the declared scope of an external named definition alias
 
-An external alias by name now searches only its explicitly declared target scope when supplied. An out-of-scope same-name definition cannot satisfy the alias or make the in-scope answer ambiguous. Omitted scopes retain the existing search behavior. [Exact qualification evidence](/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence656.json)
+An external alias by name now searches only its explicitly declared target scope when supplied. An out-of-scope same-name definition cannot satisfy the alias or make the in-scope answer ambiguous. Omitted scopes retain the existing search behavior. [Exact qualification evidence](<TEMP>/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence656.json)
 
 
 ## Evidence657 — Stop trusted feedback when state restoration fails
 
-An update uses the existing state-writer transaction and restores its journal when it fails. If restoration fails, the error escapes the trainer and stops the batch before it can process the next receipt. [Exact qualification evidence](/tmp/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence657.json)
+An update uses the existing state-writer transaction and restores its journal when it fails. If restoration fails, the error escapes the trainer and stops the batch before it can process the next receipt. [Exact qualification evidence](<TEMP>/Guide655-admission-feedback-integration-8ySmild7/actual-composed-qualification-Evidence657.json)
 
 
 ## Evidence658 — Preserve typed temporal qualifiers through canonical prose and replay
 
-A supported minimum duration retains its comparator and quantity as a separate temporal facet. Canonical rendering abstains on ambiguous opaque temporal words. The round-trip, fidelity, teacher and decoder paths carry that refusal. Stored round-trip receipts retain their original bytes and identities. [Exact qualification evidence](/tmp/Guide657-complete-temporal-fidelity-kBKd74Xc/actual-composed-qualification-Evidence658.json)
+A supported minimum duration retains its comparator and quantity as a separate temporal facet. Canonical rendering abstains on ambiguous opaque temporal words. The round-trip, fidelity, teacher and decoder paths carry that refusal. Stored round-trip receipts retain their original bytes and identities. [Exact qualification evidence](<TEMP>/Guide657-complete-temporal-fidelity-kBKd74Xc/actual-composed-qualification-Evidence658.json)
 
 
 ## Evidence659 — Check finite counted quantity preservation in installed Lean
 
-The counted preparer pins the current relational owner. The existing native preservation adapter replays the exact typed quantity declaration, bound request and complete generated Lean project. Each selected installed run checks eight concrete obligations and empty axiom dependencies. The separate symbolic counted-threshold profile remains unsupported by this Native route. [Exact qualification evidence](/tmp/Guide658-P3-counted-quantity-current-5zVhWG9l/actual-composed-qualification-Evidence659.json)
+The counted preparer pins the current relational owner. The existing native preservation adapter replays the exact typed quantity declaration, bound request and complete generated Lean project. Each selected installed run checks eight concrete obligations and empty axiom dependencies. The separate symbolic counted-threshold profile remains unsupported by this Native route. [Exact qualification evidence](<TEMP>/Guide658-P3-counted-quantity-current-5zVhWG9l/actual-composed-qualification-Evidence659.json)
 
 
 ## Evidence660 — Recheck the remaining Lean budget at compiler dispatch
 
-The Lean backend recomputes the time remaining after preparing the compile request and observing cancellation. It returns an unaccepted result before dispatch if the deadline has passed or the request was cancelled. Otherwise the compiler receives only the remaining wall and configured CPU allowance. [Exact qualification evidence](/tmp/Guide659-P1-Lean-dispatch-deadline-Ij1TJjPq/actual-composed-qualification-Evidence660.json)
+The Lean backend recomputes the time remaining after preparing the compile request and observing cancellation. It returns an unaccepted result before dispatch if the deadline has passed or the request was cancelled. Otherwise the compiler receives only the remaining wall and configured CPU allowance. [Exact qualification evidence](<TEMP>/Guide659-P1-Lean-dispatch-deadline-Ij1TJjPq/actual-composed-qualification-Evidence660.json)
 
 
 ## Evidence661 — Reject duplicate fields in persisted proof-cache JSON
 
-Cache readers reject duplicate object keys before interpreting a saved record or index. A rejected reload preserves the verified in-memory selection, and canonical historical receipts keep their existing identities. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence661.json)
+Cache readers reject duplicate object keys before interpreting a saved record or index. A rejected reload preserves the verified in-memory selection, and canonical historical receipts keep their existing identities. [Exact qualification evidence](<TEMP>/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence661.json)
 
 
 ## Evidence662 — Bind explicit temporal windows to their source text
 
-An explicit temporal window must match the complete projected source qualifier. A vocabulary that changes its quantity, unit, calendar, relation or anchor receives an abstention. Ordinary lexical alias matching and the minimum-duration projection keep their existing behavior. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence662.json)
+An explicit temporal window must match the complete projected source qualifier. A vocabulary that changes its quantity, unit, calendar, relation or anchor receives an abstention. Ordinary lexical alias matching and the minimum-duration projection keep their existing behavior. [Exact qualification evidence](<TEMP>/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence662.json)
 
 
 ## Evidence663 — Replay near-duplicate grouping across protected split boundaries
 
-The split guard replays retained fingerprints at the declared threshold across mixed protected partitions. Omitted or inconsistent grouping labels cannot erase the detected overlap. Grouped builders require the retained policy. Legacy lineage-only campaigns and compact metadata-free projections keep their existing scope. [Exact qualification evidence](/tmp/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence663.json)
+The split guard replays retained fingerprints at the declared threshold across mixed protected partitions. Omitted or inconsistent grouping labels cannot erase the detected overlap. Grouped builders require the retained policy. Legacy lineage-only campaigns and compact metadata-free projections keep their existing scope. [Exact qualification evidence](<TEMP>/Guide660-reviewed-fixture-correctness-s7L4Xy7V/actual-composed-qualification-Evidence663.json)
 
 
 ## Evidence664 — Prune impossible comparisons during exact fingerprint replay
 
-Fingerprint replay uses shared token prefixes to skip pairs that cannot meet the declared Jaccard threshold. The final comparison and transitive group identifiers remain exact. Empty fingerprints retain separate singleton keys. [Exact qualification evidence](/tmp/Guide663-P8-exact-fingerprint-pruning-906LFYmv/actual-composed-qualification-Evidence664.json)
+Fingerprint replay uses shared token prefixes to skip pairs that cannot meet the declared Jaccard threshold. The final comparison and transitive group identifiers remain exact. Empty fingerprints retain separate singleton keys. [Exact qualification evidence](<TEMP>/Guide663-P8-exact-fingerprint-pruning-906LFYmv/actual-composed-qualification-Evidence664.json)
 
 
 ## Evidence665 — Kernel-check expanded counted threshold preservation
 
-The expanded threshold profile shares closed typed values and represents collisions with a finite table of ordered index pairs. Explicit finite-index proofs and noncomputable internal checkers retain constructive kernel reduction. The canonical lowering and all four proof obligations remain exact. The default profile continues to emit its previous source. [Exact qualification evidence](/tmp/Guide664-threshold-preservation-integration-HHaBJqeR/actual-composed-qualification-Evidence665.json)
+The expanded threshold profile shares closed typed values and represents collisions with a finite table of ordered index pairs. Explicit finite-index proofs and noncomputable internal checkers retain constructive kernel reduction. The canonical lowering and all four proof obligations remain exact. The default profile continues to emit its previous source. [Exact qualification evidence](<TEMP>/Guide664-threshold-preservation-integration-HHaBJqeR/actual-composed-qualification-Evidence665.json)
 
 
 ## Evidence666 — Validate finite values in persisted proof-cache JSON
 
-Persisted proof-cache documents reject non-finite numbers during decoding, including finite-looking exponent tokens that overflow. Excessive nesting becomes the cache reader's existing typed failure. Finite values and existing proof identities retain their interpretation. [Exact qualification evidence](/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence666.json)
+Persisted proof-cache documents reject non-finite numbers during decoding, including finite-looking exponent tokens that overflow. Excessive nesting becomes the cache reader's existing typed failure. Finite values and existing proof identities retain their interpretation. [Exact qualification evidence](<TEMP>/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence666.json)
 
 
 ## Evidence667 — Require distinct statutory uses across source labels
 
-The admission tracker compares intervals within the same legal release, edition, provision and exact extracted view. Different agent-supplied source IDs and document revisions cannot make duplicate or overlapping passages count as two uses. The original source records stay attached, and disjoint intervals and genuinely different declared legal scopes retain their existing paths. [Exact qualification evidence](/tmp/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence667.json)
+The admission tracker compares intervals within the same legal release, edition, provision and exact extracted view. Different agent-supplied source IDs and document revisions cannot make duplicate or overlapping passages count as two uses. The original source records stay attached, and disjoint intervals and genuinely different declared legal scopes retain their existing paths. [Exact qualification evidence](<TEMP>/Guide665-proof-cache-and-source-use-integration-JnirbCEf/actual-composed-qualification-Evidence667.json)
 
 
 ## Evidence668 — Reject malformed Lean translation provenance
 
-The shared parser checks that supplied non-null translation metadata is a mapping before capability probing or proof-cache reuse. Omitting the metadata and supplying explicit null retain their existing semantics. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence668.json)
+The shared parser checks that supplied non-null translation metadata is a mapping before capability probing or proof-cache reuse. Omitting the metadata and supplying explicit null retain their existing semantics. [Exact qualification evidence](<TEMP>/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence668.json)
 
 
 ## Evidence669 — Preserve structured provider policy holds
 
-The recovery classifier recognizes the structured policy code when the provider omits or localizes its message. Existing holds, attempt counts, and independent-work authorization remain in force. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence669.json)
+The recovery classifier recognizes the structured policy code when the provider omits or localizes its message. Existing holds, attempt counts, and independent-work authorization remain in force. [Exact qualification evidence](<TEMP>/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence669.json)
 
 
 ## Evidence670 — Keep physical input custody through viewer verification
 
-The viewer verifier runs before the existing final replay and identity checks of both held physical inputs. The report attaches viewer evidence only after those checks and descriptor closure succeed. [Exact qualification evidence](/tmp/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence670.json)
+The viewer verifier runs before the existing final replay and identity checks of both held physical inputs. The report attaches viewer evidence only after those checks and descriptor closure succeed. [Exact qualification evidence](<TEMP>/Guide667-observer-and-proof-integration-5RjWabyq/actual-composed-qualification-Evidence670.json)
 
 
 ## Evidence671 — Keep in-flight feedback IDs out of terminal duplicate decisions
 
-The existing shared-state transaction guard fences the initial committed receipt snapshot. Active writers leave terminal duplicate decisions to the existing owned recheck. A rollback allows an explicit later caller attempt. Committed receipts remain idempotent. [Exact qualification evidence](/tmp/Guide670-P7-inflight-receipt-ordinary38-on8Sk7bX/actual-composed-qualification-Evidence671.json)
+The existing shared-state transaction guard fences the initial committed receipt snapshot. Active writers leave terminal duplicate decisions to the existing owned recheck. A rollback allows an explicit later caller attempt. Committed receipts remain idempotent. [Exact qualification evidence](<TEMP>/Guide670-P7-inflight-receipt-ordinary38-on8Sk7bX/actual-composed-qualification-Evidence671.json)
+
+### Restore only previously current checkpoints
+
+Checkpoint rollback requires a superseded checkpoint. A checkpoint that has
+only reached admission still requires a promotion decision before it can become
+current. The refusal preserves the current pointer, checkpoint manifests and
+outcome receipts. The existing rollback to a superseded checkpoint remains
+covered by the local software suite using fictional manifests.
 
 
 ## Evidence672 — Qualify the complete installed-Lean preservation roster and retain both counted packet families
 
-The complete selected 19-case installed-Lean preservation roster passed from one frozen source checkout after 585 ordinary cases. The six bounded requests preserve the existing limits. The workflow now retains quantity and threshold build receipts, exact executed sources, and artifacts. [Exact qualification evidence](/tmp/Guide671-P3-Native19-and-CI-retention-lU23qR2c/actual-composed-qualification-Evidence672.json)
+The complete selected 19-case installed-Lean preservation roster passed from one frozen source checkout after 585 ordinary cases. The six bounded requests preserve the existing limits. The workflow now retains quantity and threshold build receipts, exact executed sources, and artifacts. [Exact qualification evidence](<TEMP>/Guide671-P3-Native19-and-CI-retention-lU23qR2c/actual-composed-qualification-Evidence672.json)
 
 
 ## Evidence673 — Reject nonfinite observation times before in-memory proof reuse
 
-Both existing in-memory cache owners require finite observation times before a lookup or put can alter state. The inherited get-or-compute path refuses invalid time before invoking a producer. Finite expiry and backward-clock behavior remain covered. [Exact qualification evidence](/tmp/Guide671-qualified-Native-and-proof-time-guide673-3uBNl5tk/actual-composed-qualification-Evidence673.json)
+Both existing in-memory cache owners require finite observation times before a lookup or put can alter state. The inherited get-or-compute path refuses invalid time before invoking a producer. Finite expiry and backward-clock behavior remain covered. [Exact qualification evidence](<TEMP>/Guide671-qualified-Native-and-proof-time-guide673-3uBNl5tk/actual-composed-qualification-Evidence673.json)
 
 
 ## Evidence674 — Preserve independent process evidence in signed V2 and V3 norm admission
 
-The signed norm admission owners exclude both exact dependency manifest identities from independent process evidence. The original manifest is still replayed under its issuance digest. [Exact qualification evidence](/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence674.json)
+The signed norm admission owners exclude both exact dependency manifest identities from independent process evidence. The original manifest is still replayed under its issuance digest. [Exact qualification evidence](<TEMP>/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence674.json)
 
 
 ## Evidence675 — Bind retained type-capture qualification to exact current release component CIDs
 
-The retained type-capture reader joins the source integrity, representation and dependency evidence CIDs to the exact crosswalk, preservation and dependency roles of the release. [Exact qualification evidence](/tmp/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence675.json)
+The retained type-capture reader joins the source integrity, representation and dependency evidence CIDs to the exact crosswalk, preservation and dependency roles of the release. [Exact qualification evidence](<TEMP>/Guide673-qualified-P2-review-and-type-evidence-6BGJWJdc/actual-composed-qualification-Evidence675.json)
 
 
 ## Evidence676 — Require common extracted coordinates for each declared legal provision revision
 
-The shared reviewed-source tracker binds the extracted view to the exact release, edition, and provision. This profile refuses different views of that revision because its inputs do not carry an alignment witness. Same-view disjoint occurrences and distinct legal revisions retain their existing paths. [Exact qualification evidence](/tmp/Guide675-qualified-reviewed-source-view-guide676-wzc3WMVu/actual-composed-qualification-Evidence676.json)
+The shared reviewed-source tracker binds the extracted view to the exact release, edition, and provision. This profile refuses different views of that revision because its inputs do not carry an alignment witness. Same-view disjoint occurrences and distinct legal revisions retain their existing paths. [Exact qualification evidence](<TEMP>/Guide675-qualified-reviewed-source-view-guide676-wzc3WMVu/actual-composed-qualification-Evidence676.json)
 
 
 ## Evidence677 — Preserve the governing-definition premise in retained FOL kernel claims
 
-The existing kernel-claim owner projects one independently pinned physical FOL type with the original quantifiers. The exact governing-definition occurrence binds the premise under the five preceding parameters. The source and expanded norm constants bind the two sides of the conclusion. The projection carries zero external assumptions and no proof or review authority. Mixed TDFOL and other captured plans remain outside this profile. [Exact qualification evidence](/tmp/Guide676-P2-FOL-kernel-claim-XJDiRHsB/actual-composed-qualification-Evidence677.json)
+The existing kernel-claim owner projects one independently pinned physical FOL type with the original quantifiers. The exact governing-definition occurrence binds the premise under the five preceding parameters. The source and expanded norm constants bind the two sides of the conclusion. The projection carries zero external assumptions and no proof or review authority. Mixed TDFOL and other captured plans remain outside this profile. [Exact qualification evidence](<TEMP>/Guide676-P2-FOL-kernel-claim-XJDiRHsB/actual-composed-qualification-Evidence677.json)
 
 
 ## Evidence678 — Retain mixed TDFOL role order and the Object premise in kernel claims
 
-The mixed TDFOL profile checks both ordered role applications and the Object restriction of the captured mixed atom interpretation. The FOL profile requires its explicit unchanged-atom binding. A projected claim retains the governing-definition premise and carries zero external assumptions. [Exact qualification evidence](/tmp/Guide677-P2-mixed-kernel-7bYCcM3G/actual-composed-qualification-Evidence678.json)
+The mixed TDFOL profile checks both ordered role applications and the Object restriction of the captured mixed atom interpretation. The FOL profile requires its explicit unchanged-atom binding. A projected claim retains the governing-definition premise and carries zero external assumptions. [Exact qualification evidence](<TEMP>/Guide677-P2-mixed-kernel-7bYCcM3G/actual-composed-qualification-Evidence678.json)
 
 
 ## Evidence679 — Bind checked feedback to its citation and retain the v563 type capture
 
-Checked feedback requires the current citation on a reviewed source already matched to the selected obligation. The new v563 FOL type capture independently verifies the retained plan and preserves the governing-definition premise in the typed claim. [Exact qualification evidence](/tmp/Guide678-v563-and-cited-feedback-integration-qRiAXLLx/actual-composed-qualification-Evidence679.json)
+Checked feedback requires the current citation on a reviewed source already matched to the selected obligation. The new v563 FOL type capture independently verifies the retained plan and preserves the governing-definition premise in the typed claim. [Exact qualification evidence](<TEMP>/Guide678-v563-and-cited-feedback-integration-qRiAXLLx/actual-composed-qualification-Evidence679.json)
 
 
 ## Evidence680 — Verify inside and absent exception scope through both reconstruction directions
 
-Six cases cover obligation, permission, and prohibition with an explicit exception inside the modality or no explicit negated exception. Each case keeps its typed syntax and ordered argument roles and differs from the outside-exception case. The absent-exception fixture retains its positive condition. [Exact qualification evidence](/tmp/Guide679-P6-exception-scope-ordinary-dah3Gmln/actual-composed-qualification-Evidence680.json)
+Six cases cover obligation, permission, and prohibition with an explicit exception inside the modality or no explicit negated exception. Each case keeps its typed syntax and ordered argument roles and differs from the outside-exception case. The absent-exception fixture retains its positive condition. [Exact qualification evidence](<TEMP>/Guide679-P6-exception-scope-ordinary-dah3Gmln/actual-composed-qualification-Evidence680.json)
 
 
 ## Evidence681 — Reject nonfinite proof-cache entry expiry inputs
 
-Direct proof-cache entry helpers reject nonfinite observation times and selected TTLs before computing expiry. The tests cover backwards observation time, the exact expiry boundary, and disabled zero TTL. [Exact qualification evidence](/tmp/Guide680-P1-entry-finite-ordinary-nyv3sjzo/actual-composed-qualification-Evidence681.json)
+Direct proof-cache entry helpers reject nonfinite observation times and selected TTLs before computing expiry. The tests cover backwards observation time, the exact expiry boundary, and disabled zero TTL. [Exact qualification evidence](<TEMP>/Guide680-P1-entry-finite-ordinary-nyv3sjzo/actual-composed-qualification-Evidence681.json)
 
 
 ## Evidence682 — Build the selected V4 release fixture once
 
-The V4 release fixture builds its source-use preservation artifact directly and retains the existing signed-review, physical replay and detached custody checks. With identical fictional signers and physical files, the old and revised fixtures produced identical request bytes and the same 10-module, 39-file project with 30 conditional obligations. [Exact qualification evidence](/tmp/Guide681-P2-release-fixture-efficiency-yt5h4gqw/actual-composed-qualification-Evidence682.json)
+The V4 release fixture builds its source-use preservation artifact directly and retains the existing signed-review, physical replay and detached custody checks. With identical fictional signers and physical files, the old and revised fixtures produced identical request bytes and the same 10-module, 39-file project with 30 conditional obligations. [Exact qualification evidence](<TEMP>/Guide681-P2-release-fixture-efficiency-yt5h4gqw/actual-composed-qualification-Evidence682.json)
 
 
 ## Evidence683 — Skip the unused realization in two V4 refusal fixtures
 
-The two V4 retention refusal fixtures keep independent physical paths and the actual CLI validation. They build the same typed request without deriving an unused realization. Both cases passed. In the shared-input comparison, fixture preparation took 46.04 seconds before and 5.20 seconds after, with identical request bytes. [Exact qualification evidence](/tmp/Guide682-P2-existing-owner-ordinary53-BCfsolCz/actual-composed-qualification-Evidence683.json)
+The two V4 retention refusal fixtures keep independent physical paths and the actual CLI validation. They build the same typed request without deriving an unused realization. Both cases passed. In the shared-input comparison, fixture preparation took 46.04 seconds before and 5.20 seconds after, with identical request bytes. [Exact qualification evidence](<TEMP>/Guide682-P2-existing-owner-ordinary53-BCfsolCz/actual-composed-qualification-Evidence683.json)
 
 
 ## Evidence684 — Preserve large integer proof-cache TTLs
 
-The proof-cache expiry helper checks built-in integers without converting them to float. Large positive and negative TTLs retain the previous semantics. Other numeric inputs still use the existing finiteness check. [Exact qualification evidence](/tmp/Guide683-P1-integer-TTL-ordinary-dgrvq13k/actual-composed-qualification-Evidence684.json)
+The proof-cache expiry helper checks built-in integers without converting them to float. Large positive and negative TTLs retain the previous semantics. Other numeric inputs still use the existing finiteness check. [Exact qualification evidence](<TEMP>/Guide683-P1-integer-TTL-ordinary-dgrvq13k/actual-composed-qualification-Evidence684.json)
 
 
 ## Evidence685 — Requalify reviewed Phase 4 retrieval fixtures on Guide684
 
-The four passed cases cover V4 checkpoint and index replay with zero and three updates, authenticated context preservation, and lexical abstention. The retained V2 lexical fixture brings the maximum to 23 authored-vector updates. Qualification applies to the authored CPU software fixtures. [Exact qualification evidence](/tmp/Guide684-P4-ordinary4-docs-only-6FpHWgUp/actual-composed-qualification-Evidence685.json)
+The four passed cases cover V4 checkpoint and index replay with zero and three updates, authenticated context preservation, and lexical abstention. The retained V2 lexical fixture brings the maximum to 23 authored-vector updates. Qualification applies to the authored CPU software fixtures. [Exact qualification evidence](<TEMP>/Guide684-P4-ordinary4-docs-only-6FpHWgUp/actual-composed-qualification-Evidence685.json)
 
 
 ## Evidence686 — Share the FOL test request across two release consumers
 
-The checked preflight and retained CLI fixtures use one planned FOL request after verifying its bindings. The selected 11 cases passed. The planner observer recorded three returns: one shared FOL plan, one separate TDFOL plan and one separate FOL plan for case 41. [Exact qualification evidence](/tmp/Guide685-P2-shared-FOL-fixture-ordinary11-mlUIQv62/actual-composed-qualification-Evidence686.json)
+The checked preflight and retained CLI fixtures use one planned FOL request after verifying its bindings. The selected 11 cases passed. The planner observer recorded three returns: one shared FOL plan, one separate TDFOL plan and one separate FOL plan for case 41. [Exact qualification evidence](<TEMP>/Guide685-P2-shared-FOL-fixture-ordinary11-mlUIQv62/actual-composed-qualification-Evidence686.json)
 
 
 ## Evidence687 — Skip the unused realization in the paired-cache fixture
 
-On the same physical paths with the same fictional signers, both setup paths emitted identical V4 request bytes. Fixture construction took 46.48 CPU seconds before and 5.25 after. The exact paired-cache replay and four refusal cases passed with the live validation, archive, workspace-deletion and replay assertions intact. [Exact qualification evidence](/tmp/Guide686-P2-paired-cache-request-only-ordinary5-SEdjayY0/actual-composed-qualification-Evidence687.json)
+On the same physical paths with the same fictional signers, both setup paths emitted identical V4 request bytes. Fixture construction took 46.48 CPU seconds before and 5.25 after. The exact paired-cache replay and four refusal cases passed with the live validation, archive, workspace-deletion and replay assertions intact. [Exact qualification evidence](<TEMP>/Guide686-P2-paired-cache-request-only-ordinary5-SEdjayY0/actual-composed-qualification-Evidence687.json)
 
 
 ## Evidence688 — Use the standard JSON string encoder for canonical scalar bytes
 
-Use the standard string-escaping primitive for canonical UTF-8 JSON strings, retaining the existing byte, NUL, and UTF-8 checks. All 137 owning cases passed. Three interpretation-review cases failed at the existing graph dependency pin. The same three node IDs and failure messages were reproduced on the unchanged published base. [Exact qualification evidence](/tmp/Guide687-P2-scalar-wire-ordinary-b6WYkf06/actual-composed-qualification-Evidence688.json)
+Use the standard string-escaping primitive for canonical UTF-8 JSON strings, retaining the existing byte, NUL, and UTF-8 checks. All 137 owning cases passed. Three interpretation-review cases failed at the existing graph dependency pin. The same three node IDs and failure messages were reproduced on the unchanged published base. [Exact qualification evidence](<TEMP>/Guide687-P2-scalar-wire-ordinary-b6WYkf06/actual-composed-qualification-Evidence688.json)
 
 
 ## Evidence689 — Refresh the two exact graph dependency pins
 
-The counted and parent profiles now pin the current canonical graph dependency. The exact graph-owner path, SHA-256, and retained producer checks remain enforced. All 13 selected cases passed, including the three previously failing parent cases and the dependency tamper controls. [Exact qualification evidence](/tmp/Guide688-P2-graph-pins-ordinary13-oAf54h4q/actual-composed-qualification-Evidence689.json)
+The counted and parent profiles now pin the current canonical graph dependency. The exact graph-owner path, SHA-256, and retained producer checks remain enforced. All 13 selected cases passed, including the three previously failing parent cases and the dependency tamper controls. [Exact qualification evidence](<TEMP>/Guide688-P2-graph-pins-ordinary13-oAf54h4q/actual-composed-qualification-Evidence689.json)
 
 
 ## Evidence690 — Validate direct unified proof cache time inputs
 
-Direct unified proof-entry age and expiry checks now reject nonfinite inputs. Disabled TTL still avoids reading the clock, and large finite integer TTLs keep their existing behavior. All 145 owning cases passed, including 128 retained cases and 17 additions. [Exact qualification evidence](/tmp/Guide689-P1-unified-entry-ordinary-rv89hcus/actual-composed-qualification-Evidence690.json)
+Direct unified proof-entry age and expiry checks now reject nonfinite inputs. Disabled TTL still avoids reading the clock, and large finite integer TTLs keep their existing behavior. All 145 owning cases passed, including 128 retained cases and 17 additions. [Exact qualification evidence](<TEMP>/Guide689-P1-unified-entry-ordinary-rv89hcus/actual-composed-qualification-Evidence690.json)
 
 
 ## Current managed Lean proof-cache replay
 
-The selected fictional `lean-kernel-verification/v3` cache case passed on Datasets `92767195` with Lean 4.34.1. The run made one version probe and two compiler calls. It reopened the cache, reused the exact record, and refused three artifact and six context mismatches with zero additional Native calls. The Native and parent processes were reaped, and the recorded Source and resource custody closed. [Managed cache qualification](/tmp/LegalIR-D927-current-managed-cache-Native1-6FEDQDH7/actual-current-D927-native-proof-cache-qualified-closed.json)
+The selected fictional `lean-kernel-verification/v3` cache case passed on Datasets `92767195` with Lean 4.34.1. The run made one version probe and two compiler calls. It reopened the cache, reused the exact record, and refused three artifact and six context mismatches with zero additional Native calls. The Native and parent processes were reaped, and the recorded Source and resource custody closed. [Managed cache qualification](<TEMP>/LegalIR-D927-current-managed-cache-Native1-6FEDQDH7/actual-current-D927-native-proof-cache-qualified-closed.json)
 
 
 ## Phase 8 reviewed rich-context retention
 
 The existing retention evaluator compares reviewed V2 and V3 single-context records and V4 aggregate-context records. The comparison fixes the saved TRAIN commitments and full examples, source rows, context receipts, encoder and compiler inputs, and budgets across both sides. It checks both saved admissions and their row and cache commitments before scoring either side, then recomputes the reported metrics. The emitted flags remain `current_training_admission_replayed=False` and `training_review_signatures_reverified=False`.
 
-The unchanged evaluator refused the new aggregate case after fixture setup. On the candidate, 36 rich-context cases and 34 source-only regressions passed in two ordinary validation cohorts using fictional signed review fixtures and authored callbacks. This run supplies software test evidence only. Model training and evaluation, legal meaning, Native proofs, and corpus qualification remain outside its scope. [Qualification receipt](/tmp/LegalIR-6b46-rich-retention-ordinary-QOekJ4Vn/actual-rich-context-candidate-qualification-closed.json)
+The unchanged evaluator refused the new aggregate case after fixture setup. On the candidate, 36 rich-context cases and 34 source-only regressions passed in two ordinary validation cohorts using fictional signed review fixtures and authored callbacks. This run supplies software test evidence only. Model training and evaluation, legal meaning, Native proofs, and corpus qualification remain outside its scope. [Qualification receipt](<TEMP>/LegalIR-6b46-rich-retention-ordinary-QOekJ4Vn/actual-rich-context-candidate-qualification-closed.json)
 
 
 ## Phase 2 masks on blocked reviewed consumer receipts
 
 The shared V2 and V3 consumer receipt paths clear both the training and gold evaluation masks when a batch is blocked, including a refusal after admission identity changes. The underlying admission assessment and the ready receipt rules remain intact. A refusal on exit still does not undo callback effects.
 
-The unchanged consumer passed the ready control and failed all three blocked-mask controls. The candidate passed all 26 selected cases, including the same four controls and 22 retained fictional signed-review regressions. The nonzero mask controls exercise the consumer interface with a stubbed admission assessment. The run establishes no statutory meaning or production admission. [Qualification receipt](/tmp/LegalIR-33c602-P2-blocked-consumer-masks-qh11c6rg/actual-blocked-consumer-masks-ordinary26-closed.json)
+The unchanged consumer passed the ready control and failed all three blocked-mask controls. The candidate passed all 26 selected cases, including the same four controls and 22 retained fictional signed-review regressions. The nonzero mask controls exercise the consumer interface with a stubbed admission assessment. The run establishes no statutory meaning or production admission. [Qualification receipt](<TEMP>/LegalIR-33c602-P2-blocked-consumer-masks-qh11c6rg/actual-blocked-consumer-masks-ordinary26-closed.json)
+
+## Preserve current trust through reviewed training preparation
+
+Mixed V3 staging uses the same versioned admission replay as its source
+consumer. Previously a valid signed fictional component with newer,
+independently pinned trust reached staging and then failed at its second
+assessment. Staging now stores the matching complete assessment. Decoder
+preparation replays the supplied trust and verifies the staged package
+identity before tokenization. Omitted or revoked trust blocks preparation.
+The fixtures preserve the typed targets and zero production masks.
+
+The next validation follows current trust across a direct successor and
+readmission after withdrawal. Four signed-fixture comparisons reproduced
+acceptance of a missing package, an older registry, a lower revocation
+generation, and a changed registry at the same generation. Staging now
+checks the prior positive stage's package. Decoder replay checks that
+lineage again before tokenization, including archives formed by the
+earlier staging code. All 18 selected local controls passed.
 
 
 ## Reviewed-evaluation supervisor final CLI source check
 
 The existing supervisor now rechecks the pinned digest of its fixed evaluation CLI after the last source callback and final audit checks. A changed digest blocks the success result. The fixed entrypoint, bounded reader, output checks and task authority rules are unchanged.
 
-The unchanged dispatcher returned success on all four simulated profiles after the callback changed the observed CLI bytes. All four controls and all 45 retained dispatch tests passed with the closing check. The simulated evaluator covers the adapter boundary. The run establishes no physical evaluation, model, legal, or Native qualification. [Qualification receipt](/tmp/LegalIR-437b-supervisor-final-cli-8h_3e74f/actual-supervisor-final-cli-ordinary49-closed.json)
+The unchanged dispatcher returned success on all four simulated profiles after the callback changed the observed CLI bytes. All four controls and all 45 retained dispatch tests passed with the closing check. The simulated evaluator covers the adapter boundary. The run establishes no physical evaluation, model, legal, or Native qualification. [Qualification receipt](<TEMP>/LegalIR-437b-supervisor-final-cli-8h_3e74f/actual-supervisor-final-cli-ordinary49-closed.json)
 
 
 ## Unambiguous Lean and Lake version observations
 
 The original corpus toolchain probe and the retained build, preservation, parent-norm and elaboration readers share one check for a complete version banner matching the selected Lean toolchain. An additional version banner on either stream blocks qualification. An ordinary warning remains a diagnostic. Existing command, binary, dependency and packet pins still apply.
 
-On the published baseline, nine controls returned a version observation where refusal was expected. The candidate passed 32 focused tests, 11 build and preservation-packet cases, and two retained elaboration cases. Positive banner shapes were taken from the archived installed Lean 4.34.1 run. These ordinary tests qualify version parsing and receipt replay. They supply no fresh Native execution or statutory proof evidence. [Qualification receipt](/tmp/LegalIR-27d4-unambiguous-native-version-yu8uwrii/actual-unambiguous-version-ordinary45-closed.json)
+On the published baseline, nine controls returned a version observation where refusal was expected. The candidate passed 32 focused tests, 11 build and preservation-packet cases, and two retained elaboration cases. Positive banner shapes were taken from the archived installed Lean 4.34.1 run. These ordinary tests qualify version parsing and receipt replay. They supply no fresh Native execution or statutory proof evidence. [Qualification receipt](<TEMP>/LegalIR-27d4-unambiguous-native-version-yu8uwrii/actual-unambiguous-version-ordinary45-closed.json)
 
 
 ## Reviewed decoder tokenizer IDs after readback
 
 Decoder input preparation now rereads its BOS, EOS, and vocabulary integer attributes after the last registry and admission checks. The comparison bypasses descriptors and requires exact plain integers. A late change can no longer publish token wires under stale scalar settings. The full tokenizer serialization, source context, admitted target, and token budget checks still apply.
 
-The published baseline accepted eight late-ID changes across both maintained fixture layouts. The candidate passed 29 ordinary cases. After naming the regression for the existing decoder CI selector and adding two descriptor controls, the final twelve regression cases passed. The 19 retained declarations are unchanged. These runs use fictional reviewed inputs and tokenizer fixtures without fitting a model. [Qualification receipt](/tmp/LegalIR-0afc-final-tokenizer-identity-0iboaxj9/actual-final-tokenizer-ordinary31-closed.json)
+The published baseline accepted eight late-ID changes across both maintained fixture layouts. The candidate passed 29 ordinary cases. After naming the regression for the existing decoder CI selector and adding two descriptor controls, the final twelve regression cases passed. The 19 retained declarations are unchanged. These runs use fictional reviewed inputs and tokenizer fixtures without fitting a model. [Qualification receipt](<TEMP>/LegalIR-0afc-final-tokenizer-identity-0iboaxj9/actual-final-tokenizer-ordinary31-closed.json)
 
 
 ## CID rendering during reviewed admission
 
 The shared CID utility renders stock CIDv1 base32 through the standard library after the existing multiformats library constructs and validates the wire bytes. Canonical validation still decodes and checks the entire CID and compares its exact spelling. Alternate encodings and registered raw encoder overrides retain library rendering.
 
-All 155 CID cases and 231 proof-cache cases passed locally. The guarded renderer produced identical strings for 2,048 synthetic CIDs, with median CPU time of 0.297 seconds versus 0.585 seconds on the published code. Two existing checkpoint-isolation cases passed in both matched local runs, with pytest wall time of 99.880 seconds versus 117.710 seconds. The 639-case admission step remains unqualified after its earlier timeout. [Qualification receipt](/tmp/LegalIR-6dc-admission-cid-performance-CckuuwLJ/actual-final-guarded-CID-386-and-checkpoint2-closed.json)
+All 155 CID cases and 231 proof-cache cases passed locally. The guarded renderer produced identical strings for 2,048 synthetic CIDs, with median CPU time of 0.297 seconds versus 0.585 seconds on the published code. Two existing checkpoint-isolation cases passed in both matched local runs, with pytest wall time of 99.880 seconds versus 117.710 seconds. The 639-case admission step remains unqualified after its earlier timeout. [Qualification receipt](<TEMP>/LegalIR-6dc-admission-cid-performance-CckuuwLJ/actual-final-guarded-CID-386-and-checkpoint2-closed.json)
 
 
 ## CID contracts in local Legal V2 CI
 
-Pushes and pull requests that change the CID owning tests now trigger the Legal V2 workflow. The focused proof, cache and storage step runs those tests with the original proof and storage contracts. The local invocation passed 1,049 cases, including all 155 CID cases, with the four existing Native deselections. Collection, execution, and JUnit agreed in order. [Local qualification](/tmp/LegalIR-aea9-CID-proof-contracts1049-04Y2PwvX/actual-aea9-proof-contracts-with-CID-1049-closed.json)
+Pushes and pull requests that change the CID owning tests now trigger the Legal V2 workflow. The focused proof, cache and storage step runs those tests with the original proof and storage contracts. The local invocation passed 1,049 cases, including all 155 CID cases, with the four existing Native deselections. Collection, execution, and JUnit agreed in order. [Local qualification](<TEMP>/LegalIR-aea9-CID-proof-contracts1049-04Y2PwvX/actual-aea9-proof-contracts-with-CID-1049-closed.json)
 
-The separate admission step collected the same 639 cases on the published CID renderer. Its local run reached the existing 540-second CPU limit and did not produce a final JUnit report. [Admission attempt](/tmp/LegalIR-aea9-admission639-4nn8aj0x/actual-aea9-admission639-SIGXCPU-original-limits-closed-v01.json)
+The separate admission step collected the same 639 cases on the published CID renderer. Its local run reached the existing 540-second CPU limit and did not produce a final JUnit report. [Admission attempt](<TEMP>/LegalIR-aea9-admission639-4nn8aj0x/actual-aea9-admission639-SIGXCPU-original-limits-closed-v01.json)
 
 
 ## CID digest validation during reviewed admission
 
 The shared CID validator still requires the library decoder and checks the exact canonical spelling. A decoded SHA-256 multihash with the exact full-size wire header and length reuses the decoder's length check. Other shapes continue through library unwrapping.
 
-All 390 focused CID and cache tests and the 1,053 local proof/cache/storage workflow tests passed. The workflow retained four Native deselections. Median CPU time for 2,048 stock SHA-256 CID validations was 0.367 seconds versus 0.494 on the prior code. The same three signed V3 handoff cases passed in 271.35 seconds versus 282.72 on the prior code. The exact 639-case admission step collected the same roster and reached its existing resource limit with 538 progress markers and no final JUnit. [Qualification receipt](/tmp/LegalIR-a3fb-cid-validated-digest-advJni8u/actual-current-cid-digest-qualification-closed.json)
+All 390 focused CID and cache tests and the 1,053 local proof/cache/storage workflow tests passed. The workflow retained four Native deselections. Median CPU time for 2,048 stock SHA-256 CID validations was 0.367 seconds versus 0.494 on the prior code. The same three signed V3 handoff cases passed in 271.35 seconds versus 282.72 on the prior code. The exact 639-case admission step collected the same roster and reached its existing resource limit with 538 progress markers and no final JUnit. [Qualification receipt](<TEMP>/LegalIR-a3fb-cid-validated-digest-advJni8u/actual-current-cid-digest-qualification-closed.json)
 
 
 ## Exact repeated typed coverage intervals in V3 admission
 
-A private V3 experiment reused identical four-coordinate intervals only within one validated source unit. The experiment remains unadopted, preserving the published V3 producer and signing subject. The baseline rebuilt 41 intervals for three distinct unit spans. The two new controls verify reuse and refusal of a changed UTF-8 endpoint. The focused suite passed 81 tests and 22 subtests. The three signed V3 handoff cases took 273.42 seconds, compared with 271.35 on the previous code. The unchanged admission workflow collected all 641 cases and reached its existing limit after 540 progress markers. Final JUnit was unavailable. [Qualification receipt](/tmp/LegalIR-8c494c92-v3-coverage-O6efVYls/actual-v3-coverage-and-attachment-lock-qualified-closed.json)
+A private V3 experiment reused identical four-coordinate intervals only within one validated source unit. The experiment remains unadopted, preserving the published V3 producer and signing subject. The baseline rebuilt 41 intervals for three distinct unit spans. The two new controls verify reuse and refusal of a changed UTF-8 endpoint. The focused suite passed 81 tests and 22 subtests. The three signed V3 handoff cases took 273.42 seconds, compared with 271.35 on the previous code. The unchanged admission workflow collected all 641 cases and reached its existing limit after 540 progress markers. Final JUnit was unavailable. [Qualification receipt](<TEMP>/LegalIR-8c494c92-v3-coverage-O6efVYls/actual-v3-coverage-and-attachment-lock-qualified-closed.json)
 
 ## Attachment accounting lock refusal
 
-The test-only resource control injects an accounting lock refusal after child identity is persisted. It verifies that the private child remains behind its startup barriers, cleanup closes the private compute lease, and the storage claim stays retained. All 46 selected tests passed, covering the new test, three adjacent attachment controls and 42 retained tests. [Lock qualification](/tmp/LegalIR-8c-attachment-lock-ordinary-JtC3HreD/actual-current-8c-attachment-lock-ordinary46-qualified-closed.json)
+The test-only resource control injects an accounting lock refusal after child identity is persisted. It verifies that the private child remains behind its startup barriers, cleanup closes the private compute lease, and the storage claim stays retained. All 46 selected tests passed, covering the new test, three adjacent attachment controls and 42 retained tests. [Lock qualification](<TEMP>/LegalIR-8c-attachment-lock-ordinary-JtC3HreD/actual-current-8c-attachment-lock-ordinary46-qualified-closed.json)
 
 
 ### Compact producer custody in the contracts lane
@@ -5249,7 +6353,7 @@ existing local validation owner. The cache test performed no extra compiler
 commands during exact reuse or mismatch checks. The quoted-identifier test
 passed by refusing before compiler launch. This records local engineering
 qualification. Hosted CI, statutory meaning, and model evidence remain
-separate. [Local qualification](/tmp/LegalIR-978e-generic-native-guard-1ALLlwKu/actual-current-generic-native-three-guard-closed.json)
+separate. [Local qualification](<TEMP>/LegalIR-978e-generic-native-guard-1ALLlwKu/actual-current-generic-native-three-guard-closed.json)
 
 
 ### Collect the existing Hybrid V2 refusal regressions
@@ -5262,7 +6366,7 @@ omits required certificate fields.
 The local Hybrid V2 job previously collected and passed 77 tests. After
 restoring the two controls, all 79 declared cases collected and passed
 without failures, errors, or skips. The existing selector, fixtures and
-product implementation are unchanged. [Local qualification](/tmp/LegalIR-f66d-reasoner-nested-tests-private-6uwTd0Qb/actual-f66d-HybridV2-restore-two-owning-tests-ordinary79-closed.json)
+product implementation are unchanged. [Local qualification](<TEMP>/LegalIR-f66d-reasoner-nested-tests-private-6uwTd0Qb/actual-f66d-HybridV2-restore-two-owning-tests-ordinary79-closed.json)
 
 
 ### External benchmark decompiler readings
@@ -5278,7 +6382,7 @@ absent text and a matching sentence followed by a contradiction. All 82
 owning cases and 60 downstream promotion-gate cases passed locally after
 the repair. This records benchmark scoring behavior. The evaluation-only
 restriction remains in force.
-[Local qualification](/tmp/LegalIR-922d-external-decompiler-reading-Vc5xZRx4/actual-current-external-decompiler-benchmark142-closed.json)
+[Local qualification](<TEMP>/LegalIR-922d-external-decompiler-reading-Vc5xZRx4/actual-current-external-decompiler-benchmark142-closed.json)
 
 
 ### Preserve explicit effective-date clauses in calendar routing
@@ -5294,7 +6398,7 @@ passed after the repair. Under the existing managed validation owner,
 installed Lean 4.34.1 accepted the inclusive start fixture and rejected
 the assertion at the preceding day. These are fictional preservation
 fixtures with all statutory review and release boundaries intact.
-[Qualification](/tmp/LegalIR-8bd2-effective-date-routing-KbnkvPdN/actual-current-effective-date-routing-310-native2-closed.json)
+[Qualification](<TEMP>/LegalIR-8bd2-effective-date-routing-KbnkvPdN/actual-current-effective-date-routing-310-native2-closed.json)
 
 
 ### Check reviewed V2 retrieval inputs after the callback
@@ -5305,8 +6409,18 @@ Both mutation controls returned a stale result before this change. All
 19 V2 and 13 V3 controls passed after the change using fictional reviewed
 inputs. The separate source-bound and aggregate cohort reached its local
 time limit before writing JUnit. Its outcome remains unqualified.
-[Local qualification](/tmp/LegalIR-2638-rich-v2-closing-fence-qcew19kz/actual-current-rich-v2-callback-32-closed.json)
+[Local qualification](<TEMP>/LegalIR-2638-rich-v2-closing-fence-qcew19kz/actual-current-rich-v2-callback-32-closed.json)
 
+
+### Recheck direct reviewed V2 consumer results at callback exit
+
+The direct V2 training and held-out consumers now use the closing admission
+replay already used when a bound source is supplied. Previously, both signed
+fictional controls could return a callback result even after the supplied
+review time reached a declared key revocation. The closing replay blocks
+those results and clears eligibility masks on the refusal receipt. Each
+callback still runs once, and the preparation receipt retains its original
+identity.
 
 ### Prepare ordinary validation from a pinned job and existing binding
 
@@ -5322,7 +6436,7 @@ root identity check was added. It now refuses before admission. All 116
 selected ordinary cases passed, including the retained capacity, legacy
 and post-attachment lock controls. These fixtures supplied no live decoder
 binding or execution result.
-[Local qualification](/tmp/LegalIR-ff3c-existing-job-binding-9ywlg7j7/actual-current-job-binding-116-closed.json)
+[Local qualification](<TEMP>/LegalIR-ff3c-existing-job-binding-9ywlg7j7/actual-current-job-binding-116-closed.json)
 
 
 ### Check physical law-row and proof-feedback record identities
@@ -5337,7 +6451,7 @@ Direct proof-feedback lookup now checks the requested content address using
 the same record reader as replay. A valid record saved under another address
 previously returned from direct lookup. All 76 owning cases passed after the
 repair. Both qualification cohorts used local isolated pytest invocations.
-[Local qualification](/tmp/LegalIR-33a9-identity-closures-5jjf8vsg/actual-current-physical-and-feedback-identity-closures.json)
+[Local qualification](<TEMP>/LegalIR-33a9-identity-closures-5jjf8vsg/actual-current-physical-and-feedback-identity-closures.json)
 
 
 ### Reject unsupported native shapes during canonical reconstruction
@@ -5351,7 +6465,7 @@ alias and generated mappings passed. The isolated ordinary runs passed
 134 canonical and calendar cases and 26 rule-composition cases. Seven
 native cases were deselected. Two preliminary collection errors were
 resolved by adding the exact eager dependencies to the isolated projection.
-[Qualification](/tmp/LegalIR-97c4-rule-composition-recovered-ddrwpkv1/actual-current-canonical-inverse-160-closed.json)
+[Qualification](<TEMP>/LegalIR-97c4-rule-composition-recovered-ddrwpkv1/actual-current-canonical-inverse-160-closed.json)
 
 ### Replay both retained Title 10 source views
 
@@ -5369,7 +6483,7 @@ and independently pinned row hashes. The next source integration needs
 both existing readers and a signed crosswalk that binds both view identities
 and both selectors. Governing scope, independent review, paired-cache and
 entity custody still require their own evidence.
-[Retained dual-view replay](/tmp/LegalIR-97c4-canonical-inverse-recovered-8api71ui/actual-title10-dual-view-retained-replay.json)
+[Retained dual-view replay](<TEMP>/LegalIR-97c4-canonical-inverse-recovered-8api71ui/actual-title10-dual-view-retained-replay.json)
 
 
 ### Replay signed reviewed and physical HTML views in V4
@@ -5393,7 +6507,7 @@ The source helpers replayed all three retained Title 10 rows and five exact
 occurrences. Five altered UTF-8 coordinates were refused. The retained
 source observation supplies neither independent meaning review nor the
 signed law/cache/entity component required for statutory release.
-[Qualification](/tmp/LegalIR-a7b4-retained-title10-crosswalk-7eh20xkt/actual-current-v4-dual-view-15-closed.json)
+[Qualification](<TEMP>/LegalIR-a7b4-retained-title10-crosswalk-7eh20xkt/actual-current-v4-dual-view-15-closed.json)
 
 
 ### Enforce the caller's benchmark population through compiler promotion
@@ -5413,7 +6527,7 @@ from the one replayed. The final isolated local pytest run passed 183 cases,
 including 41 population cases and all 142 retained producer and gate cases.
 These runs used `-c /dev/null --noconftest`. No actual model evaluation,
 independent statutory review, or native proof is covered by the fixture runs.
-[Qualification](/tmp/LegalIR-2e189-external-population-ks7yq5uz/actual-compiler-external-population-183-closed.json)
+[Qualification](<TEMP>/LegalIR-2e189-external-population-ks7yq5uz/actual-compiler-external-population-183-closed.json)
 
 
 ### Replay retained dual-view requests after the local files disappear
@@ -5434,7 +6548,7 @@ exact local copy of the retained Title 10 law reproduced the original
 preflight, all three rows and five occurrence selectors. Independent review
 and the complete paired-cache and entity artifacts for the actual pilot
 remain required.
-[Qualification](/tmp/LegalIR-9ce5-detached-dual-view-_u8pdbds/actual-detached-dual-view-ordinary64-closed.json)
+[Qualification](<TEMP>/LegalIR-9ce5-detached-dual-view-_u8pdbds/actual-detached-dual-view-ordinary64-closed.json)
 
 
 ### Preserve the committed proof selectors across independent cache writers
@@ -5456,7 +6570,7 @@ crash during a SQL case. Its terminal evidence remains recorded. A separate
 two-process check observed the second writer wait while the first was held
 at replacement. A fresh cache retained both new selections and the older
 exact record. Native Lean and model qualification are separate.
-[Qualification](/tmp/LegalIR-4eaa-durable-proof-index-bm09ks3z/actual-current-proof-index-233-closed.json)
+[Qualification](<TEMP>/LegalIR-4eaa-durable-proof-index-bm09ks3z/actual-current-proof-index-233-closed.json)
 
 
 ### Prepare physical entity selectors before a crosswalk is signed
@@ -5486,7 +6600,7 @@ The retained Title 10 pilot still requires a selected interpretation,
 independent review, and the complete matching paired-cache and entity
 artifacts. Its complete 1,649-span coordinate report needs 1,315,975 bytes
 even as compact JSON. The V4 transport's current 1,000,000-byte generic
-artifact limit prevents carrying it inline. [Qualification](/tmp/LegalIR-77837-presign-entity-selectors-zxpa0n51/actual-presign-selectors-19-and-graph-parity-closed.json)
+artifact limit prevents carrying it inline. [Qualification](<TEMP>/LegalIR-77837-presign-entity-selectors-zxpa0n51/actual-presign-selectors-19-and-graph-parity-closed.json)
 
 
 ### Carry complete coordinate reports through signed V4 dual-view release
@@ -5513,7 +6627,7 @@ Title 10 report against its three retained Parquet rows. That check
 qualifies the coordinate reader. Independent review and the matching
 paired-cache and entity artifacts remain prerequisites for an actual
 Title 10 release.
-[Qualification](/tmp/LegalIR-d548-complete-coordinate-transport-jm2487i6/actual-complete-coordinate-transport-qualification.json)
+[Qualification](<TEMP>/LegalIR-d548-complete-coordinate-transport-jm2487i6/actual-complete-coordinate-transport-qualification.json)
 
 
 ### Preserve Title 10 documentary spans before producer observation
@@ -5542,7 +6656,7 @@ root-bound historical migration still needs qualification at that root.
 Independent substantive review, a selected release roster and matching
 entity data are still required before signing a real release crosswalk.
 
-[Qualification](/tmp/LegalIR-0bce-title10-source-only-lSLDGn0F/actual-source-only-census-qualification.json)
+[Qualification](<TEMP>/LegalIR-0bce-title10-source-only-lSLDGn0F/actual-source-only-census-qualification.json)
 [Retained documentary bundle](https://github.com/endomorphosis/lift_coding/tree/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank)
 
 
@@ -5574,7 +6688,7 @@ the bundle. This roster is for documentary coverage. Independent
 substantive review, an explicit release roster and matching entity
 artifacts are still required for actual release.
 
-[Qualification](/tmp/LegalIR-9e18-span-crosswalk-l1mehNbZ/actual-presign-span-crosswalk-qualification.json)
+[Qualification](<TEMP>/LegalIR-9e18-span-crosswalk-l1mehNbZ/actual-presign-span-crosswalk-qualification.json)
 [Restored documentary roster and coverage](https://github.com/endomorphosis/lift_coding/tree/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/title10-documentary-coordinate-bank)
 
 
@@ -5603,7 +6717,7 @@ cases. The pre-change runs reproduced 3 qualifier, 8 duplicate-key, and
 4 retention inconsistencies, with their positive controls passing.
 The fixtures establish software behavior without model execution,
 new native proof evidence, or substantive statutory review.
-[Qualification](/tmp/LegalIR-0497-feedback-ingress-yUUiQei1/actual-preservation-feedback-retention-qualification.json)
+[Qualification](<TEMP>/LegalIR-0497-feedback-ingress-yUUiQei1/actual-preservation-feedback-retention-qualification.json)
 
 
 ### Measure prose collisions and preserve literal rule boundaries
@@ -5626,7 +6740,27 @@ restored zero original UTF-8 rows. No predictions were regenerated. The
 cohort had been evaluated previously and the result measures formatting
 fidelity within the supported rule contract.
 [Guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
-[Qualification](/tmp/LegalIR-6cf-prose-roundtrip-j7zhm7b4/actual-quoted-prose-qualification.json)
+[Qualification](<TEMP>/LegalIR-6cf-prose-roundtrip-j7zhm7b4/actual-quoted-prose-qualification.json)
+
+
+### Bind Legal384 saved tokens and checkpoint declarations before scoring
+
+The detached round-trip scorer now replays the saved lexical token sequence
+and compares the resulting rule with the claimed candidate before rendering.
+An inconsistent sequence receives zero credit and stays in the denominator.
+A mixed checkpoint or ablation cohort is refused, and the caller can bind
+one independently selected weight digest and ablation. These checks establish
+consistency of the retained report. Execution custody stays separate.
+
+Eight authored controls reproduced false credit, including truncated or
+substituted tokens and mixed model declarations. The completed local run
+passed 243 distinct scorer and canonical-contract cases after restoring
+missing tracked test resources in the private checkout. An exact-digest
+replay of the 60 retained raw-CE-1729 examples matched the archived 3 exact
+reference IRs and zero exact original UTF-8 outputs. The quoted inverse
+recreated all 60 predicted rules. No model inference, fitting, statutory
+review, or native proving ran.
+[Guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
 
 
 ### Compare a train-only source compiler on the same saved predictions
@@ -5651,7 +6785,7 @@ This is an offline comparison on a previously evaluated authored corpus.
 The report preserves the full denominator and compiler diagnostics. It
 supplies no model retraining, statutory review, or proof evidence.
 [Guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
-[Qualification](/tmp/LegalIR-8a5c-source-baseline-KehWw2ll/actual-deterministic-baseline-qualification.json)
+[Qualification](<TEMP>/LegalIR-8a5c-source-baseline-KehWw2ll/actual-deterministic-baseline-qualification.json)
 
 
 
@@ -5966,6 +7100,12 @@ selector snapshot are retained, and exact content-ID lookups can still
 read a verified historical record. The existing compatibility-index
 policy controls whether live reads look for legacy index changes.
 
+Reload reads the index through one descriptor and checks that the path
+still identifies that generation before it installs the selectors.
+The profile and source lookup regressions replace the index with a later
+selection after decoding the previous one. Both lookups refuse the
+interrupted reload, and a subsequent lookup selects the later obligation.
+
 Six current-selection controls failed on the old code. The first complete
 run with the change exposed nine assertions with stale-read expectations.
 The recovery tests now check both preserved records and refusal after
@@ -6038,6 +7178,17 @@ format. Cost per independently accepted formalization remains unmeasured.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-matched-cycle-throughput-qualification.json.DATA)
 
+The child loader now checks the ordered sample hashes that back each
+child's declared digest. Previously a saved warm cycle could substitute
+or reorder its sample hashes, keep the cold sample digest and still
+report matched speedup. Each child's aggregate sample count must also
+equal its manifest size times its retained observation count. Different
+repeat counts remain valid on the two sides. Ten resealed controls
+reproduced the defect, and all 82 local benchmark tests passed after
+the fix. These checks establish saved sample and denominator
+consistency. Measured cost per independently accepted formalization
+still requires live evidence for the selected outputs.
+
 
 ### Keep physical official-review occurrences in one extraction view
 
@@ -6071,6 +7222,15 @@ These are injected software fixtures. No proof or training run follows.
 
 [Qualification report](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/current-official-review-and-feedback-qualification.json.DATA)
 
+### Bind historical proof feedback to the selected obligation
+
+The replay adapter now compares the returned obligation and normalized
+proposition with the selected route before writing feedback to the cache.
+A mismatch returns `receipt_mismatch`. The v4 authority profile keeps
+prior cache rows readable for diagnostics and requires a fresh check for
+current reuse. Eleven authored cases reproduced the false acceptance on
+the previous implementation. The tests include valid warm reuse and
+byte-for-byte preservation of the earlier cache.
 
 ### Preserve structured before/after dates in the canonical compiler
 
@@ -6088,6 +7248,24 @@ projection failures remain in the qualification record.
 The existing proof-feedback step now selects the historical replay suite.
 Its exact collected set grew from 178 to 261 and retained every earlier
 case. All 261 passed locally using the existing Z3 4.15.4 dependency.
+
+### Bind deterministic feedback to the selected proof
+
+The feedback builder now checks that the deterministic attempt proved the
+selected proposition and met the final route's required trust. A passed
+precheck, a cancelled route, or a deterministic proof below a kernel
+requirement leaves the attempted route visible without positive feedback.
+The terminal route must still retain deterministic proof authority.
+The routed statement and any supplied obligation and formula identities
+must match the selected input. An explicit false still suppresses
+deterministic feedback. Historical records retain their original bytes and
+content identities.
+
+Eight fictional controls reproduced positive feedback without the selected
+proof, including one downgraded terminal result. The two valid-process
+controls also passed on the original code. The final local proof-feedback
+and historical replay suites passed 186 cases. The graph control used the
+existing in-process structural route.
 
 ### Local reviewed-retrieval contracts
 
@@ -6185,6 +7363,25 @@ The source-withheld workflow now selects the decoder, legacy readiness and
 temporal inventory tests. Its local invocation passed 789 cases and 26
 subtests. The separate deontic and temporal run passed all 1,338 cases.
 
+### Verify both compiler replies and retain partial disclosures
+
+The [round-trip owner](../../legal_ir/canonical_roundtrip.py) checks the
+request, source, policy and configuration before using each compiler reply.
+Source-map and unsupported-semantic spans must belong to the selected text.
+A successful reply must bind the selected compiler trace to the request
+and returned IR. A foreign L1 reply stops before decompilation. A foreign
+L2 reply retains the verified first two stages and stops before semantic
+comparison. The T1 trace binds the selected realizer and the exact text
+sent to L2.
+The [source-construction scorer](../../formalization/autoencoder/alignment_richer_evaluation.py)
+uses its retained caller request to reconstruct the exact selected L2
+request during readback. This preserves the source-withheld result wire.
+
+The semantic gate retains its separate partial-compilation checks. An
+unsupported clause disclosed in either compiler stage prevents a fidelity
+receipt, even when the projected IRs are equal. Tests preserve the original
+cycle and attach the omitted-span diagnostics to their reporting stages.
+
 ### Keep inclusive dates and refuse incomplete calendar tokens
 
 The parser retains the full `on or before` and `on or after` span. The
@@ -6266,16 +7463,36 @@ Statutory review and native proof authority remain pending.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/inclusive-calendar-source-grounding-qualification.json.DATA)
 
+## Lean outcome replay preserves evidence authority
+
+The verifier uses one evidence ceiling for result creation and replay.
+Replay refuses an elevated ceiling, an authority from another solver,
+or a disproof claimed from a refused Lean check. A lower evidence
+ceiling remains valid. The existing fixture loader pins the current
+proof-cache tests while preserving the archived fixture epoch.
+
+The authority regressions reproduced with authored tool responses.
+The combined local kernel, proof-cache and round-trip suites passed
+1,128 software tests. Nine installed-Lean tests remain outside this
+qualification and require an approved resource binding.
+
 ## Proof cache rollback and retention scoring
 
-For a legacy disk cache, `LegalProofCache.put` writes the pending selector
-snapshot before publishing the record to memory or the shadow repository.
-If both attempts to replace the index fail, the caller receives the error.
-Rollback removes only a payload created by that write. A filesystem error
-while checking for an earlier payload stops the write. An exact-CID disk
-read in another cache waits for the writer to finish. The tests cover
-synchronous failures and concurrent lookups. Recovery after a machine
-loses power between file replacements remains unverified.
+For a legacy disk cache, `LegalProofCache.put` establishes an explicit
+selector snapshot before writing the first new payload when the index is
+absent. This keeps a staged payload available by exact CID without
+making it eligible for selector lookup after interruption. On POSIX, the
+record directory is synced before replacing the index. The cache directory
+is synced before the write is acknowledged and before memory or shadow
+publication. A failure before index replacement rolls back only a payload
+created by that write. A sync failure after replacement preserves the
+referenced payload and requires a selector reload. An exact-CID disk
+read in another cache waits for the writer to finish.
+
+All four interruption and sync regressions failed before the change.
+The owning proof-cache suite passed 324 tests at `9c2aa94d`. Its tests
+inject synchronous filesystem errors and interruptions. Physical power-loss
+recovery and Native Lean qualification for this revision remain open.
 
 The local proof, cache and storage step passed 1,074 cases with four native
 cases deselected. A separate run passed three native Lean 4.34.1 controls,
@@ -6355,6 +7572,27 @@ still requires independently reviewed source and meaning decisions.
 
 [Local qualification record](https://github.com/endomorphosis/lift_coding/blob/main/docs/reconciliation/retained-legal-autoformalization-work-20261201/decoder-validation/signed-review-and-parent-response-qualification.json.DATA)
 
+## LIR-17 and LIR-20 · Recheck source and review at context dispatch
+
+A profiled split could assign a held-out query a missing or unrelated
+fingerprint. The direct context callback saw the corresponding TRAIN
+example even when the real query and TRAIN text shared every split
+feature. The [existing context consumer](guides/legal_source_span_consumer_binding.md#held-out-evaluation-with-reviewed-train-examples)
+now replays the enrolled query's source fingerprint. Older unprofiled
+splits retain their content-hash check.
+
+Eight V2 and V3 cases reproduced the false dispatch, and four authentic
+controls passed on the previous code. All 12 cases passed with the fix.
+A separate V4 test exercised the aggregate callback without Torch.
+Two source-bound tests carried a signed fictional nested definition
+correction through both unchanged normative uses. The saved context was
+refused before dispatch when the governing observation changed. The
+closing replay withheld the result when that observation changed inside
+the callback. A fresh TRAIN binding exposed the corrected definition.
+The existing reviewed-retrieval CI step selects the entire owning module.
+These fixture results leave substantive statutory review and model
+qualification open.
+
 ## LIR-20 · Keep held-out answers out of reviewed retrieval
 
 A fictional training example could carry the query's typed expression as
@@ -6394,6 +7632,17 @@ use `build_cycle_throughput_baseline(..., strict=False)` and check
 Strict mode rejects incomplete evidence. Both modes require positive
 elapsed time for each cycle to compute throughput.
 
+Each repeat also needs its own required resource readings, state
+measurements, lane counters and family guardrails. Partial aggregates
+keep the observed values and identify the missing repeat. Byte and
+operation counters require nonnegative whole numbers, including zero.
+An explicit service-reuse observation supplies a minimum of one reuse
+for that repeat. The reducer sums counts after filling missing
+validation outcomes from each repeat's scalar counters. It uses the
+lowest effective semantic score across repeats. These checks apply
+when building a current baseline from the source summaries. Archived
+baseline identities retain their original scope.
+
 The original code failed 34 of the first 54 tests. Additional cases exposed
 missing phase evidence hidden by another summary, invalid fallback timings
 and division by zero. The final local proof, cache and storage step passed
@@ -6429,7 +7678,7 @@ The examples are fictional. No model was fitted or real review issued.
 
 ## Lean diagnostic records and cache reuse
 
-LIR-14 and LIR-15 require `lean-kernel-verification/v5` for new
+The following historical LIR-14 and LIR-15 checks required `lean-kernel-verification/v5` for new
 acceptance and reuse. Receipt schema v3 and the adapter are unchanged.
 A JSON escape in an informational or warning message on stderr could
 hide a second dependency report from the raw-text check. A clean
@@ -6439,7 +7688,7 @@ now checks decoded diagnostic text too. Ordinary warnings remain valid.
 Inspect old records under their original verifier identity. The v4
 fixture came from the unchanged fictional producer at `bb2f51bf`.
 Verifier v2, v3 and v4 records cannot authorize current proof reuse.
-The SQL projection now requires `bound-v2-coherent-coverage/v3` to exclude
+At that time the SQL projection required `bound-v2-coherent-coverage/v3` to exclude
 old aggregate positives. Recheck obligations before claiming coverage.
 
 The same 47 targeted cases went from 23 failures to all passing.
@@ -6509,6 +7758,15 @@ proof IDs from one answer and the semantics of another. Neither answer
 passed independently. Reading a declared digest twice could discard the
 stale value on the first read.
 
+If a prediction supplies both `candidate_ir` and `predicted_ir`, the
+evaluator requires the same canonical value for both populated fields.
+Proof-obligation collection and semantic scoring then share the selected
+IR. A fictional control paired a permitted prediction with a contradictory
+modality under the second field. The previous evaluator returned a report;
+the current evaluator refuses that prediction. Equal aliases and an empty
+primary field retain their existing behavior. The external benchmark and
+semantic metrics suites passed 503 local tests.
+
 The [external benchmark evaluator](../../../optimizers/logic_theorem_optimizer/legal_ir_external_benchmark.py)
 now copies the typed packet before any prediction lookup, checks the
 selected references again after the canary callbacks, and scores one
@@ -6546,6 +7804,20 @@ module. The other retrieval steps and model fixtures were outside this run.
 
 This measures reported legacy fields. Statutory meaning, interpretation of
 relative time, canonical typed-IR validity and proof remain separate.
+
+## Keep reported proof obligations attached to their rules
+
+LIR-23 now compares each reported proof label with its rule body, retaining
+repeated occurrences and ignoring rule order and local rule IDs. The
+external expert evaluator checks declared statements and families in
+both the selected candidate IR and the supplied obligation declarations.
+It refuses duplicate expected obligation IDs at packet validation.
+Three local reproduction runs preserved 8, 5 and 2 failures. The current
+run passed 664 cases across semantic metrics, the external benchmark,
+historical replay and direct proof feedback. These are software fixtures
+and share coverage with earlier runs. The scores measure reported
+obligations. Installed Lean and source interpretation have separate
+evidence.
 
 ## Keep conditions and exceptions attached to each reported rule
 
@@ -6630,3 +7902,284 @@ different pairs. This includes every three-vertex directed graph with
 optional loops as a reference, with two comparisons per reference.
 NetworkX was used only for the independent check. These results do
 not establish legal source correspondence, admission or Lean proof.
+
+## Compare reported counterexample collections
+
+The external evaluator previously accepted an omitted counterexample
+collection when the reference reported an empty one. The
+[semantic scorer](../../../optimizers/logic_theorem_optimizer/legal_ir_semantic_metrics.py)
+now requires both collections when either is reported. The result marks
+the facet as missing after an omission and withholds benchmark credit.
+Pairs where both sides omit the field keep their legacy score, with both
+omissions recorded separately from the score.
+
+Five regression cases reproduced the defect and the reported-empty
+control passed. After the fix, the two owning modules passed 487 local
+tests. The comparisons use reported scenarios and supply no independent
+execution or legal review of those scenarios.
+
+## Bind reported citations to their selected source anchors
+
+The external evaluator previously accepted a correct citation label
+with a different source, jurisdiction, URL or span. It also counted
+one label as full coverage of distinct source anchors. A cited label
+now earns credit for one unambiguous reference whose reported
+provenance agrees. Conflicting declarations for a required label
+block acceptance, and the result identifies separately matched
+anchors when a label repeats. This compares reported citations to
+the selected packet. Eleven false acceptances reproduced before the fix.
+The local suites passed 691 evaluation, semantic scoring, split and
+promotion cases.
+
+## Check checkpoint and input identity before scoring saved decoder arms
+
+The structured-retrieval comparison also checks each arm's declared context treatment against its selected checkpoint and saved run. The verified treatment determines which disabled-context, cross-family, and cyclic-modality intervention reports are required. A changed label or an omitted required intervention blocks comparison.
+
+The comparison reader also recomputes the held-out, regression, and tuning panels from the saved row-level reports. It checks each panel against the pinned cohort and selected arm, and compares the recomputed scores with the saved summaries. Missing rows and inconsistent scores block comparison. Recorded abstentions remain in the denominator.
+
+The authored four-arm decoder comparison now checks the frozen
+checkpoint, generation batches and declared ablation for every
+scored report. It preserves artifact digests for the bytes scored.
+The local suite passed 44 tests. A measured replay requires the
+original comparison plan, frozen checkpoint and saved report bundle.
+
+The replay also checks the ablation reported by each hybrid decoder batch and
+whether each row actually enabled its latent input. A normal batch relabeled
+as disabled cannot supply an intervention score. The same checks cover
+the held-out, regression, tuning, and dataset-transfer panels.
+
+Challenge intervention scores also require the saved input-vector digests.
+The four-arm replay checks float zeros at the planned width, rotation across
+the full source order, the unchanged projected vector for disabled input,
+the latent baseline's raw vector for unprojected input, and the frozen corpus
+embedding for raw input. The check uses the canonical JSON vector before
+tensor conversion. Saved observations establish cross-panel input consistency.
+The comparison report retains the digests of the captured summary, plan,
+frozen checkpoint manifest, and sealed targets that were used in scoring.
+
+### Signed source history in the physical Native route
+
+The existing physical Native owner accepts the complete signed history and
+its independent digest alongside the independently pinned physical request.
+The joined receipt binds the same history in the receipt and the physical
+context. Retained replay checks the current inputs and complete project.
+The live route uses a distinct handle domain and checks the original
+issuing process and native thread. See the
+[physical replay guide](guides/legal_corpus_graph_exchange.md#physical-graph-and-law-identity).
+
+The prior Native adapter refused the joined preparation after the signed
+fixture replay succeeded. Twelve local software cases passed on the
+successor. The authored compiler fixture exercised all 30 conditional
+obligations and refused a packet whose alternate history, nested context,
+and outer pins had all been resealed. Installed Lean qualification and
+statutory admission for this profile remain pending.
+
+### Current source binding during physical Native observation
+
+The source-bound observer rechecks the separately signed source-binding
+reviews when the selected observation time advances beyond the original
+admission. In the fictional regression, the norm review stayed valid at
+the instant the source-binding review expired. The observer now refuses
+that combination.
+
+For a joined build, supply the physical request bytes and their
+independent SHA-256 alongside the signed history. The observer reopens
+the original issued handle and records the physical request and crosswalk
+context digests. Checked obligations remain conditional on the original
+formal hypotheses, and the qualification's proof dimension stays pending.
+Nine local software checks passed. The opt-in installed-Lean test
+collected, and the owned runner reported missing binding configuration
+before admission.
+
+A retained joined receipt that names a different signed-history digest
+now refuses after canonical receipt and packet checks, before semantic
+replay. The four archived-packet controls cover matching history,
+resealed alternate history, a mismatched packet pin, and noncanonical
+receipt bytes.
+
+### Publish proof-feedback records once across concurrent writers
+
+The feedback store publishes each completed record at its content address
+with an atomic same-directory hard link. Concurrent identical writes
+return one insertion and one duplicate. Conflicting bytes at an occupied
+address raise an integrity error and remain available for investigation.
+The two interleavings failed on the prior implementation and passed with
+the change. The full local feedback, training and historical replay suites
+passed 502 cases.
+
+### Read comparison training counts from each saved checkpoint
+
+The decoder scorer verifies the saved checkpoint digest and checks its
+optimizer count, seed, latent setting and loss mode against the frozen
+branch before reading sealed targets. The evaluation summary must report
+the same optimizer count. An accurately reported short run still produces
+scores and records that the requested training budget was unmet. Four new
+adversarial cases failed on the old scorer. The local producer and scorer
+suites passed 61 cases using saved software fixtures.
+
+### Recognize quoted held-out reference literals in TRAIN annotations
+
+The rich-context scanner checks a bounded span when an unfinished prose
+quote can also open a reference literal. It checks the existing protected
+identity and digest roster and keeps the main cursor in place for later
+examples. Three regressions reproduced the missed component identity,
+bare digest, and uppercase prefixed digest. The 43 focused cases also
+cover ordinary quotations, adjacent annotations, and single-scan handling
+of quoted JSON objects.
+
+### Require consistent raw evidence for semantic promotion
+
+The family evaluator treats raw IR aliases in nested and flat metric
+blocks as claims about the same reference and candidate. An incomplete
+pair or conflicting aliases block promotion, including when missing
+numeric metrics are allowed. Equal JSON aliases remain usable, and
+explicit-only reports retain their previous role. Conflicts in scalar
+types such as Boolean and integer remain distinct.
+
+Sixteen adversarial cases reproduced the earlier approval with perfect
+explicit scores and inconsistent raw evidence. The semantic metrics,
+objective balancer and external benchmark suites passed 526 local cases.
+
+### Recheck the primary graph manifest before returning success
+
+The writer and validator now recheck the pinned manifest through the
+guarded directory after replay and payload verification. The writer
+preserves a changed manifest if closing verification fails. Three
+regressions reproduced the old acceptance of an edit or replacement.
+The graph export and reconstruction suites passed 110 local tests.
+
+### Resume reviewed feedback training from the selected template
+
+The automatic feedback loop carries the selected job-template digest to
+the child and requires it in the completed receipt. It reuses a prior
+candidate only when the successful journal record binds that exact
+template. A changed corpus template starts from its declared base, and
+the child's existing variant check still governs explicit overrides.
+Unchanged legacy jobs remain idle. Two old stale-base failures reproduced,
+and 63 local feedback and input-contract cases passed without training.
+
+The registration operation now binds the staged checkpoint digest as
+well as the corpus/model variant. The existing version ID remains
+stable for a legacy checkpoint, and a different verified checkpoint
+can start the same variant. The registry regression checks both bases
+and their retries before worker dispatch.
+
+### Reconcile the saved Qwen output population before parent completion
+
+The original v9 and v10 evaluation parent now joins the saved callback
+and evaluation rows to the ordered request before completing its
+receipt. A recorded settled callback failure or incomplete generation
+remains in the denominator. Ten old cases accepted absent, truncated
+or misattributed evidence. The selected Qwen and parent-audit suites
+passed 181 local software cases. Actual model runs still require the
+existing current lifecycle pins and resource admission.
+
+### Bind the Hammer Lean dependency report to its reconstruction
+
+The Hammer reconstructor now uses the canonical Lean diagnostic and
+dependency-report readers. Acceptance requires one informational
+report at the generated declaration's appended command in its checked
+file. Compiler errors on either stream, cancellation, invalid status
+and a reported sorry dependency refuse. Nine cases reproduced missing
+checks on the former reader. All 37 selected reconstruction tests
+passed with stub process results. Installed Lean and Coq cases were
+left outside this run.
+
+### Preserve distinct coordinate alternatives in source dossiers
+
+The source dossier checks that each observation lists distinct
+coordinate positions. A position may still be cited by two different
+observations. In the regression, repeating one position within a row
+left the aggregate reference and distinct-position counts unchanged
+but falsely described the row as ambiguous. The dossier now refuses
+that receipt before preparing review questions.
+
+The correspondence suites passed 340 local tests, including the
+recorded 130-span dossier. One separate retained-bank replay requires
+explicit enrollment and was skipped.
+
+### Verify dispositions in the default corpus viewer
+
+The physical V4 release coordinator now checks each default corpus
+row's explicit disposition during its existing Parquet scan.
+An explicit value must be `admitted`, including on rows outside the
+selected reviewed component. Historical rows without a disposition
+retain their existing compatibility. Six contradictory packages
+reproduced the prior acceptance. Twelve focused software cases passed,
+including both supported positive forms.
+
+### Preserve current trust through reviewed component corrections
+
+Reviewed cycle staging and decoder preparation now carry predecessor
+trust through the existing validated correction and replacement links.
+Changing a component's ID does not drop the linked predecessor's
+trust requirement. The comparator also continues to check surviving
+component identities. Unrelated new components receive their own
+current review through the existing admission path.
+
+Five local checks passed, including a full source-bound ancestry
+replay across an amendment, withdrawal and readmission. The fixture
+now orders those events within the original source review validity
+and uses a fresh fictional meaning review for readmission.
+
+### Require exact source coordinates for split membership
+
+Coordinate-based split lookup now requires a document identity and
+a complete nonempty half-open range. Boolean or fractional offsets
+cannot resolve an integer span. Matching decimal strings, named
+occurrences and explicit sample IDs retain their existing lookup
+roles. Seven new controls reproduced incorrect keys or matches.
+After restoring the pinned corpus manifest to the sparse checkout,
+all 387 split and benchmark checks passed.
+
+### Preserve explicit comparative deadlines in round trips
+
+The canonical decompiler now refuses an opaque action or object that
+already contains a comparative numeric deadline when the typed norm
+also supplies a deadline. Otherwise the opaque text can hide a change
+to the structured deadline in a decompile/reparse round trip.
+Structured deadlines and exceptions still round-trip through the
+existing compiler. The local compiler and decompiler suites passed
+336 checks after restoring the pinned sparse benchmark constructor.
+
+### Authenticate the native CI toolchain before proof dispatch
+
+The existing Linux native CI lane checks the installed Lean and Lake
+against the pinned release archive immediately after selecting their
+paths. All three workflow selectors must identify the witnessed
+siblings before the first proof step. The native fixture uses the
+same archive verifier and retains the separate local AArch64 route.
+The 23 fictional archive controls passed locally. The workflow shell
+and Python block also parsed, and the verifier imported by the
+workflow's exact module path. Actual hosted dispatch and installed
+proof execution remain unmeasured.
+
+### Bound whole-norm proof rendering by the existing project limit
+
+Shared Lake now measures the UTF-8 size of repeated proof subterms
+before rendering them. Sibling expansions draw from one remaining
+project allowance that includes the retained upstream files, original
+realization and each application's theorem and ABI text. The existing
+final check still counts imports, Lake files and the binding manifest.
+Fictional controls exercise the exact byte limit and refusal one byte
+over it. Twelve accepted proof terms match their previous bytes.
+
+## Bind supplied dependencies and viewer release points
+
+Reviewed V2 and V3 admission refuse a supplied cross-reference body when
+its SHA-256 disagrees with the signed dependency. The current digest-only
+case still works when no body is supplied. Independent review signatures
+remain authenticated in both cases and do not override a byte conflict.
+
+Physical V4 release replay checks the explicit release point of each
+selected default-viewer row against the verified package manifest. A
+resealed row with a foreign or mutable label is rejected even when its
+literal source text and CID are correct. Matching labels and legacy
+rows that omit the label remain supported.
+
+The signed fictional admission cases reproduced two false eligibility
+decisions. The physical Parquet cases also reproduced two false
+acceptances. Local compatibility controls retain exact or omitted
+cross-reference bodies and matching or omitted release points.
+The release CLI path now selects the existing legal workflow for both
+pushes and pull requests.

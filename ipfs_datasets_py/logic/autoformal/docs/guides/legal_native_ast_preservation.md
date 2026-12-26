@@ -36,6 +36,21 @@ and [exact four-source adoption](../../../../../workspace/test-logs/federal-corp
 | Fixed-three counted IR | `prepare_counted_ast_preservation` / `validate_counted_ast_preservation`; native `validate_counted_ast_preservation` / `build_counted_ast_preservation` | Complete sorted value, closedness and denotation, plus cap-two and cap-four counterexamples. |
 | Three-carrier mixed renderer | `prepare_mixed_relational_ast_preservation` / `validate_mixed_relational_ast_preservation`; native `validate_mixed_relational_ast_preservation` / `build_mixed_relational_ast_preservation` | Five complete typed/renderer/closedness/direct-denotation/ordered-role obligations below. |
 
+### Modal result types
+
+Object and mixed preservation inspect the typed modal node before
+generating its source witness. A legacy obligation, permission or
+prohibition requires the atomic Boolean result. A parametric type with
+the same name cannot stand in for that result. In particular, an earlier
+unchecked relational conversion can produce a formula after discarding a
+result sort. Use the original typed input when checking such a report.
+
+The guard and exception tests also compare finite interpretations. They
+distinguish a disjoined guard, reversed exception polarity, a different
+recipient and moving the guard into the modal scope. They check the
+declared formula under explicit interpretations. They provide no legal
+review of a statute.
+
 ### Mixed source and renderer preservation
 
 The preparation profile is
@@ -46,6 +61,11 @@ Supply the complete original mixed report and original request bytes, independen
 `toolchain`. Validation and building additionally require the independently
 retained `expected_preparation_sha256`. Preparation and validation run no model
 or compiler. The same existing native executor owns the later bounded build.
+
+Mixed equality requires two bound variables of the same sort. Preparation and
+validation check the complete typed shape of each operand before using its sort.
+A missing sort or a non-node operand raises `ValueError` before the renderer
+replay begins.
 
 | Mixed theorem suffix | Exact concrete obligation |
 | --- | --- |

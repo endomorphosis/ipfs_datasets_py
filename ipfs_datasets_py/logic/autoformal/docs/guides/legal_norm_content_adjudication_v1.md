@@ -12,13 +12,34 @@ Reviewed admission V2 and V3 share the same attachment check. A valid
 signature can cover a blank worksheet. Reviewers must still provide a
 separate account of their process. Empty or whitespace-only documents and
 recognized review preparations or blank templates cannot satisfy that
-requirement. The check recognizes top-level schema declarations even if
-a later duplicate key tries to hide one. An independent record may reference
-a draft, and a draft may accompany qualifying process evidence.
+requirement. Both source-bound norm component preparation versions count as
+preparations even after replaying the source binding. The check recognizes
+top-level schema declarations even if a later duplicate key tries to hide
+one. An independent record may reference a draft, and a draft may accompany
+qualifying process evidence.
 
 The original attachment bytes still determine each signed digest. Other
 opaque evidence keeps its existing validation rules. Its contents and the
 reviewer's actual independence still require substantive review.
+
+## Reviewed source units and result types
+
+The V2 and V3 admission paths check the complete raw source, extracted
+view and declared occurrence once per unit during each replay. Every
+typed path still requires a nonempty interval inside that occurrence.
+The validator checks both character offsets and absolute UTF-8 offsets
+against the same text. The union must cover the full occurrence. Record
+size limits also apply to subspans, including starts with more digits.
+
+These reports now pin the shared offset calculation in
+`legal_parent_text_views.py`. Keep older evidence with its original
+producer files. Generate fresh evidence for this version.
+
+A legacy obligation, permission or prohibition must return the exact
+Boolean sort in every complete candidate and reviewed unit. A type named
+`Bool` with parameters and an ordinary object result are both invalid.
+The [preservation checks](legal_native_ast_preservation.md) independently
+read the declared result type from the typed expression.
 
 ## Inputs and signing boundary
 
@@ -133,3 +154,13 @@ No actual statutory adjudication or supplied human review is created by publicat
 ## Exact raw-artifact coordinate views
 
 Within one preparation, identical raw_artifact.sha256 requires one extracted_view.sha256 across caller source identities. A different view requires an explicit physical coordinate alignment contract, which this profile does not support; disjoint occurrences in the same view remain supported even under different source_id values, and equal wording does not merge different raw artifacts. The [focused software evidence](../../../../../docs/autoformalization/evidence/legal-ir-reviewed-source-raw-view-identity-20261115.json) records the exact 24-case scope and separate failures; fictional signed review mechanics grant no human/statutory, native proof, training or corpus authority.
+
+## Supplied cross-reference bodies
+
+Reviewed V2 and V3 admission compare each supplied cross-reference body
+under its declared artifact ID with the signed dependency SHA-256. If
+the bytes disagree, the assessment blocks semantic use and reports
+`cross_reference_dependency_evidence_digest_differs`. When the body is
+absent, the existing independently selected current digest remains the
+dependency observation. The signed declaration and separate process
+evidence are still replayed.

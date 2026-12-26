@@ -440,7 +440,10 @@ def test_compiler_system_replays_real_external_benchmark_report(tmp_path, capsys
         assert result.failures == []
 
 
-@pytest.mark.parametrize("evaluation", ["plain", "observation-alias", "unmeasured-arguments", "subset"])
+@pytest.mark.parametrize("evaluation", [
+    "plain", "observation-alias", "unmeasured-arguments", "subset",
+    "contradictory-round-trip", "malformed-round-trip",
+])
 def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     from dataclasses import replace
     from hashlib import sha256
@@ -479,12 +482,17 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
             "decompiled_text": packet.decompiler_expectations.expected_reading,
             "round_trip_success": True,
         })
+    if evaluation == "contradictory-round-trip":
+        predictions[0]["decompiler_round_trip_preservation"] = False
+    elif evaluation == "malformed-round-trip":
+        predictions[0]["round_trip_success"] = {"verified": False}
+
     benchmark = evaluate_external_legal_expert_benchmark(executed, predictions).to_dict()
+    bad_round_trip = evaluation in {"contradictory-round-trip", "malformed-round-trip"}
     expect_complete = evaluation != "unmeasured-arguments"
     first_row = benchmark["external_validity"]["packet_results"][0]
     assert first_row["detail"]["semantic_equivalence"]["complete"] is expect_complete
     assert first_row["scores"]["semantic_equivalence"] == (1.0 if expect_complete else 0.0)
-    assert benchmark["accepted"] is expect_complete
 
     raw = _make_external_subgate_input(current=True)
     raw["expected_external_benchmark"] = selected_population
@@ -498,7 +506,10 @@ def test_compiler_replays_selected_benchmark_semantic_coverage(evaluation):
     assert result["selected_population_reconciled"] is (evaluation != "subset")
     assert result["packet_count"] == len(executed)
     assert gate.accepted is (evaluation in {"plain", "observation-alias"}), gate.to_dict()
-    if evaluation == "unmeasured-arguments":
+    assert benchmark["accepted"] is (expect_complete and not bad_round_trip)
+    if bad_round_trip:
+        assert first_row["block_reasons"] == ["decompiler_round_trip_failed"]
+    if evaluation == "unmeasured-arguments" or bad_round_trip:
         assert result["failed_packet_ids"] == [first.packet_id]
         assert result["external_validity_score"] == 0.5
     elif evaluation == "subset":
