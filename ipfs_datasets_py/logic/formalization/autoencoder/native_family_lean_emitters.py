@@ -559,6 +559,8 @@ def emit_projection(row):
         return first_order_document(payload)
     if family=='datalog' and isinstance(payload,dict):
         return datalog_document(payload)
+    if family=='event_calculus' and isinstance(payload,dict):
+        return event_calculus_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -2880,3 +2882,169 @@ def datalog_document(payload):
         'assumptions': ['Range restriction, stratification and the declared world policy are enforced by the rules frontend and re-checked at lowering time.',
             'Facts lower to ground atoms and rules to universally closed implications; no fixpoint is computed here.',
             'Directives other than world, stratum and profile are refused; queries, delegations and constraints are refused.']}
+
+
+_EC_CLASSICAL_PROFILE = 'ec_classical'
+_EC_ADMITTED_SORTS = frozenset({'time', 'event', 'fluent', 'object'})
+_EC_ATOM_KINDS = frozenset({'happens', 'holds_at', 'initiates', 'terminates',
+    'releases', 'clipped', 'initially', 'released_at'})
+
+
+def _ec_identity(value):
+    if hasattr(value, 'value'):
+        return value.value
+    get = getattr(value, 'get', None)
+    if callable(get):
+        return get('value', value)
+    return value
+
+
+def _ec_payload(value):
+    get = getattr(value, 'get', None)
+    require(callable(get), 'ec_atom_payload_required')
+    return value
+
+
+class _ECRenderer:
+    def __init__(self):
+        self.nodes = 0
+        self.counter = 0
+        self.signatures = {}
+        self.operators = []
+        self.atoms = []
+
+    def step(self, depth):
+        self.nodes += 1
+        require(self.nodes <= 4096 and depth <= 64, 'bounded_ec_AST_required')
+
+    def check_sort(self, sort, field):
+        require(sort is not None and sort.name.casefold() in _EC_ADMITTED_SORTS, field)
+
+    def signature(self, name, arity):
+        require(name not in self.signatures or self.signatures[name] == arity, 'inconsistent_ec_symbol_arity')
+        self.signatures[name] = arity
+
+    def term(self, node, environment, depth=0):
+        self.step(depth)
+        kind = node.kind.value if hasattr(node.kind, 'value') else node.kind
+        if kind == 'variable':
+            self.check_sort(node.sort, 'ec_term_sort_requires_carrier')
+            require(node.symbol in environment, 'free_ec_variable_requires_explicit_binding')
+            return environment[node.symbol]
+        if kind == 'constant':
+            self.check_sort(node.sort, 'ec_term_sort_requires_carrier')
+            if node.sort.name.casefold() == 'time':
+                get = getattr(node.metadata, 'get', None)
+                literal = get('literal') if callable(get) else None
+                require(type(literal) is str and literal.isdigit(), 'ec_time_literal_required')
+                return '(i.constant ' + string(literal) + ')'
+            return '(i.constant ' + string(node.symbol) + ')'
+        if kind == 'application':
+            self.check_sort(node.sort, 'ec_term_sort_requires_carrier')
+            self.signature('function:' + node.symbol, len(node.arguments))
+            terms = [self.term(child, environment, depth + 1) for child in node.arguments]
+            return '(i.function ' + string(node.symbol) + ' [' + ', '.join(terms) + '])'
+        raise UnsupportedNativeLean('unsupported_ec_term:' + str(kind))
+
+    def atom(self, name, args, arg_sorts):
+        self.signature('predicate:' + name, len(args))
+        self.atoms.append({'predicate': name, 'arity': len(args), 'sorts': list(arg_sorts)})
+        return 'i.atom ' + string(name) + ' [' + ', '.join(args) + '] t'
+
+    def formula(self, node, environment=None, depth=0):
+        self.step(depth)
+        environment = {} if environment is None else environment
+        kind = node.kind.value if hasattr(node.kind, 'value') else node.kind
+        self.operators.append(kind)
+        if kind == 'predicate':
+            args = [self.term(child, environment, depth + 1) for child in node.arguments]
+            sorts = [(child.sort.name if child.sort is not None else '') for child in node.arguments]
+            return '(fun t => ' + self.atom(node.symbol, args, sorts) + ')'
+        if kind == 'extension':
+            ext = node.extension
+            require(ext is not None and ext.payload_schema == 'event_calculus.atom/v1', 'ec_atom_schema_required')
+            require(_ec_identity(ext.family) == 'event_calculus', 'ec_atom_family_required')
+            body = _ec_payload(ext.payload)
+            name = body.get('kind')
+            require(name in _EC_ATOM_KINDS, 'ec_atom_kind_required')
+            require(_ec_identity(ext.profile) == 'event_calculus_classical' or body.get('profile_id') == 'event_calculus_classical',
+                    'ec_classical_profile_required')
+            require(body.get('arity') == len(ext.children), 'ec_atom_arity_changed')
+            args = [self.term(child, environment, depth + 1) for child in ext.children]
+            sorts = [(child.sort.name if child.sort is not None else '') for child in ext.children]
+            self.operators.append('ec:' + name)
+            return '(fun t => ' + self.atom(name, args, sorts) + ')'
+        if kind == 'true':
+            return '(fun t => True)'
+        if kind == 'false':
+            return '(fun t => False)'
+        if kind == 'not':
+            require(len(node.arguments) == 1, 'ec_negation_arity')
+            return '(fun t => ¬ (' + self.formula(node.arguments[0], environment, depth + 1) + ' t))'
+        if kind in ('and', 'or', 'implies', 'iff'):
+            symbol = {'and': '∧', 'or': '∨', 'implies': '→', 'iff': '↔'}[kind]
+            require(len(node.arguments) >= 2 and (symbol in ('∧', '∨') or len(node.arguments) == 2),
+                    'unsupported_ec_connective_arity')
+            values = [self.formula(child, environment, depth + 1) + ' t' for child in node.arguments]
+            return '(fun t => ' + (' ' + symbol + ' ').join('(' + value + ')' for value in values) + ')'
+        if kind in ('forall', 'exists'):
+            require(len(node.arguments) == 1, 'ec_quantifier_body_arity')
+            require(node.binders, 'ec_quantifier_binder_required')
+            quant = '∀' if kind == 'forall' else '∃'
+            names = []
+            for binder in node.binders:
+                self.check_sort(binder.sort, 'ec_quantified_sort_requires_carrier')
+                fresh = 'v' + str(self.counter)
+                self.counter += 1
+                environment = {**environment, binder.name: fresh}
+                names.append(fresh)
+            wrapped = self.formula(node.arguments[0], environment, depth + 1) + ' t'
+            for fresh in reversed(names):
+                wrapped = quant + ' ' + fresh + ' : Entity, ' + wrapped
+            return '(fun t => ' + wrapped + ')'
+        raise UnsupportedNativeLean('unsupported_ec_formula:' + str(kind))
+
+
+def event_calculus_document(payload):
+    """Lower classical event calculus to a recorded declaration.
+
+    Terms of sort Time, Event, Fluent and Object share the Entity
+    carrier after sort checking; time numerals are recorded by spelling
+    and per-atom sort signatures are recorded in the observation.
+    Agent- and Action-sorted terms are refused, as are non-classical
+    atoms. Parse/print/parse must be alpha-equivalent and re-render
+    identically. No event-calculus axioms (inertia, clipping, release)
+    are asserted here.
+    """
+    from ...parsers import event_calculus as textbox
+    from ...syntax_core.algebra import alpha_equivalent
+    from ...syntax_core.contracts import ParseLimits
+    require(type(payload) is dict, 'ec_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_ec_formula_required')
+    require(payload.get('profile_id', _EC_CLASSICAL_PROFILE) == _EC_CLASSICAL_PROFILE,
+            'ec_named_profile_required')
+    syntax = textbox.EventCalculusSyntax(textbox.profile_event_calculus_classical())
+    limits = ParseLimits(max_input_bytes=16384, max_tokens=2048, max_depth=64,
+        max_diagnostics=8, max_ambiguities=8, max_time_ms=1000, max_memory_bytes=8388608)
+    first = syntax.parse_text(formula, document_id='doc:ec:first', expression_id='expr:ec:first', limits=limits)
+    require(first.ok and first.root is not None and not first.errors and not first.diagnostics,
+            'strict_ec_parse_failed')
+    printed = syntax.print(first.root)
+    second = syntax.parse_text(printed, document_id='doc:ec:second', expression_id='expr:ec:second', limits=limits)
+    require(second.ok and second.root is not None and not second.errors and not second.diagnostics,
+            'ec_reparse_failed')
+    require(syntax.print(second.root) == printed, 'ec_print_not_stable')
+    require(alpha_equivalent(first.root, second.root), 'ec_reparse_not_alpha_equivalent')
+    renderer = _ECRenderer()
+    body = renderer.formula(first.root)
+    replay = _ECRenderer()
+    require(replay.formula(second.root) == body, 'ec_reparse_changed_tree')
+    line = ('def ec_formula_0 {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := ' + body)
+    return line, {'validator': 'ec_parse_print_parse_classical_identity_replay',
+        'operators': renderer.operators,
+        'atoms': renderer.atoms,
+        'assumptions': ['Time, Event, Fluent and Object share the Entity carrier after sort checking; per-atom sort signatures are recorded here.',
+            'Time numerals are recorded by spelling; Agent- and Action-sorted terms and non-classical atoms are refused.',
+            'No event-calculus axioms (inertia, clipping, release) are asserted here.']}
