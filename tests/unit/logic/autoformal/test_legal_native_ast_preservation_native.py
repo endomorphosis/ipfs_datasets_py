@@ -1098,12 +1098,46 @@ def _pointwise_witness_with_drift(report, drift):
     return offered
 
 
+def test_pointwise_roles_rejected_before_rendering(pointwise_native_base, monkeypatch):
+    report, raw, _, original = pointwise_native_base
+    params = {key: value for key, value in original.items() if key != "expected_preparation_sha256"}
+    offered = _pointwise_witness_with_drift(report, "ordered_roles")
+    monkeypatch.setattr(preparer, "_mixed_source_witness", lambda *args, **kwargs: offered)
+    with pytest.raises(ValueError, match="pointwise ordered roles differ from original request"):
+        preparer.prepare_counted_relation_binding_ast_preservation(report, raw, **params)
+
+
+def _inject_pointwise_drift(report, offered, drift, monkeypatch):
+    if drift == "actor_binder":
+        monkeypatch.setattr(preparer, "_mixed_source_witness", lambda *args, **kwargs: offered)
+        return
+    # Simulate a downstream rendering error after the independent role check.
+    # Only the generated witness changes. The pinned source roles and the
+    # theorem comparing them still reach the real compiler unchanged.
+    assert drift == "ordered_roles"
+    render = preparer._file
+    real = preparer._mixed_source_witness(report["typed_expression"], report["argument_roles"], first_order=True)
+    prefix = "def pointwiseRoles : List MixedRoleRow := "
+    expected = prefix + real["roles"]
+    changed = prefix + offered["roles"]
+    assert expected != changed
+
+    def render_with_reversed_roles(module, imports, body):
+        text = render(module, imports, body)
+        if prefix in text:
+            assert text.count(expected) == 1 and changed not in text
+            text = text.replace(expected, changed, 1)
+        return text
+
+    monkeypatch.setattr(preparer, "_file", render_with_reversed_roles)
+
+
 @pytest.mark.parametrize("drift", ["ordered_roles", "actor_binder"])
 def test_pointwise_witness_is_checked_against_original_typed_value(pointwise_native_base, monkeypatch, drift):
     report, raw, _, params = pointwise_native_base
     params = {key: value for key, value in params.items() if key != "expected_preparation_sha256"}
     offered = _pointwise_witness_with_drift(report, drift)
-    monkeypatch.setattr(preparer, "_mixed_source_witness", lambda *args, **kwargs: offered)
+    _inject_pointwise_drift(report, offered, drift, monkeypatch)
     preparation = preparer.prepare_counted_relation_binding_ast_preservation(report, raw, **params)
     instance, = (text for _, text in preparation.files if "theorem authored_pointwise_detail_bound" in text)
     assert "def pointwiseRoles : List MixedRoleRow := " + offered["roles"] in instance
@@ -1127,7 +1161,7 @@ def test_installed_lean_rejects_pointwise_witness_drift(pointwise_native_base, t
     report, raw, _, original = pointwise_native_base
     params = {key: value for key, value in original.items() if key != "expected_preparation_sha256"}
     offered = _pointwise_witness_with_drift(report, drift)
-    monkeypatch.setattr(preparer, "_mixed_source_witness", lambda *args, **kwargs: offered)
+    _inject_pointwise_drift(report, offered, drift, monkeypatch)
     preparation = preparer.prepare_counted_relation_binding_ast_preservation(report, raw, **params)
     output = tmp_path / "pointwise-witness-refusal"
 

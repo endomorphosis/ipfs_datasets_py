@@ -24,6 +24,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_family_evaluat
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.snapshot_evaluator import (
     EvaluationSnapshot,
+    SnapshotEvaluationResult,
 )
 
 
@@ -240,6 +241,55 @@ def test_mistagged_callback_evidence_fails_closed_without_retry(change) -> None:
     )
     assert calls == len(LEGAL_IR_EVALUATION_FAMILIES)
     assert evaluator.summary()["shard_retries"] == 0
+
+
+@pytest.mark.parametrize("form", ["mapping", "snapshot", "shard"])
+def test_repeated_deontic_metrics_cannot_supply_all_family_scores(form) -> None:
+    def evaluate(request):
+        metrics = {"family": "deontic", "score": 1.0}
+        if form == "mapping":
+            return metrics
+        if form == "snapshot":
+            return SnapshotEvaluationResult(
+                sequence=request.sequence, versions=request.versions, metrics=metrics
+            )
+        return FamilyShardResult(
+            family=request.family, sequence=request.sequence, versions=request.versions, metrics=metrics
+        )
+
+    evaluator = LegalIRFamilyEvaluator(evaluate, max_workers=1, max_retries=2)
+    result = evaluator.evaluate(snapshot())
+    assert result.complete and result.matching_snapshot
+    assert result.macro_score is None, result.macro_score
+    assert result.failed_families == LEGAL_IR_EVALUATION_FAMILIES[1:]
+    assert result.results["deontic"].metrics["score"] == 1.0
+    assert set(result.failures.values()) == {"result_identity_mismatch: metrics.family"}
+    assert evaluator.summary()["shard_attempts"] == len(LEGAL_IR_EVALUATION_FAMILIES)
+    assert result.to_dict()["macro_score_available"] is False
+
+
+@pytest.mark.parametrize("claimed", ["tdfol", "unknown", None])
+def test_aggregate_rejects_conflicting_metric_family_with_matching_envelope(claimed) -> None:
+    item = snapshot()
+    results = successful_results(item)
+    results["temporal"] = dataclasses.replace(
+        results["temporal"], metrics={"family": claimed, "score": 1.0}
+    )
+    with pytest.raises(FamilySnapshotMismatchError, match=r"temporal.*metrics\.family"):
+        aggregate_family_results(item, results)
+
+
+def test_matching_metric_family_aliases_and_untagged_scores_stay_available() -> None:
+    def evaluate(request):
+        if request.family == "knowledge_graphs":
+            return {"family": "kg", "score": 0.5}
+        if request.family == "tdfol":
+            return {"family": "TDFOL", "score": 0.5}
+        return {"score": 0.5}
+
+    result = LegalIRFamilyEvaluator(evaluate, max_workers=1).evaluate(snapshot())
+    assert result.succeeded and result.macro_score == 0.5
+    assert result.results["knowledge_graphs"].metrics["family"] == "kg"
 
 
 def test_aggregate_rejects_incomplete_duplicate_and_mixed_snapshot_evidence() -> None:

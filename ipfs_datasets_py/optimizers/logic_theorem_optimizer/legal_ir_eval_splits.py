@@ -1149,7 +1149,10 @@ def _source_span_groups(examples: Sequence[LegalIRSplitExample]) -> Iterator[tup
     by_key: dict[str, list[LegalIRSplitExample]] = defaultdict(list)
     for item in examples:
         if item.source_span_key:
-            by_key[item.source_span_key].append(item)
+            # Two legacy whole-document keys may be the only records of a
+            # source version. Group equivalent bare CIDs without rewriting
+            # saved keys or interpreting colon-bearing span labels.
+            by_key[_source_document_group_id(item.source_span_key)].append(item)
     for key, items in by_key.items():
         if any(item.source_span_identity is None for item in items):
             # Keep the conservative match when any record has only a legacy key.

@@ -32,6 +32,31 @@ verified 1,491 physical records. Only 1,217 TRAIN parents contributed
 split isolation, authority over current law and legal meaning remain
 separate checks. No checkpoint was promoted.
 
+### 2026-12-26 — Check the requested roles and keep evaluation evidence separate
+
+A comparison could accept two equally mistranslated role lists. The
+pointwise witness now checks the request independently. The receipt
+reader also requires an explicit obligation selector to be plain text.
+Evaluation fixes keep whole-source CID aliases together, retain failed
+family slots and reject stale cache hits after a change of evidence.
+
+Local CI passed 1,934 distinct cases across 331 observed project files.
+The groups covered 954 evaluation cases, 228 proof-cache cases, 706
+offline preservation cases and 46 installed Lean 4.34.1 cases. A fixture
+changed during integration. The full 706 passed again on the revised
+fixture and count once. The other groups' observed inputs stayed exact.
+Earlier failures included 27 evaluation regressions, four additional
+partial-serializer cases, two receipt selectors and two role swaps.
+
+The [local Lean evidence](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/413742aa210b1081152b422f3003dfc1f76cb4c0/experiments/20261226-native-lean-pointwise-role-witness-db961b28-v1)
+preserves the early stop and the completed run. The latter includes 35
+successful build processes, 14 expected build refusals and 198 empty
+axiom reports for 193 distinct theorem names. The two whole-norm cases
+remain conditional on their fixtures. The [recovered fixture states](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/326e26067795939fe60626a7c827794285c456af/experiments/20261226-legal-ir-reviewed-fixture-states-db961b28-v1/states.zip)
+include 69 snapshots checked with the retrieval readers. This evidence
+does not establish statutory approval, live SQL replay, model improvement
+or a qualified training run.
+
 ### Constitution clause reconstruction and proof payment in IPFSLogic 0.27
 
 Start with [the reconstruction guide](guides/uscode_source_coordinates.md#check-reconstruction-before-rewarding-a-proof). Use a complete ordered interval, its wording and division, and the same proposed proof path across cold, current and stale cache cases. Check the explicit end markers in both directions. The Lean fixture `Tests/ClausePortfolioCases.lean` exercises the resulting conditions. Keep the historical scoring reports separate from the new guarded judgment.
