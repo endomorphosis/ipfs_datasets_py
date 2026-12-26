@@ -1,5 +1,100 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Score complete Constitutional proposals before comparing length
+
+IPFSLogic 0.32 adds six Constitution modules. The cumulative inventory
+now contains 381 modules and 8,319 declaration queries, including 4,036
+named library theorems. The 1,894 fixture queries are a separate set.
+The release preserves the 8,093 earlier queries in order.
+
+### Fix the evaluation before asking a decoder
+
+An evaluator supplies a nonempty ordered docket, an edition, its review
+board as a function of revision, and the source entries and review records.
+Keep all occurrences, even when two sources share one projection. Use the
+same docket and board for both competitors. A caller still has to authenticate
+the edition, establish the completeness of this list and identify the
+responsible reviewers. A successful run cannot discharge those obligations.
+
+| Lean namespace under `IPFSLogic.Constitution` | Check | Example refusal |
+| --- | --- | --- |
+| `JointCredit` | Both submitted programs operate on their own input. Each return consumes the actual first output. | A correct return after a wrong intermediate |
+| `EvidenceCredit` | Directed receipts, ordered reports and current review items agree with the expected task. | A mismatched revision or a reused receipt |
+| `IntervalCredit` | Each proposed rule occurs in source order with its own checked proof and three cache scenarios. | A correct first rule followed by an omitted second rule |
+| `CompleteCredit` | The entire supplied row sequence matches the docket and the denominator stays fixed. | A submission shortened to remove the difficult rows |
+
+Call `CompleteCredit.coverage` to obtain the count of covered occurrences
+over all docket occurrences. An interval with multiple rules contributes
+one unit only when every rule qualifies. A malformed sequence of row keys
+receives zero. A failed proof on an otherwise well-formed row loses that
+row's credit. The other rows still count. An identical repetition or
+conflict on either source axis prevents the required unique lookup.
+
+Use `CompleteCredit.Prefers` for the paired comparison. More covered
+occurrences always wins. At equal positive coverage the rule prefers
+the smaller sum of proof steps, clause bytes and serialized tape bytes
+over the covered intervals. Each unit currently costs one. That convention
+is a design choice. Both tapes count once per credited interval, while
+each rule has three attempts. The current cache entry has to replay.
+The stale scenario in this experiment uses a different task identity.
+It makes no assertion about chronological age. Equal counts on different
+covered subsets can favor easier cases. Retain the per-row outcomes along
+with the aggregate comparison.
+
+### Read the source assumptions
+
+The source references use the [National Archives transcription](https://www.archives.gov/founding-docs/constitution-transcript)
+and the [amendments transcript](https://www.archives.gov/founding-docs/amendments-11-27).
+`ElectionLimit` binds the two sections of Amendment XXII, keeps holding
+and acting distinct, and separates a new election from remaining service.
+Its threshold test uses the reported service duration in a particular
+other person's term. It cannot pool durations across terms. Missing
+duration evidence cannot establish a negative fact.
+
+`Compensation` uses the paragraph witnesses at Article I §6, Article II §1,
+Article III §1 and Amendment XXVII. Seven proposed readings have separate
+office, timing and observation conditions. For example, the modeled election
+test uses a strictly intervening representative election. An unobserved
+election in the relevant interval can leave that check unresolved.
+Unrelated body probes remain unknown. Conclusions about service, payment,
+compensation variation and effectivity have different premises. The
+fixtures supply invented facts. Neither source matching nor verification
+of the conditional implications approves the underlying interpretation.
+
+### Compare both decoding orders
+
+`Tools/InspectCopyCycle.lean` retains its default words-first behavior.
+With `--wire` as the first argument it starts with the proposed rule bytes.
+In either mode the following arguments are a checkpoint count from one
+through three, the input table path and a new output TSV path. The diagnostic
+mode `--refusals` follows the optional direction flag. Retain the inspector,
+ordered input, counts, native result and output together.
+
+The [V5 comparison](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ad705987b16cef8ae474d09012dd859134254ebf/experiments/20261226-ipfs-uscode-constitution-dual-cycles-v5)
+used the same inspector over earlier 0.29 objects. Its 15,060 observed
+cycles contained 128 exact returns with failed intermediates. The 1,506
+calibration cycles and 28 refusal cases were separate. None of the twelve
+final frozen configurations recovered an exact bilateral pair on the
+45 previously inspected development intervals. The prefix restriction
+improved one syntax diagnostic but increased omissions and edit distance.
+These observations do not establish improved convergence or semantic
+agreement. Keep proof selection, transport and legal review separate.
+
+The [GitHub mirror](https://github.com/endomorphosis/lift_coding/tree/7bc772dcaa86223614825f91967eaad96f16ec7a/docs/reconciliation/constitution-drafts-v29/dual-cycles-v5)
+and the Publicus release share seven files, including a single ZIP with
+356 entries. The V5 index SHA-256 is
+`94369aa1d884df337ace47d15c42c8a9daca8bc9003e582e28b6ca2c5d7fba57`.
+Check the offline reader against
+`a0dcf2ffd552fbd39658902721dc25c228b56bff6183888a8245f16723238690`
+before following its instructions.
+
+Keep the separate U.S. Code baseline pinned to
+[ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9).
+The 37,323-case modality comparison report has SHA-256
+`b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`.
+A match there describes the comparison operator. It does not add a
+Constitution interval or validate any individual statutory reading.
+
 ## Compare definitions without choosing a reading
 
 IPFSLogic 0.31 preserves all 7,873 earlier audit requests in order. The

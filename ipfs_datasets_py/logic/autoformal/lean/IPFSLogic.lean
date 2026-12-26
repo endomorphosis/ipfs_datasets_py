@@ -374,3 +374,9 @@ import IPFSLogic.USCode.DefinitionReplay
 import IPFSLogic.USCode.DefinitionWitness
 import IPFSLogic.USCode.DefinitionPeer
 import IPFSLogic.USCode.DefinitionEviction
+import IPFSLogic.Constitution.JointCredit
+import IPFSLogic.Constitution.EvidenceCredit
+import IPFSLogic.Constitution.ElectionLimit
+import IPFSLogic.Constitution.IntervalCredit
+import IPFSLogic.Constitution.Compensation
+import IPFSLogic.Constitution.CompleteCredit

@@ -4375,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 8093 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 8319 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4809,7 +4809,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 8093
+    assert len(verified) == len(set(verified)) >= 8319
     _exercise_until_emitter(executable, run)
 
 
@@ -7110,7 +7110,7 @@ def test_lean_logic_library_checks_constitution_copy_fixtures_and_inspector():
     assert 'check (cost == raw.size) "footprint"' in client
     assert 'check (ClausePortfolio.checked source out == (f*r == 1)) "hit agreement"' in client
     assert 'check (pos == data.size) "trailing bytes"' in client
-    assert 'replayPanel refs 2 (← readPanel file 2)' in client
+    assert 'replayPanel wireMode refs 2 (← readPanel file 2)' in client
     assert client.index("let rows ← replayPanel") < client.index("IO.FS.withFile output .writeNew")
 
 
@@ -7304,3 +7304,100 @@ def test_lean_logic_library_rejects_lost_transport_and_cache_queries():
             with pytest.raises(AssertionError):
                 _check_library_readback(request, {**observed, key: observed[key].replace(line, replacement)},
                                         original=original)
+
+
+def test_lean_logic_library_constitution_complete_credit_inventory():
+    """Keep every 0.31 query in order and require the new checks under their owning namespaces."""
+    import hashlib
+    import re
+    import tomllib
+
+    data = gate.lean_logic_sources()
+    version = tuple(map(int, tomllib.loads(data["lakefile.toml"])["version"].split(".")))
+    assert version >= (0, 32, 0)
+    subjects = ("JointCredit", "EvidenceCredit", "ElectionLimit", "IntervalCredit", "Compensation", "CompleteCredit")
+    queries = [name for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for name in page]
+    imports = data["IPFSLogic.lean"].splitlines()
+    assert len(queries) == len(set(queries))
+    exports, proofs = [], []
+    for subject in subjects:
+        namespace = "IPFSLogic.Constitution." + subject
+        assert imports.count("import " + namespace) == 1
+        text = data[namespace.replace(".", "/") + ".lean"]
+        assert re.findall(r"^namespace (\S+)$", text, re.M) == [namespace]
+        declarations = re.findall(
+            r"^(def|abbrev|inductive|structure|instance|theorem) ([\w.]+)", text, re.M
+        )
+        theorems = [name for category, name in declarations if category == "theorem"]
+        proofs.extend(subject + "." + name for name in theorems)
+        names = theorems + [name for category, name in declarations if category != "theorem"]
+        exports.extend(namespace + "." + name for name in names)
+    assert set(exports) <= set(queries)
+    assert {
+        "JointCredit.fromWire_iff", "JointCredit.omission", "EvidenceCredit.directed",
+        "EvidenceCredit.trusted", "EvidenceCredit.current_replay", "IntervalCredit.every_rule",
+        "IntervalCredit.wrong_order", "ElectionLimit.election_iff",
+        "ElectionLimit.proposal_holder", "Compensation.outside_body", "Compensation.delay_iff",
+        "Compensation.no_permission", "CompleteCredit.missing_trial", "CompleteCredit.fee_tariff",
+        "CompleteCredit.strict_coverage", "CompleteCredit.strict_cost", "CompleteCredit.shared_board",
+        "CompleteCredit.full_iff",
+    } <= set(proofs)
+    if version == (0, 32, 0):
+        assert (len(data), len(exports), len(proofs), len(queries)) == (385, 226, 90, 8319)
+        assert queries[8093:] == exports
+        for name, size, expected in (
+            ("IPFSLogic.lean", 13880, "8d30ec41d05ad272ee49072a960a9c59ff8395db9230ca337b59332c2658c6b4"),
+            ("Tests/Axioms.lean", 454394, "5db94605b30c821e060b31d0e614ca0a0c6266f903ed74b87694f5230b675b04"),
+        ):
+            assert hashlib.sha256(data[name].encode()[:size]).hexdigest() == expected
+
+
+def test_lean_logic_library_constitution_credit_counterexamples():
+    """Bind the directional and docket counterexamples to exported audit commands."""
+    import re
+
+    root = Path(gate.__file__).parent / "lean"
+    groups = (
+        ("JointCredit", 16, {"return_alone", "repeated_occurrences", "unsubmitted_peer_still_conflicts"}),
+        ("EvidenceCredit", 17, {"wrong_generation_or_edition", "missing_or_reused", "current_requires_replay"}),
+        ("ElectionLimit", 20, {"acting_at_proposal", "strict_boundary", "cannot_pool", "unresolved_service"}),
+        ("IntervalCredit", 13, {"no_prefix", "no_permutation", "independent_cache_replay", "each_observation"}),
+        ("Compensation", 23, {"different_office_clocks", "strict_endpoints", "unobserved_is_open", "no_converse"}),
+        ("CompleteCredit", 10, {"more_first", "shorter_second", "no_row_filter", "no_trial_filter", "common_context"}),
+    )
+    for stem, count, required in groups:
+        name = stem + "Cases"
+        body = (root / "Tests" / (name + ".lean")).read_text(encoding="utf-8")
+        namespace = "IPFSLogic.Tests." + name
+        assert re.findall(r"^namespace (\S+)$", body, re.M) == [namespace]
+        proofs = re.findall(r"^theorem (\w+)\s", body, re.M)
+        queries = re.findall(r"^#print axioms (\S+)$", body, re.M)
+        assert len(proofs) == len(set(proofs)) == count and required <= set(proofs)
+        assert queries == [namespace + "." + key for key in proofs]
+    inspector = (root / "Tools/InspectCopyCycle.lean").read_text(encoding="utf-8")
+    assert 'let wireMode := args.head? == some "--wire"' in inspector
+    assert 'if wireMode then startAtWire source tape else CopyPortfolio.execute source tape' in inspector
+    assert 'if wireMode then wire else words' in inspector
+    assert 'if wireMode then words else wire' in inspector
+    assert 'check (score == f*r) "cycle agreement"' in inspector
+    assert 'SourceCopy.render b tape.backward' in inspector
+    assert 'refusals wireMode (args.drop 1)' in inspector
+
+
+def test_lean_logic_library_rejects_replacing_coverage_with_brevity():
+    """A shorter report about cost cannot replace the required coverage comparison."""
+    data = gate.lean_logic_sources()
+    prefix = "IPFSLogic.Constitution.CompleteCredit."
+    expected = prefix + "strict_coverage"
+    request, = [r for r, goals, first in _library_audit_jobs("lake", data) if first and expected in goals]
+    observed = {k: v if isinstance(v, bytes) else v.encode()
+                for k, v in request.input_files.items() if k in request.output_paths}
+    page = "ProofAudit.lean"
+    original = data["Tests/Axioms.lean"]
+    _check_library_readback(request, observed, original=original)
+    before = b"#print axioms " + expected.encode() + b"\n"
+    assert observed[page].count(before) == 1
+    for after in (b"\n", before * 2, before.replace(b"strict_coverage", b"strict_cost")):
+        altered = {**observed, page: observed[page].replace(before, after)}
+        with pytest.raises(AssertionError):
+            _check_library_readback(request, altered, original=original)

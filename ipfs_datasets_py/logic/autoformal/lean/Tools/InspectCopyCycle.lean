@@ -7,6 +7,8 @@ import IPFSLogic.Constitution.CopyWire
    TSV has checkpoint, interval, two byte counts, two EOS bits, two hits,
    their product, tape footprint and the two actual payloads as lowercase
    hex. Interval zero sums the eight numeric observations and ends in - and -.
+   With --wire, start from the rule bytes and expect wording, then rule bytes.
+   This preserves the default command and column order in both directions.
    Only exact byte replay is measured. No proof or legal review is implied. -/
 set_option autoImplicit false
 open IPFSLogic.Constitution
@@ -129,23 +131,35 @@ private def plus (a b : Metrics) : Metrics :=
   ⟨a.nf+b.nf, a.nr+b.nr, a.fe+b.fe, a.re+b.re, a.f+b.f, a.r+b.r,
    a.both+b.both, a.footprint+b.footprint⟩
 
-private def replayRow (source : ClausePortfolio.Source) (wire words raw : ByteArray) :
+-- In wire mode the first payload is the generated wording, even if wrong.
+-- Field names in Output refer to their positions in the original convention.
+private def startAtWire (source : ClausePortfolio.Source) (tape : CopyPortfolio.Tape) :
+    Option ClausePortfolio.Output := do
+  let middle ← SourceCopy.render (CopyPortfolio.wire source) tape.forward
+  CopyPortfolio.finish tape middle
+
+private def replayRow (wireMode : Bool) (source : ClausePortfolio.Source) (wire words raw : ByteArray) :
     IO (ClausePortfolio.Output × Metrics) := do
   let mid ← legBudget raw 0
   let _ ← legBudget raw mid
   let some tape := CopyWire.decode raw.data.toList | throw (IO.userError "wire")
   check (tape.forward.length ≤ cap && tape.backward.length ≤ cap) "action count"
-  -- execute calls finish on the actual rendered proposal. Passing the expected
-  -- wire to the reverse interpreter would substitute an answer for a prediction.
-  let some out := CopyPortfolio.execute source tape | throw (IO.userError "geometry")
+  let run := if wireMode then startAtWire source tape else CopyPortfolio.execute source tape
+  let some out := run | throw (IO.userError "geometry")
   let nf := out.proposed.size
   let nr := out.wording.size
   check (nf ≤ cap && nr ≤ cap) "payload length"
   let cost := CopyPortfolio.footprint tape
   check (cost == raw.size) "footprint"
-  let f := ByteJudgment.hit wire out.proposed out.forwardEnd
-  let r := ByteJudgment.hit words out.wording out.reverseEnd
-  check (ClausePortfolio.checked source out == (f*r == 1)) "hit agreement"
+  let initial := if wireMode then wire else words
+  let target := if wireMode then words else wire
+  let f := ByteJudgment.hit target out.proposed out.forwardEnd
+  let r := ByteJudgment.hit initial out.wording out.reverseEnd
+  let score := ByteJudgment.cycle initial target out.proposed out.forwardEnd
+    (fun b => (SourceCopy.render b tape.backward).map (fun a => (a,tape.reverseEnd)))
+  check (score == f*r) "cycle agreement"
+  if !wireMode then
+    check (ClausePortfolio.checked source out == (f*r == 1)) "hit agreement"
   let fe := if out.forwardEnd then 1 else 0
   let re := if out.reverseEnd then 1 else 0
   return (out,⟨nf,nr,fe,re,f,r,f*r,cost⟩)
@@ -164,7 +178,7 @@ private def report (k i : Nat) (m : Metrics) (left right : String) : String :=
   let fields := [k,i,m.nf,m.nr,m.fe,m.re,m.f,m.r,m.both,m.footprint]
   String.intercalate "\t" (fields.map toString ++ [left,right])
 
-private def replayPanel (refs : Array LocalRow) (count : Nat) (data : ByteArray) :
+private def replayPanel (wireMode : Bool) (refs : Array LocalRow) (count : Nat) (data : ByteArray) :
     IO ByteArray := do
   check (count * intervals * 10 ≤ data.size) "size"
   let mut pos := 0
@@ -179,7 +193,7 @@ private def replayPanel (refs : Array LocalRow) (count : Nat) (data : ByteArray)
       let size := u32 data (pos+4)
       pos := pos + 8
       check (2 ≤ size && size < 65536 && pos + size ≤ data.size) "tape length"
-      let (out,m) ← replayRow source wire words (data.extract pos (pos+size))
+      let (out,m) ← replayRow wireMode source wire words (data.extract pos (pos+size))
       pos := pos + size
       total := plus total m
       rows := rows.push (report k i m (octetHex out.proposed) (octetHex out.wording))
@@ -189,7 +203,7 @@ private def replayPanel (refs : Array LocalRow) (count : Nat) (data : ByteArray)
 
 -- Two-checkpoint malformed panels in a fixed order. Print refusal labels
 -- only, using precisely the ordinary reader and execution path.
-private def refusals (paths : List String) : IO Unit := do
+private def refusals (wireMode : Bool) (paths : List String) : IO Unit := do
   let reasons := ["row order","row order","row order","row order",
                   "wire","wire","wire","action count","payload length",
                   "geometry","geometry","tape length","tape length","trailing bytes"]
@@ -197,19 +211,21 @@ private def refusals (paths : List String) : IO Unit := do
   let refs ← references
   for file in paths, expected in reasons do
     let observed ← try
-      let _ ← replayPanel refs 2 (← readPanel file 2)
+      let _ ← replayPanel wireMode refs 2 (← readPanel file 2)
       pure "accepted"
     catch e => pure e.toString
     check (observed == expected) s!"expected {expected}, observed {observed}"
     IO.println observed
 
 def main (args : List String) : IO Unit := do
+  let wireMode := args.head? == some "--wire"
+  let args := if wireMode then args.drop 1 else args
   if args.head? == some "--refusals" then
-    return ← refusals (args.drop 1)
+    return ← refusals wireMode (args.drop 1)
   let [n,src,output] := args | throw (IO.userError "N input.bin output.tsv")
   let some count := n.toNat? | throw (IO.userError "checkpoint count")
   check (n == toString count && 1 ≤ count && count ≤ 3) "checkpoint count"
-  let rows ← replayPanel (← references) count (← readPanel src count)
+  let rows ← replayPanel wireMode (← references) count (← readPanel src count)
   IO.FS.withFile output .writeNew fun h => do
     h.write rows
     h.flush

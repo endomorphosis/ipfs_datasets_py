@@ -1,5 +1,15 @@
 # Current handoff
 
+## IPFSLogic 0.32 checks whole Constitutional submissions
+
+Use [the ordered credit guide](guides/uscode_source_coordinates.md#score-complete-constitutional-proposals-before-comparing-length)
+to bind two generation directions, every rule and all three cache scenarios
+to an evaluator-supplied docket. Preserve its denominator and review
+generation when comparing models. Compare cost only after coverage.
+The source examples address presidential elections and compensation
+under explicit assumptions. Their legal interpretation remains open.
+The paired V5 experiment had no exact bilateral development matches.
+
 ## IPFSLogic 0.31 checks competing definitions and cached answers
 
 Use [the comparison and feedback guide](guides/uscode_source_coordinates.md#compare-definitions-without-choosing-a-reading)
