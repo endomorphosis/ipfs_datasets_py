@@ -1,0 +1,166 @@
+{
+  "closed_baseline_failures": [
+    "tests.unit.logic.parsers.test_probabilistic::test_grade_range_uses_exact_decimal_value[1.0000000000000001]",
+    "tests.unit.logic.parsers.test_probabilistic::test_grade_range_uses_exact_decimal_value[1.000000000000000000000000000000000000000000000000000000000000000000000000000000001]",
+    "tests.unit.logic.parsers.test_probabilistic::test_grade_range_uses_exact_decimal_value[0001.0000000000000001]",
+    "tests.unit.logic.parsers.test_fuzzy_weighted::test_grade_range_uses_exact_decimal_value[1.0000000000000001]",
+    "tests.unit.logic.parsers.test_fuzzy_weighted::test_grade_range_uses_exact_decimal_value[1.000000000000000000000000000000000000000000000000000000000000000000000000000000001]",
+    "tests.unit.logic.parsers.test_fuzzy_weighted::test_grade_range_uses_exact_decimal_value[0001.0000000000000001]",
+    "tests.unit.logic.formalization.autoencoder.test_native_probabilistic_emission::test_grade_helper_refuses_decimal_overflow[1.0000000000000001]",
+    "tests.unit.logic.formalization.autoencoder.test_native_probabilistic_emission::test_grade_helper_refuses_decimal_overflow[1.000000000000000000000000000000000000000000000000000000000000000000000000000000001]",
+    "tests.unit.logic.formalization.autoencoder.test_native_probabilistic_emission::test_grade_helper_refuses_decimal_overflow[0001.0000000000000001]",
+    "tests.unit.logic.formalization.autoencoder.test_native_fuzzy_emission::test_grade_helper_refuses_decimal_overflow[1.0000000000000001]",
+    "tests.unit.logic.formalization.autoencoder.test_native_fuzzy_emission::test_grade_helper_refuses_decimal_overflow[1.000000000000000000000000000000000000000000000000000000000000000000000000000000001]",
+    "tests.unit.logic.formalization.autoencoder.test_native_fuzzy_emission::test_grade_helper_refuses_decimal_overflow[0001.0000000000000001]"
+  ],
+  "evidence_files": {
+    "post-merge-source-comparison.json": {
+      "bytes": 571,
+      "sha256": "99a82cfad92dbd731acab8fecb6147352ead5c4b47a6bd9916abf86b1538402c"
+    },
+    "readiness/admitted.py": {
+      "bytes": 5440,
+      "sha256": "251b45976f613bfab06668c734033b238ff72ea0896a2bf816b9f60171afc4e9"
+    },
+    "readiness/comparison.json": {
+      "bytes": 16116,
+      "sha256": "e937729014be360c6c3e9f03c13ad4693dcbfe07fda83452685d87a8e84ee970"
+    },
+    "readiness/execution-owner-audit.md": {
+      "bytes": 7860,
+      "sha256": "cfac52f64c85404386bc69fdda6c42f26e97e7587f1525341a191ff930047c0a"
+    },
+    "readiness/provenance.json": {
+      "bytes": 712,
+      "sha256": "c48d1ce849f1ff60c150a21f2d48cde90908a3b7bbc23523ed79f1bca81aa65d"
+    },
+    "source-fix.patch": {
+      "bytes": 3115,
+      "sha256": "2598e380c0eed1732dfb3e2f69ad297416e96dbbbb7058ab29dc6c35aa0336b5"
+    }
+  },
+  "evidence_locator": "workspace/autoformalization-versions/attempts/exact-grade-integrity-20261225",
+  "historical_identity_policy": "Existing emitter-pinned archives and checkpoints retain their original source hashes; this software qualification does not transfer to them.",
+  "identical_ordered_test_roster": true,
+  "issue": "Binary float conversion rounded an above-one decimal such as 1.0000000000000001 to 1.0 and admitted it.",
+  "native_cases_deselected": 2,
+  "native_selection_exclusion": "not declaration_builds_with_no_axioms",
+  "post_merge_pin_comparison": {
+    "changed_pins": [],
+    "green_source_head": "05588a6c1ae6943f422e64efa094463515e4c725",
+    "pins_compared": 28,
+    "source_head": "64ac882f789d6c3b0675605ca4dea2eea05a1089"
+  },
+  "qualifications": {
+    "corpus_coverage": false,
+    "legal_meaning": false,
+    "model_training": false,
+    "native_lean_execution": false,
+    "numerical_probability_or_fuzzy_semantics": false,
+    "software_range_validation": true
+  },
+  "repair": "Use exact Decimal construction and comparison without normalizing the original literal. Existing full-parser and helper lexical grammars remain distinct.",
+  "reports": {
+    "baseline": {
+      "counts": {
+        "cases": 91,
+        "errors": 0,
+        "failed": 12,
+        "passed": 79,
+        "skipped": 0
+      },
+      "elapsed_seconds": 1.944248165935278,
+      "hashes": {
+        "closed.json": "49fd23393b94e1819b6e0f01ebac0e64afbb8b99c112f3427d5b388caaa7d0d4",
+        "junit.xml": "801f1023bbc0cedec240526e2906e2fb0108b813b0689be2e053f69781479b72",
+        "source-pins.json": "81f563c65cb453e2f47922a7748d2fc1ca722786699e89118d0829ba2b607091"
+      },
+      "lease_id": "7e8ddda0938641ecb47002988f41c4d1",
+      "max_rss_kib": 49256,
+      "released": true,
+      "returncode": 1,
+      "source_head": "18c6faa70866141fae5ede548f4bcdddb9d1d084"
+    },
+    "green": {
+      "counts": {
+        "cases": 91,
+        "errors": 0,
+        "failed": 0,
+        "passed": 91,
+        "skipped": 0
+      },
+      "elapsed_seconds": 25.094868991989642,
+      "hashes": {
+        "closed.json": "23ca4399ade02298a9cb8b708f45426e181e1a18f97046bd839a50697ca7399a",
+        "junit.xml": "c0da5a79629258878274c8e8578cd3b6cc0c31ce13a45dae61d9ee8983d52314",
+        "source-pins.json": "cbd099857810d1ed43d499562037beb609eec9123073315818aca131052e769d"
+      },
+      "lease_id": "3b513753b0214b33a0db146d8680ee21",
+      "max_rss_kib": 49540,
+      "released": true,
+      "returncode": 0,
+      "source_head": "05588a6c1ae6943f422e64efa094463515e4c725"
+    }
+  },
+  "resource_accounting": {
+    "admission_timeout_seconds": 120,
+    "cpu_slots": 1,
+    "lane": "validation",
+    "memory_bound": "cooperative admission",
+    "memory_mb": 1536,
+    "new_operator_binding": false,
+    "owner": "ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler.acquire_resource_lease",
+    "production_execution_qualification": false,
+    "productive_timeout_seconds": 120,
+    "source_lease": "read; context exited for both runs"
+  },
+  "schema": "exact-decimal-grade-software-qualification/v1",
+  "scope": "Exact decimal range validation and unchanged lexical representation in two parsers and the shared Lean emission helper. These are authored software fixtures.",
+  "source_changes": [
+    {
+      "after_sha256": "a061a73cfb9188d00f9593f137fda7ade2f96257bed0a7d96e92a1814e83328c",
+      "before_sha256": "0a05cd1b4f27132ccf81fe5a9fe9b10f739259ea44c52ad3818a87a53d8e8470",
+      "path": "ipfs_datasets_py/logic/parsers/probabilistic.py"
+    },
+    {
+      "after_sha256": "a46c922d869b6c773cb46d102681428bc7ddbce0cd7811e544caa85dcc144b00",
+      "before_sha256": "90240ab2ab5957b246bdd5dbdfa207d0797cc9ba1c704cc0d0c5837b7c4c7f43",
+      "path": "ipfs_datasets_py/logic/parsers/fuzzy_weighted.py"
+    },
+    {
+      "after_sha256": "3c6888a8dc9f99968ce3e630e957c6b3e1871cefc261031193dac20bcb2f33e3",
+      "before_sha256": "36c558714ef492ff7fa13e4f458f9aff504f3616afcabdf502372bddbbf24039",
+      "path": "ipfs_datasets_py/logic/formalization/autoencoder/native_family_lean_emitters.py"
+    }
+  ],
+  "validated_source_pins": {
+    "ipfs_datasets_py/__init__.py": "f258f8eada774251feacd8e2ee2048efe56c89a8ee88efd50e4271ea41d43dc9",
+    "ipfs_datasets_py/logic/__init__.py": "f25a9702ddc282092dbae1bc1731afdcc35576c10745487dccedaa531ccc9e79",
+    "ipfs_datasets_py/logic/backends/process.py": "258e0fd35ec7aeaf2de4e6300d5e77d29a5b0cde466c8dcab7deeee31694e3cf",
+    "ipfs_datasets_py/logic/families/namespaces.py": "ba097e653158a812d66ead978d6405d61adaa293521305333579b19bd69a432d",
+    "ipfs_datasets_py/logic/formalization/__init__.py": "91c60c1dfbf9038b8271ae6b1495dbbaf0be8d6ce438524c33f4f7a586f17266",
+    "ipfs_datasets_py/logic/formalization/autoencoder/__init__.py": "82206d6ca08b8626b2afd37534679ac3ea001005f934ed211aa0f1f4eb81f073",
+    "ipfs_datasets_py/logic/formalization/autoencoder/native_family_lean_emitters.py": "3c6888a8dc9f99968ce3e630e957c6b3e1871cefc261031193dac20bcb2f33e3",
+    "ipfs_datasets_py/logic/parsers/__init__.py": "e75f0c2ffea0f0706a3d1768a794849e6c013b6647dc59ba331f44797c233386",
+    "ipfs_datasets_py/logic/parsers/fuzzy_weighted.py": "a46c922d869b6c773cb46d102681428bc7ddbce0cd7811e544caa85dcc144b00",
+    "ipfs_datasets_py/logic/parsers/probabilistic.py": "a061a73cfb9188d00f9593f137fda7ade2f96257bed0a7d96e92a1814e83328c",
+    "ipfs_datasets_py/logic/syntax_core/__init__.py": "20dd418d90360cdb42c64ba8b87bedcdb640228b460ef6c6ae60312365130e81",
+    "ipfs_datasets_py/logic/syntax_core/ast.py": "ebb07747287f03f88e0dbaef689e4f2610e7f012637e2ef2c266a471b23a0cd9",
+    "ipfs_datasets_py/logic/syntax_core/contracts.py": "ce6d49e05ca2b09a84a3125ed6ad4c4aae4adf2c5943d3a4fd4eeeb057b444a8",
+    "ipfs_datasets_py/logic/syntax_core/diagnostics.py": "a291db3c2cea04ae8dd9221a5e5ddbebd419679c02a5a008034e3755e7650d8f",
+    "ipfs_datasets_py/logic/syntax_core/lexer.py": "f666e9759323508f4e90964c0d71164645af9ce1de60bed778e5f64f7f4a3aea",
+    "ipfs_datasets_py/logic/syntax_core/registry.py": "eff5ca12d748eff1e9463b737a8243c97d89cac51e1b604fe2c765aed885cb44",
+    "ipfs_datasets_py/logic/syntax_core/signatures.py": "49dd4fb0096661a05a15f056eb57248349e2b4e0b02e83239f36db36788c75bf",
+    "ipfs_datasets_py/optimizers/__init__.py": "a12bab3724da07be67b447719ace42fc1f480cb5635581f320a99a372f02f450",
+    "ipfs_datasets_py/optimizers/logic_theorem_optimizer/__init__.py": "9d693fa576f00dc36899faad75ef3044c437e2bfec5c62306f7031236725bb0e",
+    "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_source_lease.py": "42e9f07d0d458177079269d9f495f0b70512180c1adc2f7fe0bfdb05518a12f9",
+    "ipfs_datasets_py/optimizers/logic_theorem_optimizer/proof_resource_safety.py": "3655923785cb99409171caaba8c523354f03dbe8d82b6deb45a7b46db8394633",
+    "ipfs_datasets_py/optimizers/logic_theorem_optimizer/resource_scheduler.py": "7a0dac2d13b4be7775e278054e1a57808f5629d3c58952164b91514e6e2ae2d3",
+    "ipfs_datasets_py/optimizers/logic_theorem_optimizer/runtime_telemetry.py": "60f7a4058bc54d45396ef7124038df9310898135e68cc562b6c18b6ef2995833",
+    "ipfs_datasets_py/router_deps.py": "56f66dfff183d9d0ee7977a314c49adbaa181e6fe0087c8f1c581a7d2973bf4c",
+    "tests/unit/logic/formalization/autoencoder/test_native_fuzzy_emission.py": "de5ce9b245ed2df64be36e08110687e6bb31c716b769ef1341bcd5041da67cb9",
+    "tests/unit/logic/formalization/autoencoder/test_native_probabilistic_emission.py": "f75a471f01efd656b80e3f3d5653e1acf41fd73b0f3be75099d97dacb204dd2b",
+    "tests/unit/logic/parsers/test_fuzzy_weighted.py": "ecbcbeecded0a881b65770cb829a4c1b1d9b194acbe33ebcfd962b25ef5d4ef8",
+    "tests/unit/logic/parsers/test_probabilistic.py": "86a8206565d055724e0e180443226da704230e3e99b7efa1c8f3a3f2df69edbb"
+  }
+}

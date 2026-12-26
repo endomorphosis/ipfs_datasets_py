@@ -1,5 +1,21 @@
 # Current handoff
 
+### Keep probability and fuzzy grades within the exact decimal range
+
+Both parsers and the shared Lean emission helper now reject decimal literals
+above one even when binary floating point would round them to one. Valid
+literals retain their original spelling, including trailing zeroes and very
+small positive values. The full parsers retain their stricter decimal syntax.
+
+The same 91 selected software cases improved from 79 passing and 12 failing
+to 91 passing; two native Lean cases were explicitly deselected. Both admitted
+one-CPU test runs released their resource leases. After merging the concurrent
+main update, all 28 loaded source and test pins still matched the passing run.
+The [qualification record](../../../../docs/autoformalization/evidence/exact-decimal-grade-validation-v1.json)
+retains the source hashes, counts and original receipt locators. Emitted grades
+remain Lean strings; this repair adds no numerical or legal interpretation.
+Existing source-pinned archives and checkpoints keep their historical hashes.
+
 ## Bind referenced deadlines to the cited provision
 
 The temporal inventory retains the exact citation and raw coordinates even when the duty, deadline and reference span three lines. A duplicate reference or a parsed row at the cited location cannot resolve the duty. Current projection, proof readiness and explicit and source-withheld profiles refuse an unbound deadline. Partial mode preserves independent rules. The four archived v6 configurations retain their earlier behavior.
