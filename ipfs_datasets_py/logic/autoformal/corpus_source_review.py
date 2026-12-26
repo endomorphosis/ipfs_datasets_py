@@ -813,11 +813,11 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
             _fail("same raw official source has a different extracted view without alignment")
         by_version[version["record_cid"]] = item
         try:
-            provision = uscode_identity.logical_occurrence_provision_id(version["provision_id"])
-            release = uscode_identity.logical_occurrence_release_id(version["release_id"], raw_sha256=raw_sha)
+            revision = uscode_identity.logical_occurrence_revision(
+                release_id=version["release_id"], raw_sha256=raw_sha,
+                provision_id=version["provision_id"], edition=version["edition"])
         except ValueError as error:
             raise contracts.CorpusContractError(str(error)) from error
-        revision = (release, version["edition"], provision)
         # Repackaged raw bytes can still describe the same legal provision.
         # Its distinct occurrences need one comparable coordinate view.
         if extracted_by_revision.setdefault(revision, extracted_sha) != extracted_sha:

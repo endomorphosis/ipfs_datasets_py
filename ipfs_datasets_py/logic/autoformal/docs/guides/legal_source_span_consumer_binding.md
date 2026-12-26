@@ -126,6 +126,16 @@ callback, the closing replay rejects the result and clears eligibility masks
 on the refusal receipt. The preparation receipt remains historical, and the
 caller remains responsible for callback side effects.
 
+When either side of a split is protected, V2 and V3 compare the
+reviewed occurrences with excerpts from the other partition before
+calling the consumer. This covers both training and held-out calls.
+A public source ID can identify several signed versions. A version
+CID can also refer to bytes or a legal revision shared with another
+unit. The check covers all matching intervals in both coordinate
+systems. An overlap or a recognized alias without a location blocks
+dispatch. For a disjoint interval the supplied text must still match
+the authenticated view.
+
 The binding retains the exact signed review population. A later assessment
 can recheck that population under its current observations. Replacement
 signed claims require a fresh binding, including when the same reviewers
@@ -394,6 +404,15 @@ full selection and rich payload commitments. Plain and shared JSON transport
 use the same projection. The saved Qwen and Llama comparators reconstruct the
 visible context from the original full TRAIN records and report the projection
 and its digest.
+
+Saved comparisons enforce the direction of each commitment. With
+a fixed producer and split, identical ranked inputs must yield the
+same rich payload. An identical payload must yield the same expanded
+records. Different rankings can still select the same examples.
+Rows that use the same lossless tokenizer and token sequence must
+agree on source bytes across arms. The comparison also checks any
+matching saved output decoding. An empty source body or a conflicting
+decoding invalidates the comparison. These checks need no model run.
 
 To measure saved CUDA retention for the compact arm, pass the pristine
 observation and its direct fitted successor to

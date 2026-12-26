@@ -614,11 +614,25 @@ def split_section_path(section: str) -> Optional[tuple[str, str]]:
     return match.groups() if match else None
 
 
+_GOVINFO_GRANULE = r"USCODE-[0-9]{4}-title[0-9]+(?:-[A-Za-z0-9]+)*-sec[0-9]+[A-Za-z]*(?:-[0-9]+)?"
 _GOVINFO_ACQUISITION_RELEASE = re.compile(
-    r"govinfo:(?P<package>USCODE-[0-9]{4}-title[0-9]+);"
-    r"granule=(?P<granule>(?P=package)(?:-[A-Za-z0-9]+)*-sec[0-9]+[A-Za-z]*(?:-[0-9]+)?);"
+    r"govinfo:(?P<package>USCODE-(?P<year>[0-9]{4})-title(?P<title>[0-9]+));"
+    rf"granule=(?P<granule>{_GOVINFO_GRANULE});"
     r"raw-sha256=(?P<digest>[0-9a-f]{64})"
 )
+
+
+def _govinfo_acquisition(release_id: str, raw_sha256: str, *, require_package_match: bool):
+    acquisition = _GOVINFO_ACQUISITION_RELEASE.fullmatch(release_id)
+    if acquisition is None:
+        return None
+    if not acquisition["granule"].startswith(acquisition["package"] + "-"):
+        if require_package_match:
+            raise IdentityParseError("GovInfo granule package differs from acquisition package")
+        return None
+    if acquisition["digest"] != raw_sha256:
+        raise IdentityParseError("GovInfo acquisition release digest differs from raw source")
+    return acquisition
 
 
 def logical_occurrence_release_id(release_id: str, *, raw_sha256: str) -> str | tuple[str, str]:
@@ -627,12 +641,48 @@ def logical_occurrence_release_id(release_id: str, *, raw_sha256: str) -> str | 
     Other release labels remain opaque. This does not change a source record
     or authenticate the publisher, acquisition or legal edition.
     """
-    acquisition = _GOVINFO_ACQUISITION_RELEASE.fullmatch(release_id)
+    acquisition = _govinfo_acquisition(release_id, raw_sha256, require_package_match=False)
     if acquisition is None:
         return release_id
-    if acquisition["digest"] != raw_sha256:
-        raise IdentityParseError("GovInfo acquisition release digest differs from raw source")
     return acquisition["package"], acquisition["granule"]
+
+
+def logical_occurrence_revision(*, release_id: str, raw_sha256: str, edition: str, provision_id: str):
+    """Compare a complete source revision while retaining its original signed labels."""
+    provision = logical_occurrence_provision_id(provision_id)
+    acquisition = _govinfo_acquisition(release_id, raw_sha256, require_package_match=True)
+    if acquisition is None:
+        return release_id, edition, provision
+    package, granule = acquisition["package"], acquisition["granule"]
+    if re.fullmatch(r"[0-9]{4}", edition) and edition != acquisition["year"]:
+        raise IdentityParseError("GovInfo package edition differs from source edition")
+    if provision.startswith("usc:"):
+        identity = parse_legal_id(provision, strict_qualifiers=True)
+        if identity.jurisdiction != "us":
+            raise IdentityParseError("GovInfo package jurisdiction differs from provision")
+        if identity.title != normalize_title(acquisition["title"]):
+            raise IdentityParseError("GovInfo package title differs from provision")
+        if (identity.edition and re.fullmatch(r"[0-9]{4}", identity.edition)
+                and identity.edition != acquisition["year"]):
+            raise IdentityParseError("GovInfo package edition differs from provision edition")
+        if (identity.granule and re.fullmatch(_GOVINFO_GRANULE, identity.granule, re.IGNORECASE | re.ASCII)
+                and identity.granule != granule.lower()):
+            raise IdentityParseError("GovInfo granule identifier differs from provision")
+        # Compare the containing section, retaining the full subdivision in
+        # the occurrence key. A final number may also be a granule suffix.
+        section = split_section_path(identity.section)
+        token = _normalize_section_core(granule.rsplit("-sec", 1)[1])
+        if not section or section[0] not in (token, token.partition("-")[0]):
+            raise IdentityParseError("GovInfo granule section differs from provision")
+        # Only verified, repeated acquisition labels are redundant. Keep the
+        # full package and numbered granule in the revision key.
+        if identity.kind in ("section", "subsection"):
+            if identity.granule == granule.lower():
+                identity = replace(identity, granule=None)
+            if identity.edition == acquisition["year"]:
+                identity = replace(identity, edition=None)
+            provision = identity.legal_id
+    return (package, granule), edition, provision
 
 
 def logical_occurrence_provision_id(provision_id):
