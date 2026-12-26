@@ -732,3 +732,56 @@ def test_lookup_theft_returns_the_act_formula_and_document(ingest, cache_type, t
     assert "participant:The court" in mention["formula"]
     assert mention["document_id"] == "doc1"
     assert mention["document_label"] == "First document"
+
+
+@pytest.mark.parametrize("size", [3, 25])
+def test_stitch_keeps_multiple_occurrences_of_one_sealed_span(
+    ingest, cache_type, tmp_path, monkeypatch, size,
+):
+    from ipfs_datasets_py.huggingface.autoformal_span_cache import build_span_cache_package
+    from ipfs_datasets_py.logic.autoformal.span_cache import terms_from_rule
+
+    entities, relationships = _files(tmp_path)
+    first = {"modality": "O", "actor": "officer", "action": "retain", "object": "records"}
+    second = {"modality": "P", "actor": "clerk", "action": "keep", "object": "journal"}
+    rule = {"rules": [first, *([second] * (size - 1))]}
+    text = "The officer shall retain records." + " A clerk may keep a journal." * (size - 1)
+    directory = tmp_path / "span-pkg"
+    build_span_cache_package([{
+        "legal_id": "usc:us:1:1", "source_span_id": "span-sealed", "rule": rule,
+        "source_sha256": "a" * 64, "source_text": text, "status": "sealed",
+        "term_rows": terms_from_rule(rule),
+    }], directory)
+    logic = _logic_index(tmp_path / "kg-logic-index.parquet")
+    saved = logic.read_bytes()
+    destination = tmp_path / "stitch"
+    monkeypatch.setattr(ingest, "_cache_type", lambda: cache_type)
+    assert ingest.main([
+        "--parquet", str(entities), "--relationships", str(relationships),
+        "--cache", str(tmp_path / "stitch.duckdb"), "--batch", "2",
+        "--stitch", "--spans", str(directory / "sealed-spans.parquet"),
+        "--logic-index", str(logic), "--stitch-dir", str(destination),
+    ]) == 0
+    assert logic.read_bytes() == saved
+    output = destination / "autoformal" / "uscode"
+    neighborhood, = pq.read_table(output / "section-neighborhoods.parquet").to_pylist()
+    assert json.loads(neighborhood["sealed_span_ids"]) == ["span-sealed"]
+    occurrences = pq.read_table(output / "logic-occurrences.parquet").to_pylist()
+    actors = [row for row in occurrences if row["kind"] == "actor"]
+    assert len(actors) == size and all(row["span_id"] == "span-sealed" for row in actors)
+    assert sorted(row["rule_ordinal"] for row in actors) == list(range(1, size + 1))
+    assert all(row["rule_ordinal"] is None for row in occurrences if row["hit_kind"] != "role")
+    lookup = ingest.lookup_from_stitch("clerk", destination)
+    assert [row["rule_ordinal"] for row in lookup["roles"]] == list(range(2, size + 1))
+    units = pq.read_table(output / "lean-units.parquet").to_pylist()
+    statute, = [row for row in units if row["unit_kind"] == "statute"]
+    assert statute["count"] == statute["rendered_rule_count"] == min(size, 24)
+    assert statute["span_count"] == 1
+    assert json.loads(statute["unsupported_rule_ids"]) == []
+    assert statute["admitted"] is statute["formalized"] is statute["lake_ok"] is False
+    assert statute["lake_error"] == ("lean_unit_overflow" if size > 24 else "lake_not_run")
+    expected = ["span-sealed#rule-25"] if size > 24 else []
+    assert json.loads(statute["overflow_ids"]) == expected
+    issues = pq.read_table(output / "inconsistencies.parquet").to_pylist()
+    assert [label for row in issues if row["kind"] == "lean_unit_overflow"
+            for label in json.loads(row["overflow_ids"])] == expected

@@ -322,3 +322,40 @@ def test_multi_rule_unit_numbers_every_norm_and_repeated_occurrence():
     row["rule"]["rules"] = [first, {**second, "actor": ""}]
     unit = statute_lean_unit("sample", [row])
     assert unit["rendered_rule_count"] == 1 and unit["unsupported_rule_ids"] == ["sample#rule-2"]
+
+
+def test_incomplete_render_rejects_previous_success_and_skips_checker():
+    from ipfs_datasets_py.logic.autoformal.lean_units import lake_receipt
+
+    source = render_term_lean("actor", "Agency")
+    clean = lake_receipt(source, verify=True, check=_ok_check)
+    assert clean["lake_ok"] is True
+
+    def unexpected(_source):
+        raise AssertionError("an incomplete unit reached the native checker")
+
+    for key, expected in (("overflow_ids", "lean_unit_overflow"),
+                          ("unsupported_rule_ids", "unsupported_rule")):
+        for previous in (None, clean):
+            refused = lake_receipt(source, previous, verify=True, check=unexpected,
+                                   **{key: ["span#rule-2"]})
+            assert refused["lake_ok"] is refused["checked"] is False
+            assert refused["lake_error"] == expected
+        retried = lake_receipt(source, refused, verify=True, check=_ok_check)
+        assert retried["checked"] and retried["lake_ok"]
+
+
+def test_multi_rule_ordered_identity_binds_parent_ordinal_and_rule_payload():
+    first = {"modality": "O", "actor": "officer", "action": "retain", "object": "records"}
+    row = {"source_span_id": "sample", "source_sha256": "a" * 64,
+           "rule": {"rules": [first, first]}}
+
+    def fingerprint(item):
+        text = statute_lean_unit("sample", [item])["lean"]
+        return next(line for line in text.splitlines() if line.startswith("def clauseFingerprint0"))
+
+    reference = fingerprint(row)
+    assert reference != fingerprint({**row, "source_span_id": "sample#rule-1", "rule": first})
+    changed = {**first, "conditions": ["if requested"]}
+    assert reference != fingerprint({**row, "rule": {"rules": [changed, first]}})
+    assert reference == fingerprint({**row, "rule": {"rules": [dict(reversed(list(first.items()))), first]}})
