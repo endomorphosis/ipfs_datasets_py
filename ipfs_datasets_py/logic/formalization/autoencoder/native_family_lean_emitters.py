@@ -563,6 +563,8 @@ def emit_projection(row):
         return event_calculus_document(payload)
     if family=='horn_chc' and isinstance(payload,dict):
         return horn_chc_document(payload)
+    if family=='hyperproperty' and isinstance(payload,dict):
+        return hyperproperty_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -2958,6 +2960,147 @@ def horn_chc_document(payload):
         'assumptions': ['Range restriction, stratification and the declared world policy are enforced by the rules frontend and re-checked at lowering time.',
             'Facts and rules lower to ground atoms and universally closed implications; query goals lower to existentially closed goal declarations without asserting derivability.',
             'Theory constraints, delegations and non-derive effects are refused; no solver is invoked here.']}
+
+
+_HYPER_PRENEX_PROFILE = 'hyper_prenex'
+_HYPER_TEMPORAL = frozenset({'next', 'eventually', 'always', 'until'})
+
+
+class _HyperRenderer:
+    def __init__(self):
+        self.nodes = 0
+        self.counter = 0
+        self.signatures = {}
+        self.operators = []
+        self.traces = []
+
+    def step(self, depth):
+        self.nodes += 1
+        require(self.nodes <= 4096 and depth <= 64, 'bounded_hyper_AST_required')
+
+    def signature(self, name, arity):
+        require(name not in self.signatures or self.signatures[name] == arity, 'inconsistent_hyper_symbol_arity')
+        self.signatures[name] = arity
+
+    def trace(self, name, environment):
+        require(name in environment, 'free_hyper_trace_requires_prenex_binding')
+        return environment[name]
+
+    def formula(self, node, environment=None, depth=0):
+        self.step(depth)
+        environment = {} if environment is None else environment
+        kind = node.kind.value if hasattr(node.kind, 'value') else node.kind
+        self.operators.append(kind)
+        if kind == 'extension':
+            ext = node.extension
+            require(ext is not None, 'hyper_atom_required')
+            schema = ext.payload_schema
+            body = _ec_payload(ext.payload)
+            name = body.get('kind')
+            if schema == 'hyper.indexed_proposition/v1':
+                require(name == 'indexed_proposition', 'hyper_indexed_kind_required')
+                prop = body.get('proposition')
+                require(type(prop) is str and prop.strip(), 'hyper_proposition_required')
+                trace = self.trace(body.get('trace_variable'), environment)
+                self.signature('predicate:' + prop, 1)
+                self.operators.append('hyper:indexed')
+                return '(fun t => i.atom ' + string(prop) + ' [' + trace + '] t)'
+            if schema == 'hyper.temporal/v1':
+                require(name in _HYPER_TEMPORAL, 'hyper_temporal_kind_required')
+                self.operators.append('hyper:' + name)
+                if name == 'until':
+                    require(len(ext.children) == 2, 'hyper_until_arity')
+                    left = self.formula(ext.children[0], environment, depth + 1)
+                    right = self.formula(ext.children[1], environment, depth + 1)
+                    return '(untilTime ' + left + ' ' + right + ')'
+                require(len(ext.children) == 1, 'hyper_unary_temporal_arity')
+                child = self.formula(ext.children[0], environment, depth + 1)
+                combinator = {'next': 'nextTime', 'eventually': 'eventuallyTime', 'always': 'alwaysTime'}[name]
+                return '(' + combinator + ' ' + child + ')'
+            if schema == 'hyper.relational/v1':
+                require(name == 'relational_equal', 'hyper_relational_kind_required')
+                field = body.get('field')
+                require(type(field) is str and field.strip(), 'hyper_relational_field_required')
+                left = self.trace(body.get('left'), environment)
+                right = self.trace(body.get('right'), environment)
+                self.signature('predicate:equal', 3)
+                self.operators.append('hyper:equal')
+                return '(fun t => i.atom ' + string('equal') + ' [' + left + ', ' + right + ', (i.constant ' + string(field) + ')] t)'
+            raise UnsupportedNativeLean('unsupported_hyper_extension:' + str(schema))
+        if kind == 'true':
+            return '(fun t => True)'
+        if kind == 'false':
+            return '(fun t => False)'
+        if kind == 'not':
+            require(len(node.arguments) == 1, 'hyper_negation_arity')
+            return '(fun t => ¬ (' + self.formula(node.arguments[0], environment, depth + 1) + ' t))'
+        if kind in ('and', 'or', 'implies', 'iff'):
+            symbol = {'and': '∧', 'or': '∨', 'implies': '→', 'iff': '↔'}[kind]
+            require(len(node.arguments) >= 2 and (symbol in ('∧', '∨') or len(node.arguments) == 2),
+                    'unsupported_hyper_connective_arity')
+            values = [self.formula(child, environment, depth + 1) + ' t' for child in node.arguments]
+            return '(fun t => ' + (' ' + symbol + ' ').join('(' + value + ')' for value in values) + ')'
+        if kind in ('forall', 'exists'):
+            require(len(node.arguments) == 1, 'hyper_quantifier_body_arity')
+            require(node.binders, 'hyper_quantifier_binder_required')
+            quant = '∀' if kind == 'forall' else '∃'
+            names = []
+            for binder in node.binders:
+                require(binder.sort is not None and binder.sort.name.casefold() == 'trace',
+                        'hyper_trace_sort_requires_carrier')
+                fresh = 'v' + str(self.counter)
+                self.counter += 1
+                environment = {**environment, binder.name: fresh}
+                names.append(fresh)
+                self.traces.append(binder.name)
+            wrapped = self.formula(node.arguments[0], environment, depth + 1) + ' t'
+            for fresh in reversed(names):
+                wrapped = quant + ' ' + fresh + ' : Entity, ' + wrapped
+            return '(fun t => ' + wrapped + ')'
+        raise UnsupportedNativeLean('unsupported_hyper_formula:' + str(kind))
+
+
+def hyperproperty_document(payload):
+    """Lower prenex HyperLTL to a recorded declaration.
+
+    Trace binders quantify over the Entity carrier and indexed
+    propositions record their trace as an atom argument; temporal
+    operators map to the shared discrete-trace combinators and
+    relational field equality records both traces plus the field.
+    The noninterference template is refused: no expansion is invented
+    here. Parse/print/parse must be alpha-equivalent and re-render
+    identically. No model checking is performed here.
+    """
+    from ...parsers import hyper as textbox
+    from ...syntax_core.algebra import alpha_equivalent
+    from ...syntax_core.contracts import ParseLimits
+    require(type(payload) is dict, 'hyper_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_hyper_formula_required')
+    require(payload.get('profile_id', _HYPER_PRENEX_PROFILE) == _HYPER_PRENEX_PROFILE,
+            'hyper_named_profile_required')
+    syntax = textbox.HyperpropertySyntax(textbox.profile_hyperltl())
+    limits = ParseLimits(max_input_bytes=16384, max_tokens=2048, max_depth=64,
+        max_diagnostics=8, max_ambiguities=8, max_time_ms=1000, max_memory_bytes=8388608)
+    first = syntax.parse_text(formula, document_id='doc:hyper:first', expression_id='expr:hyper:first', limits=limits)
+    require(first.ok and first.root is not None and not first.diagnostics, 'strict_hyper_parse_failed')
+    printed = textbox.print_hyper(first.root)
+    second = syntax.parse_text(printed, document_id='doc:hyper:second', expression_id='expr:hyper:second', limits=limits)
+    require(second.ok and second.root is not None and not second.diagnostics, 'hyper_reparse_failed')
+    require(textbox.print_hyper(second.root) == printed, 'hyper_print_not_stable')
+    require(alpha_equivalent(first.root, second.root), 'hyper_reparse_not_alpha_equivalent')
+    renderer = _HyperRenderer()
+    body = renderer.formula(first.root)
+    replay = _HyperRenderer()
+    require(replay.formula(second.root) == body, 'hyper_reparse_changed_tree')
+    line = ('def hyper_formula_0 {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := ' + body)
+    return line, {'validator': 'hyper_parse_print_parse_prenex_identity_replay',
+        'operators': renderer.operators,
+        'traces': renderer.traces,
+        'assumptions': ['Trace binders quantify over the Entity carrier; indexed propositions record their trace as an atom argument.',
+            'Temporal operators map to the shared discrete-trace combinators; relational field equality records both traces plus the field.',
+            'The noninterference template is refused; no expansion is invented and no model checking is performed here.']}
 
 
 _EC_CLASSICAL_PROFILE = 'ec_classical'
