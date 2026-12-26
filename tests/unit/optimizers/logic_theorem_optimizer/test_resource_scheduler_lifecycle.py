@@ -234,3 +234,22 @@ def test_repeated_reverse_order_release_leaves_no_durable_tombstones(tmp_path):
     state = owner.snapshot()
     assert state["waiting_request_count"] == 0
     assert state["allocated"] == {"cpu_slots": 0, "memory_mb": 0}
+
+
+def test_stopping_auto_renewal_is_local_and_does_not_release_capacity(tmp_path):
+    owner = resources.GlobalResourceScheduler(config(tmp_path / "leases.json", auto_renew_leases=True))
+    with acquire(owner, cpu_slots=1, memory_mb=100, child_process_slots=1) as other:
+        with acquire(owner, cpu_slots=1, memory_mb=100, child_process_slots=1) as stopped:
+            before = owner.state_path.read_bytes()
+            assert stopped._heartbeat_thread.is_alive() and other._heartbeat_thread.is_alive()
+            stopped.stop_auto_renewal()
+            stopped.stop_auto_renewal()
+            stopped._heartbeat_thread.join(timeout=2)
+            assert not stopped._heartbeat_thread.is_alive()
+            assert other._heartbeat_thread.is_alive() and not other._stop_heartbeat.is_set()
+            assert not stopped.released and not other.released
+            assert owner.state_path.read_bytes() == before
+            assert owner.snapshot()["active_lease_count"] == 2
+            assert owner.try_acquire("orchestration", memory_mb=1) is None
+        assert stopped.released and not other.released
+    assert owner.snapshot()["active_lease_count"] == 0
