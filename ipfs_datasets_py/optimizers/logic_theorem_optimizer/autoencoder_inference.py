@@ -1145,7 +1145,10 @@ def _replay_parent_physical_corpus(request, physical_inputs, live_admission):
     from . import autoencoder_training_worker as worker
 
     _check_parent_physical_corpus_selection(request, physical_inputs)
+    from .resource_scheduler import _check_resource_operation_deadline
+
     expected = _source_bound_evaluation_commitment(request, live_admission)
+    _check_resource_operation_deadline()
     admission = live_admission["query_admission"]
     source = live_admission["query_bound_component_inputs"]
 
@@ -1154,6 +1157,7 @@ def _replay_parent_physical_corpus(request, physical_inputs, live_admission):
             worker.CheckpointArtifact.from_dict(request[name]), limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES))
 
     rows, manifest, exposure = map(read, ("rows_artifact", "split_manifest_artifact", "exposure_artifact"))
+    _check_resource_operation_deadline()
     # The release owner replays the selected binding against these inputs.
     receipt = release.prepare_reviewed_corpus_evaluation_handoff_v1(
         **physical_inputs, bound_component_inputs=source,
@@ -2396,8 +2400,24 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                 raise ValueError("original reviewed FINISH callback channel did not close normally")
             physical_handoff = None
             if physical_corpus:
-                physical_handoff = _replay_parent_physical_corpus(
-                    request, current_physical_corpus_provider(), current_admission_provider())
+                from .resource_scheduler import (
+                    _check_resource_operation_deadline, resource_admission_deadline, resource_operation_deadline,
+                )
+
+                operation = resource_operation_deadline()
+                work_end = deadline_monotonic
+                native_end = deadline_monotonic
+                if operation is not None:
+                    work_end = min(work_end, operation.work_deadline_monotonic)
+                    native_end = operation.native_deadline_monotonic
+                with resource_admission_deadline(work_deadline_monotonic=work_end,
+                                                  native_deadline_monotonic=native_end):
+                    physical_inputs = current_physical_corpus_provider()
+                    _check_resource_operation_deadline()
+                    live_admission = current_admission_provider()
+                    _check_resource_operation_deadline()
+                    physical_handoff = _replay_parent_physical_corpus(request, physical_inputs, live_admission)
+                    _check_resource_operation_deadline()
                 server._guard_parent()
                 physical_usage = owner.check_usage(attempt_directory=attempt)
                 worker._reviewed_decoder_artifact(reference, limit=4 * 1024**2, load=False)
