@@ -80,7 +80,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD python -c "from ipfs_datasets_py.logic.TDFOL.tdfol_core import TDFOLFormula; print('OK')" || exit 1
+    CMD python -c "from ipfs_datasets_py.logic.TDFOL.tdfol_core import Formula; print('OK')" || exit 1
 
 # Switch to non-root user
 USER tdfol
