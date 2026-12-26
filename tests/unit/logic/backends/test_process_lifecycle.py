@@ -698,3 +698,58 @@ def test_stdin_close_failure_after_spawn_retains_process_cleanup_owner(tmp_path,
     if owned_observation:
         assert caught.value.cleanup_handle is owners[0]
         assert caught.value.cleanup_handle.process is child
+
+
+@pytest.mark.parametrize("code, passed, reason", [
+    (0, True, "completed"),
+    (False, False, "error"),
+    (0.0, False, "error"),
+    (None, False, "error"),
+    (1, False, "nonzero_exit"),
+    (-9, False, "nonzero_exit"),
+])
+def test_process_completion_requires_an_integer_status(tmp_path, code, passed, reason):
+    class Executor:
+        def execute(self, invocation, cancellation=None):
+            return RawProcessResult(returncode=code, stdout=b"ok", pid=42)
+
+    result = _runner(tmp_path, Executor()).run(ToolRunRequest(argv=("fake",)))
+    assert result.returncode is code
+    assert result.ok is passed
+    assert result.termination_reason == reason
+    assert result.workspace_cleaned
+
+
+def test_malformed_exit_does_not_call_user_comparisons(tmp_path):
+    class CustomZero(int):
+        def __eq__(self, other):
+            pytest.fail("compared unvalidated status")
+
+        def __lt__(self, other):
+            pytest.fail("ordered unvalidated status")
+
+    class Executor:
+        def execute(self, invocation, cancellation=None):
+            return RawProcessResult(returncode=CustomZero(0), pid=42)
+
+    result = _runner(tmp_path, Executor()).run(ToolRunRequest(argv=("fake",)))
+    assert not result.ok and result.termination_reason == "error"
+    assert type(result.returncode) is CustomZero
+
+
+@pytest.mark.parametrize("code, trigger, known, signal_number", [
+    (0, "completed", True, None),
+    (None, "unknown", False, None),
+    (False, "unknown", False, None),
+    (0.0, "unknown", False, None),
+    (-9.0, "unknown", False, None),
+    (1, "nonzero_exit", False, None),
+    (-9, "unknown_signal", False, 9),
+])
+def test_exit_observation_requires_integer_status(code, trigger, known, signal_number):
+    from ipfs_datasets_py.logic.backends.process import _tool_resource_observation
+
+    observed = _tool_resource_observation(ToolRunLimits(), dispatched=True, returncode=code)
+    assert observed.observed_trigger == trigger
+    assert observed.cause_known is known
+    assert observed.signal_number == signal_number

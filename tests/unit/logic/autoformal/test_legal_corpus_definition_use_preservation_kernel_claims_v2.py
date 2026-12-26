@@ -722,12 +722,14 @@ def test_projection_storage_is_frozen_and_decoding_detached(projections):
 
 
 
-def _physical_fol_capture_fixture():
+def _physical_fol_capture_fixture(*, nested=None):
     """Author a closed FOL observation for software checks without Lean."""
     relative = "LegalRelationalAstPreservation"
     definition = relative + ".Instance" + "6" * 64
     norm = relative + ".Instance" + "8" * 64
     expanded = "LegalReviewedDefinitionRealization.Instance" + "7" * 64 + ".expandedNormAst_1"
+    if nested:
+        definition, governing, norm, expanded = nested
     zero = {"kind": "zero"}
     prop = {"kind": "sort", "level": zero}
     type_zero = {"kind": "sort", "level": {"kind": "succ", "of": zero}}
@@ -752,10 +754,14 @@ def _physical_fol_capture_fixture():
                    bound(context, "t"))
 
     full = names + ("hSourceDefinition",)
+    if nested:
+        full += ("hGoverningDefinition",)
     conclusion = app(const("Iff"), denote(full, norm + ".typedSourceAst"),
                      denote(full, expanded))
     domains = (type_zero, type_zero, base, atom_type, const("Nat"),
                denote(names, definition + ".typedSourceAst"))
+    if nested:
+        domains += (denote(full[:-1], governing + ".typedSourceAst"),)
     expression = conclusion
     for index in reversed(range(len(full))):
         expression = quantify(full[index], "implicit" if index < 2 else "default", domains[index], expression)
@@ -768,6 +774,420 @@ def _physical_fol_capture_fixture():
         "original_type": expression, "original_level_params": [],
         "alias_type": alias, "alias_level_params": [], "expr_equal": False,
     }, definition, norm, expanded
+
+
+def _nested_fol_modules():
+    prefix = "LegalRelationalAstPreservation.Instance"
+    return (prefix + "6" * 64, prefix + "7" * 64, prefix + "8" * 64,
+            "LegalReviewedDefinitionRealization.Instance" + "9" * 64 + ".expandedNormAst_2")
+
+
+def test_nested_fol_statement_retains_both_prefixes():
+    definition, parent, norm, expanded = _nested_fol_modules()
+    capture, *_ = _physical_fol_capture_fixture(nested=_nested_fol_modules())
+    raw, premises = owner._fol_kernel_statement(capture, definition, norm, expanded, governing=parent)
+    assert json.loads(raw)["type"] == capture["original_type"]
+    assert [row["binder_name"] for row in premises] == ["hSourceDefinition", "hGoverningDefinition"]
+    assert [row["source_qualified_target"] for row in premises] == [
+        module + ".typedSourceAst" for module in (definition, parent)]
+    for index, row in enumerate(premises, 5):
+        assert row["binder_index"] == row["context_depth"] == index
+        assert row["binder_path"] == ["body"] * index
+        prefix = json.loads(row["prefix_context_json"])
+        assert len(prefix["binders"]) == index
+        assert row["prefix_context_sha256"] == sha(canonical(prefix))
+        assert row["hypothesis_established_as_fact"] is row["external_assumption_created"] is False
+    assert prefix["binders"][-1]["binder_type"] == json.loads(premises[0]["binder_type_json"])
+    with pytest.raises(ValueError, match="additional original FOL binder"):
+        owner._physical_fol_kernel_statement(capture, definition, norm, expanded)
+
+
+@pytest.mark.parametrize("mutation", [
+    "reorder", "missing", "extra", "binder", "expanded_donor", "desired_equivalence",
+    "time", "unshifted", "reverse", "wrong_source", "sibling", "aliased_definition",
+])
+def test_nested_fol_statement_requires_original_definitions_and_depth(mutation):
+    definition, parent, norm, expanded = _nested_fol_modules()
+    capture, *_ = _physical_fol_capture_fixture(nested=_nested_fol_modules())
+    first = capture["original_type"]
+    for _ in range(5):
+        first = first["body"]
+    second = first["body"]
+    conclusion = second["body"]
+    if mutation == "reorder":
+        definition, parent = parent, definition
+    elif mutation == "missing":
+        first["body"] = conclusion
+    elif mutation == "extra":
+        second["body"] = deepcopy(second)
+    elif mutation == "binder":
+        second["binder_name"] = first["binder_name"]
+    elif mutation == "expanded_donor":
+        first["binder_type"]["fn"]["fn"]["arg"] = const(expanded[:-1] + "0")
+    elif mutation == "desired_equivalence":
+        second["binder_type"] = conclusion
+    elif mutation == "time":
+        second["binder_type"]["arg"] = {"kind": "bvar", "index": 0}
+    elif mutation == "unshifted":
+        conclusion["arg"]["arg"] = {"kind": "bvar", "index": 1}
+    elif mutation == "reverse":
+        conclusion["fn"]["arg"], conclusion["arg"] = conclusion["arg"], conclusion["fn"]["arg"]
+    elif mutation == "wrong_source":
+        parent = norm
+    elif mutation == "sibling":
+        expanded = expanded[:-1] + "3"
+    elif mutation == "aliased_definition":
+        parent = definition
+        second["binder_type"]["fn"]["fn"]["arg"] = const(definition + ".typedSourceAst")
+    with pytest.raises(ValueError):
+        owner._fol_kernel_statement(capture, definition, norm, expanded, governing=parent)
+
+
+def _nested_fol_transcript(capture):
+    return (f"'{capture['original_name']}' does not depend on any axioms\n"
+            f"'{capture['alias_name']}' does not depend on any axioms\n"
+            "CORPUS_TYPE_CHECK:").encode() + canonical(capture) + b"\n"
+
+
+def _nested_fol_observation(modules, theorem, alias):
+    capture, *_ = _physical_fol_capture_fixture(nested=modules)
+    capture.update(schema=native.TYPE_CHECK_SCHEMA, original_name=theorem, alias_name=alias,
+                   alias_type=deepcopy(capture["original_type"]), expr_equal=True,
+                   kernel_defeq=True, original_kernel_check=True, alias_kernel_check=True,
+                   closed_types=True, prop_type=True, level_params_equal=True)
+    return capture
+
+
+@pytest.mark.parametrize("mutation", [
+    "missing_original", "foreign_axiom", "extra", "duplicate", "warning", "stderr",
+    "missing_lf", "duplicate_key", "type", "alias", "kernel_check", "false_pin",
+])
+def test_nested_fol_capture_refuses_ambiguous_evidence(mutation):
+    theorem, alias = "Project.original", "Project.probe"
+    capture = _nested_fol_observation(_nested_fol_modules(), theorem, alias)
+    err = b""
+    if mutation == "type":
+        capture["alias_type"]["binder_info"] = "default"
+    elif mutation == "alias":
+        capture["alias_name"] = "Project.foreign"
+    elif mutation == "kernel_check":
+        capture["original_kernel_check"] = False
+    out = _nested_fol_transcript(capture)
+    if mutation == "missing_original":
+        out = out.split(b"\n", 1)[1]
+    elif mutation == "foreign_axiom":
+        out = out.replace(b"Project.original", b"Project.unrelated", 1)
+    elif mutation == "extra":
+        out += b"'Project.original' depends on axioms: [sorryAx]\n"
+    elif mutation == "duplicate":
+        out += out.splitlines()[-1] + b"\n"
+    elif mutation == "warning":
+        out = b"warning: sorry\n" + out
+    elif mutation == "stderr":
+        err = b"error: bad declaration\n"
+    elif mutation == "missing_lf":
+        out = out[:-1]
+    elif mutation == "duplicate_key":
+        out = out.replace(b'{"alias_kernel_check":true', b'{"alias_kernel_check":false,"alias_kernel_check":true')
+    with pytest.raises(ValueError):
+        native._read_nested_fol_type_capture(
+            out, err, theorem=theorem, alias=alias,
+            expected_stdout_sha256=sha(b"") if mutation == "false_pin" else sha(out),
+            expected_stderr_sha256=sha(err))
+
+
+@pytest.mark.parametrize("damage", [
+    None, "missing-peak", "zero", "noninteger", "regression", "over-limit", "foreign-child",
+    "birth", "simulated", "another-group", "memory-event", "alive", "replaced-owner",
+])
+def test_nested_kernel_usage_requires_original_child_and_peak(damage):
+    """Sampled RSS is not evidence for the aggregate even when it fits."""
+    start = dict(simulation=False, process_ids=[17], process_count=1, expected_process=dict(pid=17, birth=3),
+                 directory_identity={"inode": 422}, memory_events={"oom": 0}, memory_max_bytes=1024,
+                 memory_peak_bytes=100, rss_bytes=1)
+    active = dict(start, process_ids=[17, 18], process_count=2, child_birth=4, memory_peak_bytes=600)
+    stop = dict(start, memory_peak_bytes=700)
+    if damage == "missing-peak":
+        stop["memory_peak_bytes"] = None
+    elif damage == "zero":
+        start["memory_peak_bytes"] = 0
+    elif damage == "noninteger":
+        active["memory_peak_bytes"] = 600.0
+    elif damage == "regression":
+        stop["memory_peak_bytes"] = 599
+    elif damage == "over-limit":
+        stop["memory_peak_bytes"] = 1025
+    elif damage == "foreign-child":
+        active["process_ids"] = [17, 19]
+    elif damage == "birth":
+        active["child_birth"] = 5
+    elif damage == "simulated":
+        active["simulation"] = True
+    elif damage == "another-group":
+        stop["directory_identity"] = {"inode": 423}
+    elif damage == "memory-event":
+        stop["memory_events"] = {"oom": 1}
+    elif damage == "alive":
+        stop.update(process_ids=[17, 18], process_count=2)
+    elif damage == "replaced-owner":
+        stop["expected_process"] = {"pid": 17, "birth": 7}
+
+    def peak():
+        return native._nested_scope_peak(start, active, stop, pid=18, birth=4, parent_pid=17, memory_limit=1024)
+
+    if damage is None:
+        assert peak() == 700
+    else:
+        with pytest.raises(ValueError):
+            peak()
+
+
+def test_nested_measurement_refuses_retained_handle_in_place_of_lease():
+    placeholder = object()
+    with pytest.raises(ValueError, match="original parent lease"):
+        native.measure_source_bound_nested_fol_kernel_replay_v2(
+            placeholder, (), placeholder, placeholder, placeholder, placeholder,
+            nested_fol_target={}, expected_nested_request_sha256="a" * 64,
+            expected_replay_preparation_sha256="b" * 64, parent_lease={"active": True}, validation_lease=placeholder,
+            scope_path=placeholder, scope_root=placeholder)
+
+
+def _check_nested_quantity_accounting(request, claim):
+    """Budget geometry only. No fixture authenticates a process or its measurements."""
+    from ipfs_datasets_py.logic.ir_core import protocols
+
+    make = native._nested_replay_attempt
+    controls = dict(request_digest=request.digest, returned_bytes=3_900_000, elapsed_ns=1_000_001,
+                    peak_memory_bytes=230_000_000, steps=60_000, evidence={"mode": "geometry"})
+    attempt, result = make(request, **controls)
+    assert type(attempt) is protocols.BackendAttempt and type(result) is protocols.ProofResult
+    assert attempt.request_digest == request.digest and result.attempt_digest == attempt.digest
+    assert result.usage == attempt.usage and attempt.usage.elapsed_ms == 2
+    assert attempt.usage.steps == controls["steps"] and attempt.usage.peak_memory_bytes == controls["peak_memory_bytes"]
+    assert result.status is protocols.ResultStatus.UNKNOWN and not result.is_theorem_proof
+    assert result.payload.to_dict()["kernel_proposition_json"] == claim.statement
+    assert result.payload.to_dict()["proof_receipt_issued"] is False
+    total = len(canonical({"attempt": attempt.to_dict(), "result": result.to_dict()}))
+    assert attempt.usage.output_bytes == controls["returned_bytes"] + total
+    with pytest.raises(protocols.AuthorityMismatchError):
+        ProofReceipt.issue(claim, request, attempt, result, receipt_id="withheld", verifier="test")
+    # Retain the exact attempted output and authority. Only the verdict changes.
+    with pytest.raises(protocols.AuthorityMismatchError, match="execution_profile_qualified"):
+        protocols.ProofResult.from_dict(dict(result.to_dict(), status="proved"))
+    with pytest.raises(protocols.AuthorityMismatchError, match="dispatch_qualified"):
+        protocols.ProofResult.for_attempt(
+            request, attempt, authority=result.authority, result_id="substitution",
+            status=protocols.ResultStatus.PROVED, payload={})
+    at_limit = dict(controls, returned_bytes=request.bounds.max_output_bytes - total)
+    edge, reading = make(request, **at_limit)
+    assert edge.usage.output_bytes == reading.usage.output_bytes == request.bounds.max_output_bytes
+    with pytest.raises(ValueError, match="output"):
+        make(request, **dict(at_limit, returned_bytes=at_limit["returned_bytes"] + 1))
+    for field in ("returned_bytes", "steps", "elapsed_ns", "peak_memory_bytes"):
+        for invalid in (0, False, 0.0, None, -1, 1.0):
+            with pytest.raises(ValueError):
+                make(request, **dict(controls, **{field: invalid}))
+    for changed in ({"elapsed_ns": request.bounds.timeout_ms * 1_000_000 + 1},
+                    {"steps": request.bounds.max_steps + 1},
+                    {"peak_memory_bytes": request.bounds.max_memory_bytes + 1},
+                    {"request_digest": sha(b"other request")}):
+        with pytest.raises(ValueError):
+            make(request, **dict(controls, **changed))
+
+
+def _check_nested_request_replay(project, inputs, planned, probe):
+    """Synthetic capture only. The installed test checks the actual imported body."""
+    prepare = preparer.prepare_source_bound_nested_fol_kernel_replay_v2
+    read = native.read_source_bound_nested_fol_kernel_replay_v2
+    replay = prepare(project, expected_request_sha256=planned.digest, **inputs)
+    manifest = replay.to_dict()
+    assert manifest["request_sha256"] == planned.digest
+    assert manifest["prior_probe_sha256"] == preparer.preparation_sha256(probe)
+    assert manifest["source_refs"] == planned.to_dict()["payload"]["source_refs"]
+    assert not any(manifest["authority"].values())
+    (_, script), = replay.files
+    assert script.startswith(probe.files[0][1])
+    assert "let target := " + chr(96) + planned.declaration_id + "\n" in script
+    assert "kernel.addDeclCore 100000 " in script and "replayed.value == current.value" in script
+    assert sha(script.encode()) == manifest["replay_source_sha256"]
+    assert script.count("NESTED_KERNEL_REPLAY:" + planned.digest + ":") == 1
+    stale = dict(inputs, bounds=replace(inputs["bounds"], max_steps=99_999))
+    with pytest.raises(ValueError, match="request pin"):
+        prepare(project, expected_request_sha256=planned.digest, **stale)
+
+    def observe(report, err=b"", **patch):
+        options = dict(**inputs, expected_request_sha256=planned.digest,
+                       expected_preparation_sha256=preparer.preparation_sha256(replay),
+                       expected_report_sha256=sha(report), expected_error_sha256=sha(err))
+        return read(project, report, err, **{**options, **patch})
+
+    prefix = inputs["stdout_raw"]
+    marker = b"NESTED_KERNEL_REPLAY:" + planned.digest.encode("ascii") + b":"
+    suffix = marker + b"123:100123\n"
+    raw = prefix + suffix
+    observed = observe(raw)
+    assert observed["steps"] == 100_000 and observed["end"] - observed["start"] == 100_000
+    assert observed["theorem"] == planned.declaration_id and observed["request_sha256"] == planned.digest
+    assert observed["stdout_sha256"] == sha(raw) and observed["peak_memory_bytes"] is None
+    assert observed["native_execution_authenticated"] is observed["proof_usable"] is False
+    assert observed["execution_profile_qualified"] is False and not any(observed["authority"].values())
+    assert observed["training_mask"] == observed["evaluation_gold_mask"] == 0
+    # Independently recompute stream digests even for invalid reports.
+    for changed in (
+            prefix, raw[:-1], raw + b"\n", raw + suffix, suffix + prefix, b"warning\n" + raw,
+            raw.replace(b"does not depend", b"depends", 1),
+            prefix + suffix.replace(planned.digest.encode(), b"0" * 64),
+            *(prefix + marker + clock + b"\n" for clock in (
+                b"1:100002", b"1:1", b"2:1", b"-1:1", b"1:+2", b"01:02", b"1:2.0", b"1:true",
+                b"9223372036854775807:9223372036854775808", b"0:" + b"9" * 5000))):
+        with pytest.raises(ValueError):
+            observe(changed)
+    with pytest.raises(ValueError):
+        observe(raw, b"error: kernel rejected the term\n")
+    for key in ("expected_report_sha256", "expected_error_sha256",
+                "expected_preparation_sha256", "expected_request_sha256"):
+        with pytest.raises(ValueError):
+            observe(raw, **{key: sha(b"foreign")})
+
+
+def test_nested_fol_projection_binds_both_signed_definition_sources(tmp_path, monkeypatch):
+    from tests.unit.logic.autoformal import test_legal_corpus_definition_use_native_v2 as fixtures
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    fixtures.reviewed_retained_no_tools_v2(monkeypatch)
+    operands, options = fixtures._source_bound_realization_case(tmp_path, nested=True)
+    project = operands[0]
+    manifest = project.to_dict()
+    definition, parent, norm, direct = manifest["units"]
+    namespace = manifest["expected_modules"][-2]
+    theorem = namespace + ".unit_2_whole_norm_definition_expansion"
+    pin = options["expected_realization_sha256"]
+    request = dict(theorem=theorem, expected_realization_sha256=pin)
+    probe = preparer.prepare_source_bound_nested_fol_type_probe_v2(project, **request)
+    alias = probe.to_dict()["alias_theorem"]
+    (path, source), = probe.files
+    assert path == "NestedWholeNorm.lean" and "theorem " + alias.split(".")[-1] in source
+    assert source.count("#print axioms ") == 2
+    assert source.count("hGoverningDefinition") == 2
+    assert source.count("hSourceDefinition") == 2
+    modules = (definition["instance_module"], parent["instance_module"],
+               norm["instance_module"], namespace + ".expandedNormAst_2")
+    capture = _nested_fol_observation(modules, theorem, alias)
+    stdout = _nested_fol_transcript(capture)
+    kwargs = dict(**request, expected_stdout_sha256=sha(stdout), expected_stderr_sha256=sha(b""))
+    args = (project, stdout, b"")
+    project_claim = owner.prepare_source_bound_nested_fol_kernel_claim_v2
+    validate = owner.validate_source_bound_nested_fol_kernel_claim_v2
+    result = project_claim(*args, **kwargs)
+    digest = owner.projection_sha256(result)
+    assert validate(result, *args, expected_projection_sha256=digest, **kwargs) == result
+    doc = result.to_dict()
+    claim, = result.claims
+    assert claim.declaration_id == theorem
+    assert list(claim.source_refs) == [u["source_occurrence_cid"] for u in (norm, definition, parent)]
+    assert not claim.assumptions and not claim.obligations[0].assumption_ids
+    assert claim.metadata["quantified_hypothesis_count"] == 2
+    assert doc["kernel_context"]["external_assumption_ids"] == []
+    assert doc["fixture_only"] and not any(doc["authority"].values())
+    assert doc["training_mask"] == doc["evaluation_gold_mask"] == 0
+    assert doc["proof_usable"] is doc["kernel_proofs_checked"] is doc["admitted"] is False
+    assert doc["kernel_context"]["realization_sha256"] == pin
+    assert doc["kernel_context"]["reviewed_graph_sha256"] == manifest["reviewed_graph_sha256"]
+    assert len(doc["kernel_context"]["quantified_source_definition_premises"]) == 2
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from ipfs_datasets_py.logic.ir_core import protocols
+
+    plan = planner.prepare_source_bound_nested_fol_kernel_request_v2
+    bounds = protocols.ExecutionBounds(timeout_ms=60_000, max_steps=100_000,
+                                       max_memory_bytes=2 * 1024**3, max_output_bytes=4 * 1024**2)
+    ids = (definition["unit_id"], parent["unit_id"])
+    inputs = dict(projection=result, stdout_raw=stdout, stderr_raw=b"",
+                  expected_projection_sha256=digest, expected_unit_id=norm["unit_id"],
+                  expected_definition_unit_ids=ids, bounds=bounds, **kwargs)
+    planned = plan(project, **inputs)
+    assert planned.claim_digest == claim.digest
+    assert planned.obligation_digest == claim.obligations[0].digest
+    assert planned.declaration_id == theorem and planned.assumption_ids == ()
+    assert planned.query_kind is protocols.QueryKind.THEOREM_PROOF
+    payload = planned.to_dict()["payload"]
+    assert payload["kernel_proposition_json"] == claim.statement
+    assert payload["kernel_context"] == doc["kernel_context"]
+    assert payload["kernel_projection_sha256"] == digest
+    assert payload["source_refs"] == list(claim.source_refs)
+    assert payload["dispatch_qualified"] is payload["execution_profile_qualified"] is False
+    assert not any(payload["authority"].values())
+    changed_bounds = plan(project, **dict(inputs, bounds=replace(bounds, max_steps=99_999)))
+    assert changed_bounds.digest != planned.digest and changed_bounds.request_id != planned.request_id
+    assert plan(project, **inputs).digest == planned.digest
+    _check_nested_request_replay(project, inputs, planned, probe)
+    _check_nested_quantity_accounting(planned, claim)
+    for patch in (
+        {"expected_definition_unit_ids": ids[::-1]}, {"expected_definition_unit_ids": list(ids)},
+        {"expected_definition_unit_ids": (ids[0], ids[0])}, {"expected_unit_id": direct["unit_id"]},
+        {"theorem": theorem + "_other"}, {"expected_projection_sha256": sha(b"")},
+        {"expected_stdout_sha256": sha(b"")}, {"expected_stderr_sha256": sha(stdout)},
+        {"expected_realization_sha256": sha(b"")}, {"bounds": replace(bounds, max_steps=1_000_000_001)},
+    ):
+        with pytest.raises(ValueError):
+            plan(project, **dict(inputs, **patch))
+    # The typed projection may have been valid when replay finished. Check
+    # the specific document used to construct the request as well.
+    original_reader = owner.KernelClaimProjection.to_dict
+
+    def reversed_contexts(projection):
+        document = original_reader(projection)
+        document["kernel_context"]["quantified_source_definition_premises"].reverse()
+        return document
+
+    def drift_after_replay(*args, **kwargs):
+        checked = validate(*args, **kwargs)
+        context.setattr(owner.KernelClaimProjection, "to_dict", reversed_contexts)
+        return checked
+
+    with monkeypatch.context() as context:
+        context.setattr(owner, "validate_source_bound_nested_fol_kernel_claim_v2", drift_after_replay)
+        with pytest.raises(ValueError, match="nested projection document"):
+            plan(project, **inputs)
+    for other in (direct, definition):
+        wrong = namespace + ".unit_" + str(other["ordinal"]) + "_whole_norm_definition_expansion"
+        with pytest.raises(ValueError):
+            project_claim(*args, **dict(kwargs, theorem=wrong))
+    with pytest.raises(ValueError):
+        project_claim(*args, **dict(kwargs, expected_realization_sha256=sha(b"")))
+    with pytest.raises(ValueError):
+        validate(result, *args, expected_projection_sha256=sha(b""), **kwargs)
+    doc["kernel_context"]["quantified_source_definition_premises"].reverse()
+    changed = replace(result, projection_json=canonical(doc).decode())
+    with pytest.raises(ValueError):
+        validate(changed, *args, expected_projection_sha256=owner.projection_sha256(changed), **kwargs)
+    with pytest.raises(ValueError):
+        plan(project, **dict(inputs, projection=changed, expected_projection_sha256=owner.projection_sha256(changed)))
+    # Frozen dataclass fields do not seal an extra instance method. Reject
+    # it before the getter could replace the graph or fixture classification.
+    shadow = replace(project)
+    vars(shadow)["to_dict"] = lambda: pytest.fail("called instance-supplied manifest reader")
+    with pytest.raises(ValueError, match="closed reviewed preservation"):
+        project_claim(shadow, stdout, b"", **kwargs)
+
+    def resealed_mutant(doc, files, error):
+        raw = contracts.seal_record({k: v for k, v in doc.items() if k not in ("record_cid", "cid_scope")})
+        changed = replace(project, manifest_json=shared.canonical_dag_json_bytes(raw).decode(),
+                          files=tuple(sorted(files.items())))
+        with pytest.raises(ValueError, match=error):
+            project_claim(changed, stdout, b"", **dict(kwargs,
+                expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(changed)))
+
+    files = dict(project.files)
+    altered = deepcopy(manifest)
+    binding = next(row["binding"] for row in altered["theorem_bindings"] if row["theorem"] == theorem)
+    binding["source_definition_unit_ids"].reverse()
+    resealed_mutant(altered, files, "nested declarations or their source bindings")
+    child = parent["instance_module"].replace(".", "/") + ".lean"
+    files[child] += "-- unrelated revision\n"
+    manifest["file_sha256"][child] = sha(files[child].encode())
+    resealed_mutant(manifest, files, "nested imports differ")
+    del files[child], manifest["file_sha256"][child]
+    resealed_mutant(manifest, files, "original preservation files")
 
 
 def test_physical_fol_kernel_statement_keeps_original_and_open_premise_context():

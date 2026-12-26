@@ -1385,7 +1385,7 @@ def test_real_tree_pin_rejects_an_already_loaded_drifted_parser(tmp_path, monkey
     from ipfs_datasets_py.logic.deontic.utils import deontic_parser
 
     spec = worker.TrainingJobSpec.from_dict(_job(tmp_path))
-    monkeypatch.setattr(deontic_parser, "__file__", "/home/barberb/HACC/drifted/deontic_parser.py")
+    monkeypatch.setattr(deontic_parser, "__file__", "<LOCAL_HOME>/HACC/drifted/deontic_parser.py")
     with pytest.raises(LogicTreePinError, match="Resolved outside"):
         worker.execute_training_job(spec, trainer=lambda *args, **kwargs: pytest.fail("trained"))
     assert not Path(spec.output_directory).exists()
@@ -3010,6 +3010,32 @@ def test_reviewed_generation_rechecks_guard_and_source_after_forward(monkeypatch
         assert captured.value is failure
     assert len(backend.model.calls) == 1 and backend._optimizer_steps == 0
     assert torch.equal(rng, torch.get_rng_state()) and backend.model.training is True
+
+
+@pytest.mark.parametrize("when", ["before_forward", "after_forward"])
+def test_reviewed_generation_rejects_context_limit_drift_after_full_preflight(monkeypatch, when):
+    torch, backend, training = _torch_reviewed_backend_fixture("causal_lm")
+    source = _reviewed_generation_source_records(training)
+    source_length = len(source[0]["source_token_ids"])
+    requested_output = 3
+    changed_limit = source_length + 1
+    assert changed_limit < source_length + requested_output <= backend.max_sequence_tokens
+    calls = _reviewed_generation_script(monkeypatch, torch, backend, source,
+                                        [backend.tokenizer.eos_token_id])
+    original_rng = torch.get_rng_state().clone()
+    changes = []
+
+    def guard():
+        if not changes and not backend.model.training and (when == "before_forward" or calls):
+            backend.max_sequence_tokens = changed_limit
+            changes.append(changed_limit)
+
+    with pytest.raises(worker.TrainingJobValidationError, match="generation context limit changed"):
+        backend.generate_batch(source, max_output_tokens=requested_output, execution_guard=guard)
+    assert changes == [changed_limit]
+    assert len(calls) == int(when == "after_forward")
+    assert backend._optimizer_steps == 0 and backend.model.training is True
+    assert torch.equal(torch.get_rng_state(), original_rng)
 
 
 @pytest.mark.parametrize("fault", ["target", "prefix", "bool_id", "source_mismatch", "context_limit", "guard"])
@@ -9282,7 +9308,11 @@ def _mixed_continuation_bind_stage(fixture, tmp_path, label, parent_ref, *, kind
         return stage
     if kind in {'growth', 'corrected', 'superseded', 'readmission'}:
         old_ids = {row['id'] for row in data.rows}
-        campaign._reviewed_mixed_cycle_second_component(data)
+        additional_case = campaign._reviewed_mixed_cycle_second_component(data)
+        if kind == 'readmission':
+            additional_key = additional_case['declaration']['component_id']
+            data.options['admission_inputs'][additional_key] = campaign._mixed_reviewed_readmission_replay(
+                data, additional_case)
         rows = data.options['successor_rows']
         if kind != 'growth':
             rows = [row for row in rows if row['id'] not in old_ids]
@@ -13918,3 +13948,127 @@ def test_reviewed_source_bound_v5_persists_selected_miniature_successor():
     assert continuation["stage_ancestry"]["ancestor_stage"] == stage["parent_artifact"]
     assert continuation["stage_ancestry"]["successor_stage"] == selected["successor_stage"]
     check_frozen_inputs()
+
+
+@pytest.fixture(scope="module")
+def _source_bound_single_v3_contexts(tmp_path_factory):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
+
+    return evaluator.source_bound_v3_heldout_contexts.__wrapped__(tmp_path_factory)
+
+
+def _source_bound_single_v3_worker(tmp_path, contexts, *, tokenizer=None):
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
+
+    query, _, context_sha, _ = contexts["original"]
+    original = query["reviewed_training_context"]
+    profile = consumer.REVIEWED_V3_HELDOUT_CONTEXT_PROFILE
+    digest = evaluator._producer_digest
+    commitment = {
+        "schema": "reviewed-decoder-rich-context-inputs/v1", "profile": profile,
+        "binding_receipt_sha256": digest(original["binding"].receipt()),
+        "training_rows_sha256": digest(original["training_rows"]),
+        "split_manifest_sha256": digest(original["split_manifest"]),
+        "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(original["admission_inputs"]),
+        "exposure_records_sha256": digest(original["exposure_records"]),
+        "query_rows_sha256": digest(original["query_rows"]),
+        "retrieval_rows_sha256": digest(original["retrieval_rows"]),
+    }
+    current = dict(original)
+    policies = []
+
+    def checkpoint(name, data):
+        return worker.CheckpointArtifact.from_dict(_complete_reviewed_artifact(tmp_path / name, data))
+
+    pair = b"fictional model identity only", b"fictional optimizer identity only"
+    model = checkpoint("fixture-model", pair[0])
+    optimizer = checkpoint("fixture-optimizer", pair[1])
+    tokenizer = _CompleteReviewedByteTokenizer() if tokenizer is None else tokenizer
+    backend = _AggregateV4StructuralBackend(tokenizer, pair)
+    registry = SimpleNamespace(read_artifact=backend._forbidden, artifact_path=backend._forbidden)
+    runtime = worker.ReviewedDecoderRuntime(registry, backend, tokenizer,
+        lambda: deepcopy(query["admission_inputs"]), lambda: None, lambda _: None)
+    rows = query["rows"]
+    source_contexts = {
+        "profile": "reviewed-source-selection-context/v2",
+        "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+            "interpretation_id": rows[0]["canonical_ir"]["interpretation_id"], "selection_mode": "identifier_only"},
+        "rows": [{"id": row["id"], "unit_id": row["unit_id"],
+            "governing_context": deepcopy(row["canonical_ir"]["governing_context"]),
+            "source_binding": deepcopy(row["canonical_ir"]["source_binding"])} for row in rows],
+    }
+    options = dict(binding=query["binding"], rows=rows, split_manifest=query["split_manifest"],
+        exposure_records=query["exposure_records"], source_contexts=source_contexts,
+        expected_source_contexts_sha256=digest(source_contexts),
+        expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(query["admission_inputs"]),
+        backend_identity=backend.identity(), assets=(model,), model_checkpoint=model, optimizer_checkpoint=optimizer,
+        max_source_tokens=65536, max_output_tokens=3, allow_heldout_evaluation=True, context_profile=profile,
+        current_context_inputs_provider=lambda: dict(current), expected_context_inputs_sha256=digest(commitment),
+        context_policy_guard=policies.append, context_transport="shared_json_v3")
+    return SimpleNamespace(runtime=runtime, backend=backend, options=options, query=query, current=current,
+        context_sha=context_sha, policies=policies, evaluator=evaluator)
+
+
+def test_source_bound_single_v3_worker_replays_train_through_evaluator(tmp_path, _source_bound_single_v3_contexts):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    fixture = _source_bound_single_v3_worker(tmp_path, _source_bound_single_v3_contexts,
+        tokenizer=_aggregate_v4_existing_public_fast_tokenizer())
+    producer = worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.options)
+    assert fixture.backend.calls == []
+    declarations = {
+        "encoder": {"id": "fixture:declared-encoder", "sha256": "b" * 64},
+        "decoder": {"id": fixture.backend.identity()["backend_id"], "sha256": fixture.options["model_checkpoint"].sha256},
+    }
+    artifact = producer.evaluate(compiler_commit="fixture:source-bound-single-V3", checkpoint_declarations=declarations)
+    payload = fixture.evaluator._producer_payload(artifact)
+    records, = fixture.backend.calls
+    assert len(records) == payload["comparison"]["outcome_counts"]["abstained"] == 3
+    for record, query in zip(records, fixture.query["rows"], strict=True):
+        decoded = fixture.backend.tokenizer.decode(record["source_token_ids"][1:-1])
+        assert decoded == record["source_wire"]
+        source = json.loads(decoded)
+        assert source["source_text"] == query["source_text"]
+        assert "canonical_ir" not in source and "typed_expression" not in source
+        assert inputs.unpack_reviewed_context_json_v3(source["context"]) == {
+            "permitted": [], "retrieved": fixture.query["retrieved_examples"][query["id"]],
+        }
+    assert payload["producer_exception_type"] is None
+    assert payload["configuration"]["rich_training_context"]["context_payload_sha256"] == fixture.context_sha
+    assert all(policy["rich_payload_sha256"] == fixture.context_sha for policy in fixture.policies)
+    assert producer.observation()["training_or_restore_performed"] is False
+    assert payload["native_proof_verified"] is payload["corpus_admitted"] is False
+
+
+@pytest.mark.parametrize("damage", ("missing_pin", "missing_pair", "corrected_pair", "changed_during_policy"))
+def test_source_bound_single_v3_worker_refuses_changed_train_before_generation(
+        tmp_path, _source_bound_single_v3_contexts, damage):
+    fixture = _source_bound_single_v3_worker(tmp_path, _source_bound_single_v3_contexts)
+    current = fixture.current
+    new = _source_bound_single_v3_contexts["corrected"][0]["reviewed_training_context"]
+    if damage == "missing_pin":
+        current.pop("expected_bound_component_inputs_sha256")
+        message = "current bound component replay and its independent SHA256 are required"
+    elif damage == "missing_pair":
+        current.pop("bound_component_inputs")
+        current.pop("expected_bound_component_inputs_sha256")
+        message = "current bound component replay and its independent SHA256 are required"
+    elif damage == "corrected_pair":
+        for key in ("bound_component_inputs", "expected_bound_component_inputs_sha256"):
+            current[key] = new[key]
+        message = "independent bound component commitment differs from TRAIN binding"
+    else:
+        def modify_after_review(receipt):
+            fixture.policies.append(receipt)
+            current["bound_component_inputs"] = {
+                **current["bound_component_inputs"], "expected_report_sha256": "0" * 64,
+            }
+        fixture.options["context_policy_guard"] = modify_after_review
+        message = "current bound component inputs differ from independent commitment"
+    with pytest.raises(ValueError, match=message):
+        worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.options)
+    assert fixture.backend.calls == []
+    assert len(fixture.policies) == (1 if damage == "changed_during_policy" else 0)
