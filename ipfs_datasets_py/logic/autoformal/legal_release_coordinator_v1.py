@@ -3309,6 +3309,11 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
+    if source_options is not None:
+        from . import legal_norm_interpretation_review_v1 as norm
+
+        source_fingerprint_states = _release_callback_states_v3((
+            norm._parent_review_fingerprint, norm._PARENT_SCALAR_WIRE))
     if expected_retained_modal_graph is not None:
         from . import corpus_contracts as contracts
 
@@ -3419,11 +3424,11 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             report["declared_whole_project_qualification"] = record
             report["declared_whole_project_eligibility"] = qualification.derive_eligibility(record, **scope)
     if source_options is not None:
-        from . import legal_norm_interpretation_review_v1 as norm
-
+        _release_callback_fence_v3(
+            (norm._parent_review_fingerprint, norm._PARENT_SCALAR_WIRE), source_fingerprint_states)
         _need(report.get("bound_component_inputs_sha256") == expected_bound_component_inputs_sha256
-              and norm._snapshot(source_options["bound_component_inputs"])[1]
-                  == norm._snapshot(bound_component_inputs)[1] == expected_bound_component_inputs_sha256,
+              and norm._parent_review_fingerprint(source_options["bound_component_inputs"])
+                  == norm._parent_review_fingerprint(bound_component_inputs) == expected_bound_component_inputs_sha256,
               "bound component inputs changed during physical release replay")
     return report
 
@@ -3933,6 +3938,7 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
             contracts.seal_record, contracts.load_json_bytes, _canonical)
         if source_options is not None:
             current += (_validate_uscode_release_physical_closure, norm._snapshot,
+                norm._parent_review_fingerprint, norm._PARENT_SCALAR_WIRE,
                 graphs.validate_reviewed_source_bound_norm_graph_v4,
                 shared.validate_reviewed_source_bound_norm_preservation_corpus_v4)
         return current
@@ -3943,8 +3949,8 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         _release_v4_policy()
         _release_callback_fence_v3(callbacks(), states)
         if source_options is not None:
-            _need(norm._snapshot(bound_component_inputs)[1] == bound_pin
-                  and norm._snapshot(bound_snapshot)[1] == bound_pin,
+            _need(norm._parent_review_fingerprint(bound_component_inputs) == bound_pin
+                  and norm._parent_review_fingerprint(bound_snapshot) == bound_pin,
                   "bound component inputs changed during physical realization context validation")
 
     def replay_physical():

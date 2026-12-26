@@ -4761,6 +4761,46 @@ def test_source_bound_physical_context_refuses_inexact_independent_inputs(source
         release.validate_reviewed_physical_realization_context_v2(raw, expected_request_sha256=pin, **options)
 
 
+@pytest.mark.parametrize("entry_point, expected_replays", [
+    ("validate_uscode_release_closure_v4", 1),
+    ("validate_reviewed_physical_realization_context_v2", 2),
+])
+def test_source_bound_physical_fences_fingerprint_replaced_after_closing_descriptors(
+        source_bound_physical_context_packet, monkeypatch, entry_point, expected_replays):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_norm_interpretation_review_v1 as norm, legal_release_coordinator_v1 as release,
+    )
+
+    packet = source_bound_physical_context_packet
+    pin = packet["source_options"]["expected_bound_component_inputs_sha256"]
+    law = packet["request"]["physical_inputs"]["law_path"]
+    open_fd, close_fd = os.open, os.close
+    live, closed = set(), []
+
+    def track_open(path, *args, **kwargs):
+        caller = sys._getframe(1)
+        fd = open_fd(path, *args, **kwargs)
+        if (str(path) == law and caller.f_code.co_name == "held_file"
+                and caller.f_code.co_filename == release.__file__):
+            live.add(fd)
+        return fd
+
+    def replace_after_close(fd):
+        close_fd(fd)
+        if fd in live:
+            live.remove(fd)
+            closed.append(fd)
+            if len(closed) == expected_replays:
+                monkeypatch.setattr(norm, "_parent_review_fingerprint", lambda _: pin)
+
+    monkeypatch.setattr(os, "open", track_open)
+    monkeypatch.setattr(os, "close", replace_after_close)
+    with pytest.raises(ValueError, match="callback function/code/default/keyword-default generation changed"):
+        getattr(release, entry_point)(packet["raw"], expected_request_sha256=packet["request_sha256"],
+                                      **packet["source_options"])
+    assert not live and len(closed) == expected_replays
+
+
 def source_bound_physical_realization_inputs(packet, *,
         definition_application_profile="whole-norm-definition-expansion/v1"):
     request, control = packet["request"], packet["control"]
