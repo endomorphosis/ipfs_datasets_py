@@ -31,6 +31,7 @@ from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (
     assert_configs_schema_coherent,
     build_uscode_hf_release,
     fixture_family_rows,
+    fixture_fenced_files,
     fixture_legacy_files,
     load_fixture_dataset_card,
     load_fixture_manifest,
@@ -1172,3 +1173,70 @@ def test_wire_reissue_requires_parent_corpus_control_references(path, field, val
 
     with pytest.raises(UscodeHFReleaseIntegrityError, match=field):
         prepare_uscode_wire_metadata_reissue(controls, load_parquet=load_parquet, **pins)
+
+
+# ---------------------------------------------------------------------------
+# Fenced quarantine inventory (explicit exclusion ledger)
+# ---------------------------------------------------------------------------
+
+
+def test_fenced_files_are_descriptor_bound_in_manifest() -> None:
+    release = build_uscode_hf_release(
+        fixture_family_rows(),
+        legacy_files=fixture_legacy_files(),
+        fenced_files=fixture_fenced_files(),
+        dry_run=True,
+    )
+    manifest = release.manifest_dict()
+    paths = [entry["relative_path"] for entry in manifest["artifacts"]]
+    assert "quarantine/unenveloped_graph_nodes/part-000000.parquet" in paths
+    entry = next(
+        entry
+        for entry in manifest["artifacts"]
+        if entry["relative_path"].startswith("quarantine/")
+    )
+    assert entry["schema_id"] == "uscode-fenced-quarantine/v1"
+    assert len(entry["sha256"]) == 64
+    assert entry["size_bytes"] > 0
+    quality = json.loads(release.artifact("reports/quality.json").content.decode("utf-8"))
+    assert quality["fenced_artifact_count"] == 1
+
+
+def test_fenced_files_reject_non_quarantine_prefix() -> None:
+    with pytest.raises(UscodeHFReleaseSafetyError, match="quarantine/"):
+        build_uscode_hf_release(
+            fixture_family_rows(),
+            fenced_files={"data/corpus/part-000000.parquet": b"nope\n"},
+            dry_run=True,
+        )
+
+
+def test_fenced_files_are_never_viewer_routed() -> None:
+    release = build_uscode_hf_release(
+        fixture_family_rows(),
+        legacy_files=fixture_legacy_files(),
+        fenced_files=fixture_fenced_files(),
+        dry_run=True,
+    )
+    for cfg in release.configs:
+        for item in cfg.data_files:
+            assert not item["path"].startswith("quarantine/")
+
+
+def test_fenced_files_stage_additively(tmp_path: Path) -> None:
+    from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (
+        stage_uscode_hf_release,
+    )
+
+    release = build_uscode_hf_release(
+        fixture_family_rows(),
+        legacy_files=fixture_legacy_files(),
+        fenced_files=fixture_fenced_files(),
+        dry_run=True,
+    )
+    staged = stage_uscode_hf_release(
+        release, output_dir=tmp_path, dry_run=False, preserve_existing=()
+    )
+    target = tmp_path / "quarantine/unenveloped_graph_nodes/part-000000.parquet"
+    assert target.is_file()
+    assert staged.manifest_digest == release.manifest_digest
