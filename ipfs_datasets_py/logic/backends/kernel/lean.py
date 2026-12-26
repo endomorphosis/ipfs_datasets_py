@@ -723,15 +723,30 @@ class LeanKernelOutcome:
             if (not toolchain.command_template or not _native_compiler_profile_matches(toolchain)
                     or not _managed_profile_matches(toolchain.metadata, self.request.bounds.max_memory_bytes)):
                 raise LeanKernelError("outcome compiler profile differs from the selected Lean request")
-            source, _, translation = _payload_source(self.request)
-            payload = self.request.payload
-            if (
-                self.receipt.submitted_source != source
-                or not _same_translation_binding(self.receipt.translation, translation)
-                or self.receipt.theorem_name != payload.get("expected_declaration")
-                or self.receipt.expected_proposition != payload.get("expected_proposition")
-            ):
-                raise LeanKernelError("outcome accepted receipt does not match the source or obligation in its backend request")
+        # Repair and retry consumers also rely on failed diagnostics. Only
+        # source-only requests may infer a single declaration without a goal.
+        source, _, translation = _payload_source(self.request)
+        declaration = self.request.payload.get("expected_declaration")
+        proposition = self.request.payload.get("expected_proposition")
+        if self.receipt.expected_proposition:
+            same_goal = (
+                self.receipt.theorem_name == declaration
+                and self.receipt.expected_proposition == proposition
+            )
+        else:
+            same_goal = (
+                declaration is None and proposition is None
+                and self.receipt.theorem_name == extract_lean_theorem_name(source)
+            )
+        if (
+            self.receipt.submitted_source != source
+            or not _same_translation_binding(self.receipt.translation, translation)
+            or not same_goal
+        ):
+            kind = "accepted" if self.receipt.accepted else "diagnostic"
+            raise LeanKernelError(
+                f"outcome {kind} receipt does not match the source or obligation in its backend request"
+            )
         if (
             self.result.backend_id != self.receipt.toolchain.kernel_id
             or self.result.result_id != _result_id(self.result.backend_id, self.request)

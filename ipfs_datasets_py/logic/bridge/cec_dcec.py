@@ -210,6 +210,11 @@ class CecDcecBridgeAdapter:
                             "proof_input": record["proof_input"],
                             "source_id": record["source_id"],
                             "valid": bool(record["valid"]),
+                            # The validation reason must survive the view
+                            # boundary with the formula (span-cache
+                            # regression: dropped conditions invisible
+                            # downstream of this projection).
+                            "reason": record["validation_reason"],
                         }
                         for record in records
                     ]

@@ -2449,6 +2449,14 @@ failed attempt. The capability probe can report a different executable
 alias or version string. The bound native identity in the checked
 receipt determines the actual executable and compiler version.
 
+Repair agents must also compare a failed or source-only receipt with
+the submitted source and translation. An explicit request must retain
+both the declaration and the exact proposition. A source-only request
+without either field can infer the name of a single theorem. It cannot
+gain a proposition during replay. A change to the requested obligation
+requires a fresh check. This rule applies when reconstructing an outcome
+and leaves the receipt wire format and proof policy unchanged.
+
 A proved outcome must describe a Lean compilation of the staged source.
 Rebuild the command from the CPU count. For a managed run, check the
 positive slot counts, thread environment, sampled process-tree RSS policy,
