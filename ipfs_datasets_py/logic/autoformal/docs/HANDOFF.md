@@ -1,5 +1,11 @@
 # Current handoff
 
+### Verify the Constitution archive before using proof feedback
+
+[Replay the Constitution archive](guides/uscode_source_coordinates.md#replay-the-constitution-archive) covers the retained Archives texts, all 40 family checks and the exact reversal contract in IPFSLogic 0.25. Start with `Constitution.Transcription.read`. Keep edition, locator, issues, rule, ordinal and original bytes together. A rejected submission earns no length reward. A successful replay identifies a proposal and its source. It gives no decision on legal force.
+
+Store Lean sources for each version on GitHub and in the matching Hugging Face library archive. Verify the entire package against one revision at each destination. Keep the earlier proof runs labelled with their original inputs and compare the complete reachable import closure before reusing them.
+
 ### 2026-12-26 — Check translation digests before proof reuse
 
 The proof cache now checks any declared artifact and obligation digests in the

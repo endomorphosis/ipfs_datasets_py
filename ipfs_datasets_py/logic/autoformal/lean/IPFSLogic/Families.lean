@@ -1,0 +1,14 @@
+import IPFSLogic.Families.AgencyDeep
+import IPFSLogic.Families.AgencyTerms
+import IPFSLogic.Families.Catalog
+import IPFSLogic.Families.ClauseTerms
+import IPFSLogic.Families.CryptoDeep
+import IPFSLogic.Families.FixedDeep
+import IPFSLogic.Families.ModalDeep
+import IPFSLogic.Families.NonclassicalDeep
+import IPFSLogic.Families.ProcessDeep
+import IPFSLogic.Families.ProgramTerms
+import IPFSLogic.Families.ResourceDeep
+import IPFSLogic.Families.SocialTerms
+import IPFSLogic.Families.SystemsTerms
+import IPFSLogic.Families.TypeTerms

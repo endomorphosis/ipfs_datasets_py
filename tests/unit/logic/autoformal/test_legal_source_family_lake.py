@@ -3647,6 +3647,7 @@ def _view_requests(force, obj):
 
 @pytest.mark.parametrize("extended", [False, True])
 def test_distinct_report_views_emit_the_native_separation_and_relational_policies(extended):
+    from ipfs_datasets_py.logic.families.registry import build_default_registry
     from ipfs_datasets_py.logic.formalization.autoencoder import native_security_lean as emitter
     from ipfs_datasets_py.logic.software_verification.hyperproperties import HyperpropertyIR
     from ipfs_datasets_py.logic.software_verification.separation import SeparationLogicIR
@@ -3684,7 +3685,9 @@ def test_distinct_report_views_emit_the_native_separation_and_relational_policie
     assert policy["high_input_fields"] == ["schedule"]
     assert policy["observation_fields"] == ["support", "against", "flag"]
     assert [row["pair"] for row in view["checks"]] == r["concurrent_reports"]["pairs"]
-    assert len(r["family_roles"]) == 35
+    assert set(r["family_roles"]) == {entry.family_id for entry in build_default_registry()}
+    for family in ("agency", "epistemic_temporal", "linear_logic", "process_calculus"):
+        assert r["family_roles"][family] == "not_projected"
     assert sum(v != "not_projected" for v in r["family_roles"].values()) == (23 if extended else 16)
     for i, row in enumerate(view["checks"]):
         for c, entry in enumerate(row["views"]):
@@ -4372,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 6692 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 7073 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4805,7 +4808,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 6692
+    assert len(verified) == len(set(verified)) >= 7073
     _exercise_until_emitter(executable, run)
 
 
@@ -6624,3 +6627,81 @@ def test_lean_logic_library_requires_every_definition_reading_before_proof_credi
         source = (root / "Tools" / (tool + ".lean")).read_text(encoding="utf-8")
         assert all(f"import IPFSLogic.{module}" in source.splitlines() for module in modules)
         assert source.count("def main ") == 1
+
+
+def test_lean_logic_library_binds_constitutional_readings_and_profile_names():
+    """Check exact source bytes, catalog roles, and coverage of the imported Lean audit."""
+    import hashlib
+    import json
+    import re
+    import tomllib
+
+    from ipfs_datasets_py.logic.families.canonical_catalog import DEFAULT_CANONICAL_CATALOG_SNAPSHOT
+
+    catalog = DEFAULT_CANONICAL_CATALOG_SNAPSHOT
+    data = gate.lean_logic_sources()
+    version = tomllib.loads(data["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 25, 0)
+    imports = data["IPFSLogic.lean"].splitlines()
+    audit = [key for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for key in page]
+    assert len(set(audit)) == len(audit)
+    declarations = set(audit)
+    roster = data["IPFSLogic/Families/Catalog.lean"]
+
+    def identifiers(definition, end):
+        block = roster.split("def " + definition + " ", 1)[1].split("def " + end + " ", 1)[0]
+        pairs = re.findall(r'^  \| \.(\w+) => "?\.?(\w+)"?$', block, re.MULTILINE)
+        assert len(dict(pairs)) == len(pairs)
+        return dict(pairs)
+
+    families = identifiers("familyId", "all")
+    profiles = identifiers("profileId", "profileFamily")
+    assignments = identifiers("profileFamily", "allProfiles")
+    assert len(families) == len(catalog.family_ids) == 40
+    assert sorted(families.values()) == sorted(catalog.family_ids)
+    assert set(profiles) == set(assignments)
+    assert sorted(profiles.values()) == sorted(catalog.profiles.profile_ids)
+    for key, profile in profiles.items():
+        assert catalog.profiles.get(profile).family_id == families[assignments[key]]
+    extra = json.loads(roster.split("def namespaceOnly : List String :=\n  ", 1)[1].splitlines()[0])
+    assert set(extra).isdisjoint(profiles.values())
+    assert sorted([*profiles.values(), *extra]) == sorted(catalog.profile_ids)
+
+    # Recompute the retained transport independently. This binds the paragraph
+    # bytes and their order. Lean additionally checks each address and join.
+    text = data["IPFSLogic/Constitution/Transcription.lean"]
+    block = text.split("def paragraphs : List Source := [\n", 1)[1].split("\n]\n", 1)[0]
+    entries = re.findall(r'^  ⟨⟨([^⟩]+)⟩,"([0-9a-f]{64})",\n    w (".*")⟩,?$', block, re.MULTILINE)
+    assert len(entries) == len({ref for ref, _, _ in entries}) == 139
+    assert len(block.splitlines()) == 2 * len(entries)
+    fields = []
+    for _, digest, encoded in entries:
+        octets = json.loads(encoded).encode("utf-8")
+        assert hashlib.sha256(octets).hexdigest() == digest
+        fields.extend((digest.encode("ascii"), octets))
+    assert sum(len(value) for value in fields[1::2]) == 42669
+    assert hashlib.sha256(b"\0".join(fields)).hexdigest() == (
+        "9de816bf5217556e7f46e143d47ae897875bf78f93ac60fb6337be07c3888053"
+    )
+    assert 'def witnessId : String :=\n  "' + (
+        "b136015da32641d0668f7738f20702d7fbd4e194c6bd8e32d0fc63d087893548"
+    ) + '"' in text
+
+    reviewed = []
+    for leaf in ("ReviewClauses", "ReviewProtocol", "ReviewResources", "ReviewEvidence"):
+        module = "IPFSLogic.Constitution." + leaf
+        body = data[module.replace(".", "/") + ".lean"]
+        assert imports.count("import " + module) == 1
+        assert body.splitlines().count("namespace " + module) == 1
+        names = re.findall(r"^theorem ([a-z_0-9]+) ", body, re.MULTILINE)
+        assert names and {module + "." + name for name in names} <= declarations
+        reviewed.extend(name for name in names if name in catalog.family_ids)
+    assert sorted(reviewed) == sorted(catalog.family_ids)
+    for leaf, obligations in {
+        "Transcription": ("pinned", "address_and_text", "stale"),
+        "ArchivePolicy": ("round_trip", "terms", "exact_inverse", "truncated", "both_directions"),
+        "CheckedFeedback": ("full_reconstruction", "no_omission", "no_hit", "penalize_proof", "penalize_clause"),
+    }.items():
+        module = "IPFSLogic.Constitution." + leaf
+        assert imports.count("import " + module) == 1
+        assert {module + "." + name for name in obligations} <= declarations

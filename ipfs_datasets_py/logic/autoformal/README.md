@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Replay the Constitution archive](docs/guides/uscode_source_coordinates.md#replay-the-constitution-archive). IPFSLogic 0.25 checks complete ordered readings and exact source reconstruction before comparing proof and clause lengths. The review guide lists the formal claims and assumptions for 40 logic families.
+
 [Check competing definition readings](docs/guides/uscode_source_coordinates.md#check-competing-definition-readings). IPFSLogic 0.24 preserves alternatives, checks both translation directions and prices proofs only after the entire candidate list agrees.
 
 [Check complete reports and length costs](docs/guides/uscode_source_coordinates.md#check-complete-reports-and-length-costs). IPFSLogic 0.23 checks signed evidence, abstention and proof length. The companion inventory measures how often a fixed cutoff would hide a longer statutory reading.

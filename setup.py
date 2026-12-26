@@ -332,6 +332,7 @@ setup(
             "logic/autoformal/lean/*.lean",
             "logic/autoformal/lean/IPFSLogic/*.lean",
             "logic/autoformal/lean/IPFSLogic/USCode/*.lean",
+            "logic/autoformal/lean/IPFSLogic/Families/*.lean",
             "logic/autoformal/lean/IPFSLogic/Constitution/*.lean",
             "logic/autoformal/lean/Tests/*.lean",
             "logic/autoformal/lean/Tools/*.lean",
