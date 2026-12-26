@@ -4375,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 7073 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 7248 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4808,7 +4808,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 7073
+    assert len(verified) == len(set(verified)) >= 7248
     _exercise_until_emitter(executable, run)
 
 
@@ -5739,6 +5739,24 @@ def test_negative_subject_reader_compares_the_proposed_span_and_keeps_the_invers
     assert "assumingSubject arg >>= recover" in exercise
     assert '#guard (check question (w "No inspector") code).isNone' in exercise
     assert "#print axioms IPFSLogic.Tests.NegativeBoundaries.recoverBound" in exercise
+
+
+def test_lean_logic_stopping_prices_require_the_returned_temporal_program():
+    files = gate.lean_logic_sources()
+    code = files["IPFSLogic/USCode/ConditionNames.lean"]
+    root = Path(gate.__file__).parent / "lean"
+    reader = (root / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    controls = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert '"until-kernel-prices" => Names.Family.Stop.award true x y cache seen' in reader
+    assert "Reduction.awardWith check .kernel training fixed observed cache seen" in code
+    assert "target fixed.source ≠ some observed.program" in code
+    assert "Stop.award true missingScope missingScope (some missingScope)" in controls
+    assert "Stop.award false paidRow paidRow none" in controls
+    assert "Feedback.Reduction.kernel.award true paidRow paidRow none" in controls
+    scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop"
+    queries = files["Tests/Axioms.lean"].splitlines()
+    for name in ("agreement", "award", "paid", "correspondence", "veto"):
+        assert queries.count(f"#print axioms {scope}.{name}") == 1
 
 
 def test_lean_logic_prices_bind_kernel_reduction_and_cache_cost():
@@ -6705,3 +6723,87 @@ def test_lean_logic_library_binds_constitutional_readings_and_profile_names():
         module = "IPFSLogic.Constitution." + leaf
         assert imports.count("import " + module) == 1
         assert {module + "." + name for name in obligations} <= declarations
+
+
+def test_lean_logic_library_binds_definition_references_to_review_and_payment():
+    """Require the entire public reference and review interface in the Lean audit."""
+    import re
+    import tomllib
+
+    data = gate.lean_logic_sources()
+    root = Path(gate.__file__).parent / "lean"
+    assert tuple(map(int, tomllib.loads(data["lakefile.toml"])["version"].split("."))) >= (0, 26, 0)
+    imports = data["IPFSLogic.lean"].splitlines()
+    audit = [key for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for key in page]
+    assert len(audit) == len(set(audit))
+    requirements = {
+        "Match": {"front_iff", "offsets", "ordered", "nonempty"},
+        "Mention": {"one_reading", "preserved", "pinned", "separate"},
+        "Reference": {"same_record", "exact_text", "both_readings", "no_substitution"},
+        "Ranges": {"nested", "located", "restored"},
+        "Consensus": {"exclusive", "pending", "conflict"},
+        "Coverage": {"unresolved", "no_deletion", "no_vacancy", "exact_both"},
+        "Roster": {"exact_input", "no_repeat", "disjoint", "missing", "anchored"},
+        "Returns": {"dissent", "every_return", "absent", "transport"},
+        "Dispatch": {"all_agents", "no_report", "disagree", "commute", "retry"},
+        "Review": {"suspends", "replay", "invariant", "always_safe"},
+        "Reward": {"issued", "protected_text", "proof_length", "clause_length", "peer_order"},
+    }
+    all_names = set()
+    for key, required in requirements.items():
+        module = "IPFSLogic.USCode.Definition" + key
+        name = module.replace(".", "/") + ".lean"
+        src = data[name]
+        assert src.encode() == (root / name).read_bytes()
+        assert imports.count(f"import {module}") == 1
+        assert re.findall(r"^namespace ([\w.]+)$", src, re.MULTILINE) == [module]
+        assert required <= set(re.findall(r"^theorem ([\w.]+)", src, re.MULTILINE))
+        exports = re.findall(r"^(?:theorem|def|abbrev|instance|structure|inductive) ([\w.]+)", src, re.MULTILINE)
+        named = {module + "." + x for x in exports}
+        assert len(named) == len(exports) and all_names.isdisjoint(named)
+        all_names.update(named)
+    assert len(all_names) >= 170
+    assert all_names <= set(audit)
+
+    for suite, required in {
+        "Reference": {"utf", "fragmented", "no_majority", "no_guess", "old_context", "open_scope"},
+        "Review": {
+            "omitted", "substituted", "duplicate", "stale_proof", "invalid_retry", "suspension",
+            "longer_proof", "longer_clause", "no_self_award", "no_conflict_award", "no_borrow",
+        },
+    }.items():
+        src = (root / "Tests" / f"Definition{suite}.lean").read_text(encoding="utf-8")
+        tests = re.findall(r"^theorem ([\w.]+)", src, re.MULTILINE)
+        assert required <= set(tests)
+        assert re.findall(r"^#print axioms ([\w.]+)$", src, re.MULTILINE) == [
+            f"IPFSLogic.Tests.Definition{suite}.{test}" for test in tests
+        ]
+
+    for tool, modules in {"References": ("Reference", "Body"), "Dispatch": ("Review", "Reward")}.items():
+        src = (root / "Tools" / f"InspectDefinition{tool}.lean").read_text(encoding="utf-8")
+        assert src.count("def main ") == 1
+        assert all(f"import IPFSLogic.USCode.Definition{m}" in src.splitlines() for m in modules)
+
+
+def test_lean_logic_stopping_fixture_prices_the_same_goal_four_ways():
+    """Bind the reviewed cold and warm fixture to each exact theorem statement and proof."""
+    import re
+
+    fixture = Path(__file__).parent / "fixtures" / "StoppingFeedback.lean"
+    source = fixture.read_bytes()
+    assert hashlib.sha256(source).hexdigest() == "d992f70ee057cec2ad46dce7794f34233e57dbaf3a1ac5041ee29a02fb068aca"
+    text = source.decode()
+    assert text.startswith("import IPFSLogic.USCode.ConditionNames\n")
+    assert len(set(re.findall(r"^#print axioms (\S+)$", text, re.MULTILINE))) == 24
+    first = text.split("namespace R0\n")[1].split("\nend R0")[0]
+    arg, = re.findall(r'^def a := (".*")$', first, re.MULTILINE)
+    constructor = "stopping " + arg
+    qualified = "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family." + constructor
+    uses = [(clause, proof) for clause in (constructor, qualified)
+            for proof in ("replay hit", "replay (by decide +kernel)")]
+    assert [f"theorem receipt{i} : Exact s x ({term}) z := {proof}" for i, (term, proof) in enumerate(uses)] == [
+        s for s in first.splitlines() if s.startswith("theorem receipt")
+    ]
+    assert "Stop.check s x (Stop.application (w a)) z" in first
+    for case in ("R1", "R2"):
+        assert "#print axioms IPFSLogic.Tests.StoppingBindings." + case + ".refused" in text

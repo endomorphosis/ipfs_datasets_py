@@ -1142,6 +1142,26 @@ private def attempt (a b : String) := Stop.application (w (arg a b))
 #guard (Stop.check duty (Stop.slots {stop with stem := {stop.stem with negative := false}})
   (Stop.term stop) (Stop.slots stop)).isNone
 
+-- Authored training fixture for the length objective, with a fictitious binding.
+private def paidRow : Feedback.Cycle :=
+  ⟨w "probe", funds, wordsIn, attempt full four, wordsIn, Feedback.Reduction.kernel.helper⟩
+
+private def quotes (row : Feedback.Cycle) := Feedback.Reduction.kernel.spellings row.program
+
+private def missingScope : Feedback.Cycle :=
+  { paidRow with program := attempt "rulerequired_conductrequired" four }
+
+#guard Stop.award true paidRow paidRow none (quotes paidRow) ==
+  some (Feedback.Reduction.kernel.prices false paidRow.program)
+#guard Stop.award true paidRow paidRow (some paidRow) (quotes paidRow) ==
+  some (Feedback.Reduction.kernel.prices true paidRow.program)
+#guard (Stop.award false paidRow paidRow none (quotes paidRow)).isNone
+#guard (Stop.award true paidRow paidRow (some { paidRow with binding := w "other" }) (quotes paidRow)).isNone
+#guard (Stop.award true paidRow { paidRow with returned := Stop.slots ref } none (quotes paidRow)).isNone
+#guard (Stop.award true paidRow paidRow none (quotes paidRow).reverse).isNone
+#guard (Stop.award true missingScope missingScope (some missingScope) (quotes missingScope)).isNone
+#guard (Feedback.Reduction.kernel.award true paidRow paidRow none (quotes paidRow)).isNone
+
 private def cashTerms := (Stop.translation cash).1
 private def changedKey := (Stop.translation {cash with comma := true}).1
 #guard (Stop.recover (cashTerms.drop 1, spelling cash)).isNone

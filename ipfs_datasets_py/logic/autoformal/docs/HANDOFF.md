@@ -1,5 +1,11 @@
 # Current handoff
 
+### Keep competing definitions attached to their evidence
+
+[Trace a definition through review](guides/uscode_source_coordinates.md#trace-a-definition-through-review) gives the 0.26 reader commands, proof archives and limits. Pin the release, original bytes and full ordered set of alternatives before splitting work. Reassemble responses by question and link, retain missing or conflicting returns and check the reconstructed text before scoring. Compare proof and clause lengths only for eligible translations. Keep proposed legal readings distinct from the simulated reviewer and cache states.
+
+The reference and review archives use different populations. For temporal feedback use the precise stopping program, source and inverse with the same proof target. Match imported modules by content before reusing any historical run.
+
 ### 2026-12-26 Proof revocation between publication and readback
 
 A second reader could remove a published row while its revocation
