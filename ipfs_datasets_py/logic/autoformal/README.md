@@ -438,7 +438,13 @@ modal wording from the pinned index. It can also find multiple answers.
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v13`.
+New proof receipts and cache reuse require `lean-kernel-verification/v14`.
+Use `namespace Law` for declarations in `Law`. A leading `_root_` in a
+namespace header now stops verification. Lean opens literal name components
+there, but the reference `_root_.Law.wanted` selects the global declaration.
+This difference could pair the proof of an inner theorem with a checked
+global definition. Qualified references inside proofs remain supported.
+
 The import and scope checks treat a raw Lean `Name` literal as data.
 The backend captures the runner and its CPU and child-process slot counts
 before callbacks. Admission reserves those counts even if a cancellation
@@ -468,8 +474,8 @@ A successful theorem receipt supports at most independently checkable
 evidence. A caller can retain a lower evidence ceiling.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v12 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v16`.
+`LeanKernelBackend@1`. Verifier v2 through v13 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v18`.
 The claim must cover the sources of the selected obligation and each
 premise it uses. When the artifact also maps one of those subjects to
 source material, check the direct references, spans and parent bindings.

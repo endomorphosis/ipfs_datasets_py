@@ -794,7 +794,7 @@ supported. Recompute coverage from the original evidence before reusing a v16
 projection. Keep the historical record intact.
 
 The coverage projection uses
-`bound-v2-coherent-coverage/v17`. For each binding, the claim's reference
+`bound-v2-coherent-coverage/v18`. For each binding, the claim's reference
 IDs must include every source of the selected obligation and of the
 assumptions it cites. An assumption may come from another provision.
 An unused assumption imposes no such requirement. All references must
@@ -2390,7 +2390,13 @@ not issue a portable cache receipt or establish the meaning of a statute.
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v13`.
+New proof receipts and cache reuse require `lean-kernel-verification/v14`.
+Use `namespace Law` for declarations in `Law`. A leading `_root_` in a
+namespace header now stops verification. Lean opens literal name components
+there, but the reference `_root_.Law.wanted` selects the global declaration.
+This difference could pair the proof of an inner theorem with a checked
+global definition. Qualified references inside proofs remain supported.
+
 The import and scope checks treat a raw Lean `Name` literal as data.
 The backend captures the runner and its CPU and child-process slot counts
 before callbacks. Admission reserves those counts even if a cancellation
@@ -2479,13 +2485,15 @@ comparison requires a request and leaves Lean elaboration, permitted
 axioms, execution limits and existing receipt IDs unchanged.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v12 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v17`.
+`LeanKernelBackend@1`. Verifier v2 through v13 receipts remain readable as
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v18`.
 Keep archived CIDs, policy weights and versioned directories intact.
 Refreshing the ground forecast from its original v8 inputs requires fresh
-v13 observations and a new pinned policy. The fictional v10 proof fixture
-checks that its content ID survives a cold read. Current coverage and
-feedback require v13.
+v14 observations and a new pinned policy. The fictional v10 and v13
+proof fixtures check that their content IDs survive a cold read.
+When reading v13 for storage, keep its original namespace interpretation,
+raw `Name` handling, diagnostics and toolchain checks. Never relabel a
+stored receipt or v17 aggregate to obtain current coverage or feedback.
 The claim must cover the sources of the selected obligation and each
 premise it uses. When the artifact also maps one of those subjects to
 source material, check the direct references, spans and parent bindings.
