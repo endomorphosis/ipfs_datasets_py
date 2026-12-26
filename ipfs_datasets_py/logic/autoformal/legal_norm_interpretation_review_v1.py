@@ -958,8 +958,13 @@ def _parent_review_operation(correspondence, expected_correspondence_sha256, cor
     parsed_raw = _wire(parsed)
     owners = _parent_review_owners()
     base, dependencies, source = owners
-    pins = _parent_review_pins(owners)
-    trusted = base._parent_correspondence_pins(base._owners())
+    source_replay = detached["correspondence_inputs"]["scope_replay_inputs"]
+
+    def current_pins():
+        return source._with_documentary_pins(_parent_review_pins(owners), source_replay)
+
+    pins = current_pins()
+    trusted = source._with_documentary_pins(base._parent_correspondence_pins(base._owners()), source_replay)
     _need(_same(detached["correspondence"].get("producer_pins"), trusted),
           "parent correspondence producer commitments differ from trusted owners")
     opening = checked = result = serialized = opening_raw = None
@@ -976,7 +981,7 @@ def _parent_review_operation(correspondence, expected_correspondence_sha256, cor
               "parent review parsed requests changed during operation")
 
     def fence():
-        _need(_parent_review_pins(owners) == pins, "parent review producers changed during operation")
+        _need(current_pins() == pins, "parent review producers changed during operation")
         input_fence()
 
     def pure_returned_fence():

@@ -10,6 +10,7 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import legal_family_routes as routes
 from ipfs_datasets_py.logic.autoformal import family_qualification as qualification
 from ipfs_datasets_py.logic.CEC.native.dcec_integration import parse_dcec_string, DCECParsingError
+from ipfs_datasets_py.logic.TDFOL.tdfol_parser import parse_tdfol
 from ipfs_datasets_py.logic.intent_ir.formalize.modal_projections import _ast
 from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as emitter
 
@@ -30,6 +31,27 @@ FIXTURES = [
 
 def expected_ast(family, text):
     return _ast(parse_dcec_string(text) if family == "dcec" else qualification._strict_tdfol(text)[0])
+
+
+def test_strict_deontic_replay_accepts_explicit_legacy_target_name():
+    formula = "∀x.O(legacy_deontic_target(x))"
+    result = routes.prepare_native_fragment(
+        family="tdfol", formula=formula, expected_ast=_ast(parse_tdfol(formula)),
+    )
+    assert result["exact_native_ast_roundtrip"]
+
+
+@pytest.mark.parametrize("formula", ["O(42)", "P(O(42))", "O(frm:1,t)"])
+def test_strict_deontic_replay_refuses_actual_legacy_fallback(formula):
+    legacy_ast = parse_tdfol(formula)
+    assert _ast(parse_tdfol(legacy_ast.to_string())) == _ast(legacy_ast)
+    with pytest.raises(ValueError):
+        qualification._strict_tdfol(formula)
+
+
+def test_strict_deontic_replay_keeps_numeric_terms_in_real_predicates():
+    formula = "O(retain(42))"
+    assert expected_ast("tdfol", formula) == _ast(parse_tdfol(formula))
 
 
 @pytest.mark.parametrize("family,formula", FIXTURES)

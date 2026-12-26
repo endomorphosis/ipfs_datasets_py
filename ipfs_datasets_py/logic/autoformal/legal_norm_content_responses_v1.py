@@ -585,11 +585,17 @@ def _parent_content_operation(preparation, expected_preparation_sha256, correspo
         offered_raw = None
     parsed = norm._parent_review_preflight(detached["correspondence"], detached["correspondence_inputs"])
     parsed_raw = norm._wire(parsed)
-    pins = _parent_content_pins()
-    trusted = norm._parent_review_pins(norm._parent_review_owners())
+    owners = norm._parent_review_owners()
+    source = owners[2]
+    source_replay = detached["correspondence_inputs"]["scope_replay_inputs"]
+
+    def current_pins():
+        return source._with_documentary_pins(_parent_content_pins(), source_replay)
+
+    pins = current_pins()
+    trusted = source._with_documentary_pins(norm._parent_review_pins(owners), source_replay)
     _need(norm._same(detached["preparation"].get("producer_pins"), trusted),
           "parent review producer commitments differ from trusted owners")
-    source = norm._parent_review_owners()[2]
     opening = checked = result = serialized = opening_raw = None
     closing_returns = []
     replay_started = False
@@ -604,7 +610,7 @@ def _parent_content_operation(preparation, expected_preparation_sha256, correspo
               "parent worksheet parsed requests changed during operation")
 
     def fence():
-        _need(_parent_content_pins() == pins, "parent worksheet producers changed during operation")
+        _need(current_pins() == pins, "parent worksheet producers changed during operation")
         input_fence()
 
     def pure_returned_fence():

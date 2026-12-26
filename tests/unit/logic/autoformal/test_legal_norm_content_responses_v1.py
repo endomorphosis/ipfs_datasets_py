@@ -634,8 +634,8 @@ def test_live_direct_source_drift_refuses_retained_responses_without_editing_fil
 
 
 # Unsigned parent worksheets retain the complete physical candidate preparation.
-def parent_content_materialize(fixtures, tmp_path):
-    value = fixtures.parent_review_materialize(norm, tmp_path)
+def parent_content_materialize(fixtures, tmp_path, *, source_value=None):
+    value = fixtures.parent_review_materialize(norm, tmp_path, source_value=source_value)
     preparation = value["preparation"]
     value["build_arguments"] = dict(expected_preparation_sha256=norm.norm_review_sha256(preparation),
                                     **value["arguments"])
@@ -650,6 +650,49 @@ def parent_content_validate(owner, value, report, *, expected_report_sha256=None
     return owner.validate_parent_norm_content_template_v1(report, value["preparation"],
         expected_report_sha256=(owner.norm_content_sha256(report)
             if expected_report_sha256 is None else expected_report_sha256), **value["build_arguments"])
+
+
+def test_documentary_parent_worksheet_replays_exact_physical_producer_closure(owner, fixtures, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_semantic_graph as graph
+
+    source = fixtures.fixture.scope_fixture.documentary_parent_case(tmp_path)
+    inputs = source["documentary_inputs"]
+    bundle = graph.build_documentary_parent_subspan(**inputs)
+    role, = [row for row in bundle["records"] if row.get("role") == "documentary_subspan"]
+    source["arguments"] = dict(
+        parent_bundle=bundle, expected_manifest_cid=bundle["manifest"]["record_cid"],
+        source_occurrence_cid=role["source_occurrence_cid"], companion_record_cid=role["record_cid"],
+        **inputs,
+    )
+    legacy_pins = owner._parent_content_pins()
+    value = parent_content_materialize(fixtures, tmp_path, source_value=source)
+    preparation = value["preparation"]
+    worksheet = parent_content_build(owner, value)
+    documentary_pins = bundle["manifest"]["producer_pins"]
+    assert documentary_pins.items() <= preparation["producer_pins"].items()
+    assert worksheet["producer_pins"] == {**legacy_pins, **documentary_pins}
+    assert owner._parent_content_pins() == legacy_pins
+    assert worksheet["source_identity"]["source_occurrence_cid"] == role["source_occurrence_cid"]
+    assert worksheet["unsigned_only"] is True and worksheet["signature"] is None
+    assert worksheet["governing_definition_use"] is None
+    assert len(worksheet["obligations"]) == 14
+    assert all(row["disposition"] is None for row in worksheet["response"]["answers"])
+    assert parent_content_validate(owner, value, worksheet) == worksheet
+
+    intake = next(path for path in documentary_pins if path.endswith("/legal_paired_payload_intake_v1.py"))
+    shortened = deepcopy(preparation)
+    del shortened["producer_pins"][intake]
+    with pytest.raises(ValueError, match="parent review producer commitments differ"):
+        owner.build_parent_norm_content_template_v1(
+            shortened, **dict(value["build_arguments"], expected_preparation_sha256=norm.norm_review_sha256(shortened)),
+        )
+    amended = deepcopy(preparation["correspondence"])
+    amended["producer_pins"]["fictional-extra-input.py"] = "a" * 64
+    with pytest.raises(ValueError, match="parent correspondence producer commitments differ"):
+        norm.prepare_parent_norm_review_evidence_v1(
+            **dict(value["arguments"], correspondence=amended,
+                   expected_correspondence_sha256=norm.norm_review_sha256(amended)),
+        )
 
 
 def test_parent_content_blank_worksheet_retains_all_fourteen_original_slots(owner, fixtures, tmp_path):
