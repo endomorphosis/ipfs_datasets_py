@@ -501,7 +501,11 @@ _SOURCE_REVIEW_COLLECTIONS = {
     frozenset({"manifest", "pages", "requests", "subjects", "dependency_manifests"}): (
         "legal-corpus-source-review-manifest/v1", "legal-corpus-official-source-review-manifest/v2"),
     frozenset({"manifest", "pages", "records"}): (
-        "legal-corpus-source-review-group-manifest/v1", "legal-corpus-official-source-review-group-manifest/v2"),
+        "legal-corpus-source-review-group-manifest/v1", "legal-corpus-official-source-review-group-manifest/v2",
+        "legal-corpus-source-adjudication-manifest/v1", "legal-corpus-source-application-manifest/v1",
+        "legal-corpus-source-revision-manifest/v1"),
+    frozenset({"manifest", "pages", "records", "epoch_manifests", "epoch_pages"}): (
+        "legal-corpus-source-history-manifest/v1",),
     frozenset({"manifest", "pages", "source_views", "official_documents", "document_parts", "parent_packets",
                "unit_packets", "response_guides", "question_catalog", "selector_projections", "comparison_evidence"}): (
         "legal-corpus-source-review-packets-manifest/v1", "legal-corpus-official-source-review-packets-manifest/v2"),
@@ -547,6 +551,27 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-corpus-pending-source-answer-adjudication/v1",
     "legal-corpus-typed-source-response-group/v1",
     "legal-corpus-typed-source-response-page/v1",
+    # The signed source decisions and their application/history records
+    # describe candidate source selections for the later meaning review.
+    "legal-corpus-source-adjudication-declaration/v1",
+    "legal-corpus-source-adjudication-signed-claim/v1",
+    "legal-corpus-source-adjudication-authority-assessment/v1",
+    "legal-corpus-source-adjudication-group/v1",
+    "legal-corpus-source-adjudication-page/v1",
+    "legal-corpus-source-application-declaration/v1",
+    "legal-corpus-source-application-signed-claim/v1",
+    "legal-corpus-source-application-authority-assessment/v1",
+    "legal-corpus-source-application-group/v1",
+    "legal-corpus-source-application-page/v1",
+    "legal-corpus-source-revision-declaration/v1",
+    "legal-corpus-source-revision-signed-claim/v1",
+    "legal-corpus-source-revision-authority-assessment/v1",
+    "legal-corpus-source-revision-group/v1",
+    "legal-corpus-source-revision-page/v1",
+    "legal-corpus-source-history-group/v1",
+    "legal-corpus-source-history-page/v1",
+    "legal-corpus-source-history-epoch/v1",
+    "legal-corpus-source-history-epoch-page/v1",
     "legal-corpus-source-binding-declaration/v1",
     "legal-corpus-source-binding-signed-claim/v1",
     "legal-corpus-source-binding-authority-assessment/v1",
