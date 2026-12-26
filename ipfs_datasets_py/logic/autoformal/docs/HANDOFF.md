@@ -1,5 +1,51 @@
 # Current handoff
 
+## Replay the numbered clause drafts
+
+Use the [conditional pilots](https://github.com/endomorphosis/lift_coding/tree/60525fe8411d3f3b7f893d8e6aa5246dbfdaeb46/docs/reconciliation/uscode-constitution-drafts/conditional-pilots-v1)
+or the [same dataset on Hugging Face](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/aa0fa3748e96b28e6e462012469f311cffa8a560/experiments/20261226-uslm-119-102-conditional-pilots-v1).
+Place `paths.json` and `clauses.zip` in the working directory and use this
+checkout of Datasets. Read the saved predictions as data.
+
+```python
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+from zipfile import ZipFile
+from ipfs_datasets_py.logic.autoformal.uscode_roundtrip import audit_numbered_clause_cycles
+
+raw = Path("paths.json").read_bytes()
+if hashlib.sha256(raw).hexdigest() != "425697b102601a5c35b5c362cbe46014bced4e3dbaf0889cfbae1ef5a4c51c9e":
+    raise ValueError("different pilot inventory")
+pins = json.loads(raw)["repositories"]["dataset"]["paths"]
+base = "releases/20261220-uslm-numbered-39ac6b75/full/development/"
+updated = "releases/20261220-uslm-numbered-feedback-cb8c7bbf/validation/predictions/"
+package = Path("clauses.zip").read_bytes()
+if hashlib.sha256(package).hexdigest() != "a77d860637ac17d239bd170daab2ea110d2ab76523efa2bd964b18ad4d68c4a5":
+    raise ValueError("different pilot archive")
+with ZipFile(BytesIO(package)) as archive:
+    for name, prefix in (("numbered", base + "3-"), ("numbered-feedback", updated)):
+        files = dict(subjects=base + "subjects.jsonl", wordings=base + "inputs-encode.jsonl",
+                     terms=base + "inputs-decode.jsonl", encode=prefix + "encode.jsonl",
+                     decode=prefix + "decode.jsonl")
+        report = audit_numbered_clause_cycles(
+            {key: archive.read("dataset/" + path) for key, path in files.items()},
+            expected_sha256={key: pins[path]["sha256"] for key, path in files.items()},
+            experiment=name)
+        print(name, report["rows"], len(report["hidden"]))
+```
+
+The two restores agreed on 461 development clauses, eight model arms and
+7,376 directional attempts. Of 4,113 exact returns, 4,100 were exact on
+both steps. The [13 hidden errors](ARCHITECTURE.md#count-a-wrong-draft-even-when-the-return-trip-is-exact)
+involve six occurrences. Inspect them before using return accuracy as a
+reward. These rows were already exposed during development.
+
+The owning suite passed 832 tests including 43 new ones. Six optional
+installed Lean cases were skipped in this run. Separate installed checks
+depend on the nested runner preserving the enclosing CPU limit.
+
 ## Training continuity after a withdrawal or checkpoint restore
 
 When the same physical occurrence returns under a new row name, carry

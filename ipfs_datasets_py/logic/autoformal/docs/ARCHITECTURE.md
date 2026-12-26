@@ -1,5 +1,36 @@
 # Architecture and owner map
 
+## Count a wrong draft even when the return trip is exact
+
+An incorrect translation can come back word for word. For example, an
+encoder can turn “shall” into permission and the reverse decoder can restore
+“shall”. A return-only score would hide both errors.
+
+[`audit_numbered_clause_cycles`](../uscode_roundtrip.py) replays the saved
+full-spelling clause experiments without loading their models. The caller
+supplies five original JSONL byte strings and their independently retained
+SHA-256 digests. The audit checks the ordered occurrence IDs, complete arm
+roster, reference spellings and inputs. It rebuilds the copy table from the
+input at each step, including the actual first prediction on the return.
+The disabled-copy prediction is a control and cannot feed the return.
+
+Read these counters separately for each model arm and direction.
+
+| Field | What counts |
+| --- | --- |
+| `first_exact` | The first prediction matches the opposite reference. |
+| `return_exact` | The second prediction matches the starting input. |
+| `exact_both_steps` | Both comparisons pass on the same attempt. |
+| `hidden` | The return succeeds after a wrong first prediction. |
+| `extra_bytes` | Positive UTF-8 length excess of first predictions over their references. |
+
+The denominator is every subject in that direction. An unsuccessful
+generation stays in the denominator and cannot supply a second input.
+The arm-level `both_exact` counts subjects with correct *independent*
+first predictions in both directions. These are string comparisons.
+They convey no reviewer decision, model provenance, legal equivalence or
+proof credit. A longer string alone does not establish a semantic error.
+
 ## Continuity across source and optimizer changes
 
 The reviewed training input owner links readmission to each prior

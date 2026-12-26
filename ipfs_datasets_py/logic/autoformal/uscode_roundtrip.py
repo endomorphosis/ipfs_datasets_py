@@ -3005,6 +3005,118 @@ def _replay_numbered_output(pred, source, direction, numbering):
             "numbered clause replay mismatch")
 
 
+def _numbered_cycle_lines(blob):
+    """Read the exact JSON Lines written by the numbered clause experiments."""
+    require(blob.endswith(b"\n"), "incomplete numbered stream")
+    for line in blob.splitlines(keepends=True):
+        item = json.loads(line)
+        require(wire(item) == line, "noncanonical numbered record")
+        yield item
+
+
+def _numbered_cycle_value(item, source_text, direction, numbering):
+    keys = {"input_sha256", "target_access", "numbering", "alias_count", "ended", "tokens",
+            "generated", "status", "phrase_order_preserved", "wording_preserved"}
+    require(type(item) is dict and item.keys() in (keys, keys | {"value"}), "numbered prediction fields")
+    require(item["target_access"] is False and item["input_sha256"] == sha(source_text.encode()),
+            "assisted or unrelated numbered input")
+    _replay_numbered_output(item, source_text, direction, numbering)
+    return item.get("value")
+
+
+def _numbered_cycle_steps(pair, source_text, reference, direction, numbering, has_control, counts):
+    require(type(pair) is dict and "free" in pair, "missing numbered attempt")
+    first = _numbered_cycle_value(pair["free"], source_text, direction, numbering)
+    required = {"free"}
+    if has_control:
+        required.add("disabled")
+    if first is not None:
+        required.add("cycle")
+    require(pair.keys() == required, "incomplete or ineligible numbered return")
+    if has_control:
+        # Replay the no-copy control separately. It never supplies the return input.
+        _numbered_cycle_value(pair["disabled"], source_text, direction, numbering)
+    back = None
+    if first is not None:
+        other = "decode" if direction == "encode" else "encode"
+        back = _numbered_cycle_value(pair["cycle"], first, other, numbering)
+    exact = first == reference
+    returned = back == source_text
+    extra = max(0, len((first or "").encode()) - len(reference.encode()))
+    counts.update(first_generated=int(first is not None), first_exact=int(exact),
+                  returns_attempted=int(first is not None), returns_generated=int(back is not None),
+                  return_exact=int(returned), exact_both_steps=int(exact and returned),
+                  hidden=int(returned and not exact), extra_bytes=extra)
+    if returned and not exact:
+        return dict(first_sha256=sha(first.encode()), reference_sha256=sha(reference.encode()),
+                    extra_bytes=extra)
+    return None
+
+
+def audit_numbered_clause_cycles(streams, *, expected_sha256, experiment):
+    """Replay full-spelling development records with input-only lexical tables.
+
+    Both mappings have the keys subjects, wordings, terms, encode and decode.
+    Supply original JSONL bytes in streams and separately retained digests in
+    expected_sha256. Subjects join both input sequences by order and hash.
+    Use "numbered" for free generation with no-copy controls and
+    "numbered-feedback" for the six updated models.
+    Each successful free draft supplies its own return input. Count a return past
+    a wrong first step separately, even if the original spelling is recovered.
+
+    This checks saved tokens and values only. It cannot authenticate a checkpoint,
+    establish inference isolation, select training pairs or certify a legal reading.
+    """
+    names = ("subjects", "wordings", "terms", "encode", "decode")
+    require(type(experiment) is str and experiment in ("numbered", "numbered-feedback"),
+            "unknown numbered development experiment")
+    require(type(streams) is dict and type(expected_sha256) is dict, "missing numbered inputs")
+    streams, pins = streams.copy(), expected_sha256.copy()
+    require(all(type(k) is str for k in (*streams, *pins)) and streams.keys() == pins.keys() == set(names)
+            and all(type(streams[k]) is bytes and type(pins[k]) is str
+                    and sha(streams[k]) == pins[k] for k in names), "different numbered inputs")
+    has_control = experiment == "numbered"
+    numberings = ("ordinal", "sorted")
+    suffixes = ("",) if has_control else ("-blend", "-ce", "-reward")
+    arms = {method + suffix: method for method in numberings for suffix in suffixes}
+    scores = {arm: dict(encode=Counter(), decode=Counter(), both_exact=0) for arm in arms}
+    seen, hidden = set(), []
+    records = zip(*(_numbered_cycle_lines(streams[k]) for k in names), strict=True)
+    for i, (subject, text, term, encode, decode) in enumerate(records):
+        require(type(subject) is dict and subject.keys() == {"row", "id", "cluster", "src", "dest", "flags"}
+                and type(subject["row"]) is int and subject["row"] == i
+                and type(subject["id"]) is str and subject["id"].strip() and subject["id"] not in seen
+                and type(subject["cluster"]) is str and subject["cluster"].strip(), "invalid numbered subject")
+        # Flags describe the old spelling inventory. They do not select which rows count.
+        flags = subject["flags"]
+        require(type(flags) is dict and flags.keys() == set(numberings)
+                and all(type(v) is list and len(v) == 2 and all(type(x) is bool for x in v)
+                        for v in flags.values()), "invalid subject flags")
+        seen.add(subject["id"])
+        require(type(text) is str and clause_prose(term) == text and subject["src"] == sha(text.encode())
+                and subject["dest"] == sha(term.encode()), "different full clause spelling")
+        for direction, record, value, reference in (
+                ("encode", encode, text, term), ("decode", decode, term, text)):
+            require(type(record) is dict and record.keys() == {"i", "input_sha256", "outputs"}
+                    and type(record["i"]) is int and record["i"] == i
+                    and record["input_sha256"] == sha(value.encode())
+                    and type(record["outputs"]) is dict and record["outputs"].keys() == arms.keys(),
+                    "unmatched numbered input or model arm")
+            for arm, numbering in arms.items():
+                pair = record["outputs"][arm]
+                error = _numbered_cycle_steps(pair, value, reference, direction, numbering,
+                                              has_control, scores[arm][direction])
+                if error:
+                    hidden.append(dict(row=i, id=subject["id"], arm=arm, direction=direction, **error))
+        for arm in arms:
+            if (encode["outputs"][arm]["free"].get("value") == term
+                    and decode["outputs"][arm]["free"].get("value") == text):
+                scores[arm]["both_exact"] += 1
+    require(seen, "empty numbered cohort")
+    return dict(experiment=experiment, inputs=pins, rows=len(seen), arms=scores, hidden=hidden,
+                checkpoint_verified=False, proof_executed=False, training_eligible=False, **_LIMITS)
+
+
 def _replay_clause_forecast(row, obs, *, compact=False, numbering=None):
     """Reparse raw tokens using only the corresponding source input, never a target-side dictionary."""
     require(obs["id"] == row["id"] and obs["row_sha256"] == sha(wire(row)), "foreign forecast")

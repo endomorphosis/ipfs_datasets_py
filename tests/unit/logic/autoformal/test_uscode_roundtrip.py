@@ -6239,3 +6239,217 @@ def test_stopping_rejects_substituted_bytes_without_tensor_import(tmp_path, monk
     monkeypatch.setattr(p, "_conditional_cpu", lambda *a: pytest.fail("accepted changed bytes"))
     with pytest.raises(ValueError):
         p._load_stopping(tmp_path, name)
+
+
+def _cycle_streams(*, feedback=False):
+    records = {k: [] for k in ("subjects", "wordings", "terms", "encode", "decode")}
+    for i, text in enumerate(("The carrier shall act if it rains.", "If it rains, the office may act.")):
+        row, _ = _condition(text, i+1)
+        term = row["term"]
+        flags = {name: [True, True] for name in ("ordinal", "sorted")}
+        records["subjects"].append(dict(row=i, id=row["id"], cluster=f"near:{i:016x}", flags=flags,
+                                        src=p.sha(text.encode()), dest=p.sha(term.encode())))
+        records["wordings"].append(text)
+        records["terms"].append(term)
+        for d, other, value in (("encode", "decode", text), ("decode", "encode", term)):
+            outputs = {}
+            for name in flags:
+                attempt = _numbered_clause_attempt(row, name)
+                pair = dict(free=attempt[d], cycle=attempt[other])
+                if feedback:
+                    for method in ("blend", "ce", "reward"):
+                        outputs[name+"-"+method] = deepcopy(pair)
+                else:
+                    outputs[name] = dict(pair, disabled=deepcopy(attempt[d]))
+            records[d].append(dict(i=i, input_sha256=p.sha(value.encode()), outputs=outputs))
+    return records
+
+
+def _cycle_bytes(records):
+    return {k: b"".join(map(p.wire, seq)) for k, seq in records.items()}
+
+
+def _cycle_audit(records, experiment="numbered"):
+    streams = _cycle_bytes(records)
+    return p.audit_numbered_clause_cycles(
+        streams, expected_sha256={k: p.sha(v) for k, v in streams.items()}, experiment=experiment
+    )
+
+
+@pytest.mark.parametrize("feedback", [False, True])
+def test_numbered_cycles_replay_all_arms_and_keep_the_two_steps_separate(feedback):
+    rows = _cycle_streams(feedback=feedback)
+    before = deepcopy(rows)
+    mode = "numbered-feedback" if feedback else "numbered"
+    report = _cycle_audit(rows, mode)
+    assert rows == before
+    assert report["experiment"] == mode and report["rows"] == 2 and report["hidden"] == []
+    assert report["inputs"] == {k: p.sha(v) for k, v in _cycle_bytes(rows).items()}
+    assert all(report[k] is False for k in p._LIMITS)
+    assert report["checkpoint_verified"] is False and report["proof_executed"] is False
+    assert report["training_eligible"] is False
+    assert len(report["arms"]) == (6 if feedback else 2)
+    for counts in report["arms"].values():
+        assert counts["both_exact"] == 2
+        for d in ("encode", "decode"):
+            assert counts[d] == dict(first_generated=2, first_exact=2, returns_attempted=2,
+                                     returns_generated=2, return_exact=2, exact_both_steps=2,
+                                     hidden=0, extra_bytes=0)
+
+
+@pytest.mark.parametrize("direction", ["encode", "decode"])
+def test_numbered_cycles_hide_modal_substitution_even_when_tokens_replay(direction):
+    rows = _cycle_streams()
+    other = "decode" if direction == "encode" else "encode"
+    first_key, second_key = ("wordings", "terms") if direction == "encode" else ("terms", "wordings")
+    new, _ = _condition("The carrier may act if it rains.")
+    output = rows[direction][0]["outputs"]["ordinal"]
+    first = _numbered_clause_attempt(new, "ordinal")[direction]
+    # Both modalities are reserved tokens. The two input-only lexical tables agree.
+    first.update(input_sha256=p.sha(rows[first_key][0].encode()), wording_preserved=False)
+    output["free"] = first
+    output["cycle"].update(input_sha256=p.sha(first["value"].encode()), wording_preserved=False)
+    out = _cycle_audit(rows)
+    arm = out["arms"]["ordinal"]
+    assert arm["both_exact"] == 1 and arm[other]["first_exact"] == 2
+    assert arm[direction]["first_exact"] == arm[direction]["hidden"] == 1
+    assert arm[direction]["return_exact"] == 2 and arm[direction]["exact_both_steps"] == 1
+    notice, = out["hidden"]
+    assert notice["id"] == rows["subjects"][0]["id"] and notice["row"] == 0
+    assert notice["direction"] == direction and notice["arm"] == "ordinal"
+    assert notice["first_sha256"] == p.sha(first["value"].encode())
+    assert notice["reference_sha256"] == p.sha(rows[second_key][0].encode())
+    assert out["arms"]["sorted"]["both_exact"] == 2
+    # Reusing a reverse observation made from the reference rather than this draft must fail.
+    output["cycle"] = _cycle_streams()[direction][0]["outputs"]["ordinal"]["cycle"]
+    with pytest.raises(ValueError, match="input"):
+        _cycle_audit(rows)
+
+
+def test_numbered_cycles_extra_words_are_visible_even_when_the_term_returns():
+    rows = _cycle_streams()
+    pair = rows["decode"][0]["outputs"]["ordinal"]
+    extra = " if it rains"
+    free = pair["free"]
+    assert free["tokens"][-3:] == ["if", "w2", "."]
+    free["tokens"][-1:] = ["if", "w2", "."]
+    free.update(value=free["value"][:-1]+extra+".", wording_preserved=False, phrase_order_preserved=False)
+    pair["cycle"].update(input_sha256=p.sha(free["value"].encode()),
+                         wording_preserved=False, phrase_order_preserved=False)
+    out = _cycle_audit(rows)
+    score = out["arms"]["ordinal"]["decode"]
+    assert score["first_exact"] == score["hidden"] == 1 and score["return_exact"] == 2
+    assert score["extra_bytes"] == len(extra.encode())
+    assert out["hidden"][0]["extra_bytes"] == len(extra.encode())
+
+
+@pytest.mark.parametrize("part", ["free", "cycle"])
+def test_numbered_cycles_retain_rejected_tokens_in_denominator(part):
+    rows = _cycle_streams()
+    pair = rows["encode"][1]["outputs"]["sorted"]
+    bad = pair[part]
+    bad.pop("value")
+    bad.update(tokens=["w400"], status="invalid_prediction", generated=False,
+               phrase_order_preserved=False, wording_preserved=False)
+    if part == "free":
+        pair.pop("cycle")
+    out = _cycle_audit(rows)
+    assert out["rows"] == 2 and out["hidden"] == []
+    score = out["arms"]["sorted"]["encode"]
+    assert score["first_generated"] == score["returns_attempted"] == (1 if part == "free" else 2)
+    assert score["return_exact"] == score["returns_generated"] == score["exact_both_steps"] == 1
+    assert score["hidden"] == 0
+    if part == "free":
+        pair["cycle"] = deepcopy(bad)
+        with pytest.raises(ValueError):
+            _cycle_audit(rows)
+
+
+@pytest.mark.parametrize("fault", [
+    "id", "cluster", "subject", "source", "destination", "flag", "spelling", "index", "short",
+    "foreign", "arm", "numbering", "disabled", "role", "missing-return", "order", "tokens",
+    "return-value", "return-access", "return-hash", "too-many", "privilege", "aliased-claim",
+])
+def test_numbered_cycles_refuse_rehashed_foreign_or_inconsistent_inputs(fault):
+    rows = _cycle_streams()
+    subject = rows["subjects"][0]
+    line = rows["decode"][0]
+    arms = line["outputs"]
+    pair = arms["ordinal"]
+    child = pair["cycle"]
+    if fault == "id": subject["id"] = rows["subjects"][1]["id"]
+    if fault == "cluster": subject["cluster"] = ""
+    if fault == "subject": subject["row"] = False
+    if fault == "source": subject["src"] = subject["dest"]
+    if fault == "destination": subject["dest"] = subject["src"]
+    if fault == "flag": subject["flags"]["sorted"][1] = 1
+    if fault == "spelling":
+        rows["wordings"][0] = rows["wordings"][0].replace("shall", "must")
+        subject["src"] = p.sha(rows["wordings"][0].encode())
+    if fault == "index": line["i"] = False
+    if fault == "short": rows["encode"].pop()
+    if fault == "foreign": line["input_sha256"] = subject["src"]
+    if fault == "arm": arms.pop("sorted")
+    if fault == "numbering": child["numbering"] = "sorted"
+    if fault == "disabled": pair["disabled"]["tokens"] = []
+    if fault == "role": pair["free"]["wording_preserved"] = False
+    if fault == "missing-return": pair.pop("cycle")
+    if fault == "order": child["phrase_order_preserved"] = False
+    if fault == "tokens": child["tokens"] = ["w0"]
+    if fault == "return-value": child["value"] = rows["terms"][1]
+    if fault == "return-access": child["target_access"] = 0
+    if fault == "return-hash": child["input_sha256"] = subject["dest"]
+    if fault == "too-many": child["tokens"] = ["w0"]*160
+    if fault == "privilege": child["trusted"] = True
+    if fault == "aliased-claim": line["source_bound"] = True
+    with pytest.raises(ValueError):
+        _cycle_audit(rows)
+
+
+@pytest.mark.parametrize("fault", ["pin", "role", "empty", "noncanonical", "duplicate", "type", "profile"])
+def test_numbered_cycles_require_the_selected_canonical_streams(fault):
+    parts = _cycle_bytes(_cycle_streams())
+    key = "subjects"
+    if fault == "empty": parts = {k: b"" for k in parts}
+    if fault == "noncanonical": parts[key] = b" "+parts[key]
+    if fault == "duplicate": parts[key] = parts[key].replace(b'"row":0', b'"row":1,"row":0')
+    if fault == "type": parts[key] = bytearray(parts[key])
+    pins = {k: p.sha(v) for k, v in parts.items()}
+    if fault == "pin": pins[key] = "f"*64
+    if fault == "role": parts["heldout"] = parts[key]
+    with pytest.raises(ValueError):
+        p.audit_numbered_clause_cycles(parts, expected_sha256=pins,
+                                       experiment="numbered-feedback" if fault == "profile" else "numbered")
+
+
+def test_numbered_cycles_wrong_return_loses_credit_independently_of_exact_first_step():
+    rows = _cycle_streams(feedback=True)
+    key = "sorted-ce"
+    extra = _numbered_clause_attempt(_condition("The carrier may act if it rains.")[0], "sorted")
+    reply = extra["encode"]
+    reply.update(input_sha256=rows["subjects"][0]["src"], wording_preserved=False)
+    rows["decode"][0]["outputs"][key]["cycle"] = reply
+    out = _cycle_audit(rows, "numbered-feedback")
+    counts = out["arms"][key]
+    assert counts["both_exact"] == counts["decode"]["first_exact"] == 2
+    assert counts["decode"]["return_exact"] == counts["decode"]["exact_both_steps"] == 1
+    assert counts["encode"]["return_exact"] == counts["decode"]["returns_generated"] == 2
+    assert out["hidden"] == []
+
+
+@pytest.mark.parametrize("defect", ["mixed", "unexpected-control", "missing-arm", "late-row", "child-input"])
+def test_numbered_cycles_fail_closed_across_feedback_arms(defect):
+    rows = _cycle_streams(feedback=True)
+    arms = rows["encode"][1]["outputs"]
+    if defect == "mixed":
+        arms["ordinal-ce"] = arms["sorted-reward"]
+    elif defect == "unexpected-control":
+        arms["sorted-blend"]["disabled"] = arms["sorted-blend"]["free"]
+    elif defect == "missing-arm":
+        arms.pop("ordinal-reward")
+    elif defect == "late-row":
+        arms["ordinal-ce"] = rows["encode"][0]["outputs"]["ordinal-ce"]
+    else:
+        arms["sorted-reward"]["cycle"]["input_sha256"] = rows["subjects"][0]["dest"]
+    with pytest.raises(ValueError):
+        _cycle_audit(rows, "numbered-feedback")
