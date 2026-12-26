@@ -473,6 +473,64 @@ def test_handoff_rechecks_current_row_after_waiter_miss(monkeypatch, replacement
     assert coordinator.get(key, now=100).result_id == reply.entry.result_id
 
 
+@pytest.mark.parametrize("state", ["withdrawn", "other-digest", "replaced", "expired", "unavailable"])
+def test_handoff_catalog_veto_is_scoped_to_entry_and_generation(monkeypatch, state):
+    """Exercise coordination with an in-memory catalog double, without opening a database."""
+    from contextlib import nullcontext
+
+    coordinator = _coordinator(outcome_handoff_seconds=2)
+    key = _unified_key()
+    store = coordinator.store
+    rows, revoked, calls = {}, set(), []
+
+    def record(entry, *, now):
+        rows[entry.key.digest] = entry
+
+    def is_revoked(key_digest, entry_digest=""):
+        if state == "unavailable" and entry_digest:
+            raise RuntimeError("catalog not available")
+        return (key_digest, entry_digest) in revoked
+
+    monkeypatch.setattr(store, "_connection", object())
+    monkeypatch.setattr(store, "_sql_transaction", nullcontext)
+    monkeypatch.setattr(store, "_sql_put", record)
+    monkeypatch.setattr(store, "_sql_count", lambda: len(rows))
+    monkeypatch.setattr(store, "_sql_entry", lambda candidate: rows.get(candidate.digest))
+    monkeypatch.setattr(store, "_sql_revocation_exists", is_revoked)
+    first = coordinator.get_or_compute(key, lambda: _theorem(result_id="published"), now=100)
+    assert first.usable
+    prior = rows.pop(key.digest)
+    revoked.add((key.digest, "another" if state == "other-digest" else prior.entry_digest))
+    if state == "replaced":
+        store.put_result(key, _theorem(result_id="replacement"), now=100.5)
+
+    def produce():
+        calls.append(key)
+        return _theorem(result_id="fresh")
+
+    if state == "unavailable":
+        with pytest.raises(RuntimeError, match="catalog not available"):
+            coordinator.get_or_compute(key, produce, now=101)
+        assert calls == [] and not rows
+        return
+    now = 102 if state == "expired" else 101
+    result = coordinator.get_or_compute(key, produce, now=now)
+    if state == "withdrawn":
+        assert calls == []
+        assert result.role is CoordinationRole.WAITER
+        assert result.single_flight_shared and result.lookup.single_flight_shared
+        assert result.lookup.reason is CacheLookupReason.REJECTED
+        assert result.hit and not result.usable and result.entry is None
+        second = coordinator.get_or_compute(key, produce, now=101.99)
+        assert second.lookup.reason is CacheLookupReason.REJECTED
+        assert calls == [] and not rows
+    elif state == "replaced":
+        assert calls == [] and result.usable and result.entry.result_id == "replacement"
+    else:
+        assert calls == [key] and result.usable and result.entry.result_id == "fresh"
+        assert result.claim.claim_id != first.claim.claim_id
+
+
 @pytest.mark.parametrize("cleared", [False, True])
 def test_handoff_errors_only_reach_the_waiters_for_that_claim(monkeypatch, cleared):
     coordinator = _coordinator(wait_timeout_seconds=0.5)

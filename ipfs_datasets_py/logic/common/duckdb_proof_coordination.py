@@ -669,9 +669,9 @@ class DuckDBProofCoordinator:
         # Append-only attempt history (bounded by store max_entries * 4).
         self._attempts: list[ProofAttemptRecord] = []
         self._invalidations: list[ProofInvalidationRecord] = []
-        # Only failures need an out-of-store handoff. A published claim
-        # signals waiters to read the current proof from the store.
-        self._handoffs: dict[str, tuple[float, ProofCoordinationExecutionError, str]] = {}
+        # Hand off failures or the SQL entry digest for a revocation check.
+        # No detached proof can supply positive authority to a waiter.
+        self._handoffs: dict[str, tuple[float, ProofCoordinationExecutionError | str, str]] = {}
         self._stats = {
             "claims_acquired": 0,
             "claims_followed": 0,
@@ -879,6 +879,8 @@ class DuckDBProofCoordinator:
                 claim.expires_at <= now
             ):
                 self._claims.pop(key_digest, None)
+                if claim.status is ClaimStatus.PUBLISHED:
+                    self._handoffs.pop(key_digest, None)
             elif claim.status is ClaimStatus.PUBLISHED:
                 # Published claim remains only as a follower-visible marker
                 # until handoff TTL; not re-acquirable as a producer.
@@ -1258,7 +1260,12 @@ class DuckDBProofCoordinator:
                 flight.claim = published_claim
                 flight.event.set()
                 self._flights.pop(claim.key_digest, None)
-            self._handoffs.pop(claim.key_digest, None)
+            if self._store._connection is None:
+                self._handoffs.pop(claim.key_digest, None)
+            else:
+                self._handoffs[claim.key_digest] = (
+                    handoff_expires, unified_entry.entry_digest, claim.claim_id,
+                )
             self._stats["publications"] += 1
             if unified_entry.polarity is CachePolarity.NEGATIVE:
                 self._stats["negative_publications"] += 1
@@ -1665,10 +1672,13 @@ class DuckDBProofCoordinator:
                     active = self._claims.get(unified.digest)
                     current = self.now() if now is None else float(now)
 
+                    published_digest = None
                     if handoff is not None:
-                        expires_at, error, failed_claim_id = handoff
-                        if failed_claim_id == claim.claim_id and expires_at > current:
-                            raise error
+                        expires_at, outcome, handoff_claim_id = handoff
+                        if handoff_claim_id == claim.claim_id and expires_at > current:
+                            if isinstance(outcome, ProofCoordinationExecutionError):
+                                raise outcome
+                            published_digest = outcome
 
                     if (
                         active is not None
@@ -1686,6 +1696,18 @@ class DuckDBProofCoordinator:
                                 max_evidence_authority=max_evidence_authority,
                                 now=current,
                             )
+                            # A peer can retire the row while its exact catalog
+                            # revocation survives. Only a miss needs this test.
+                            # A replacement row stands on its own live evidence.
+                            if (
+                                published_digest is not None
+                                and live.reason is CacheLookupReason.MISS
+                                and self._store._sql_revocation_exists(unified.digest, published_digest)
+                            ):
+                                live = replace(
+                                    self._store._revoked_lookup(unified.digest, now=current),
+                                    hit=True,
+                                )
                             if self._store._lookup_is_final(live):
                                 return CoordinationResult(
                                     lookup=replace(live, single_flight_shared=True),
@@ -1696,6 +1718,7 @@ class DuckDBProofCoordinator:
                                     recovered=False,
                                 )
                             self._claims.pop(unified.digest, None)
+                            self._handoffs.pop(unified.digest, None)
                         self._stats["waiter_recoveries"] += 1
                         recovered = True
                         break

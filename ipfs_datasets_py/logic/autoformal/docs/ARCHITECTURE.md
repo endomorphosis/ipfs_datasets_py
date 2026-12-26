@@ -849,11 +849,17 @@ If the selection changes, resolve the original request again before
 starting a new attempt.
 
 A completed claim tells waiting callers to read the store. The
-coordinator keeps no second copy of a successful proof. If a different
-worker clears, expires, evicts or invalidates the row, waiters can
-acquire a fresh claim. They recheck any replacement against the same
-key and authority limits. Failure notices refer to the unique claim
-ID because a clear can reset generation numbers.
+coordinator keeps no second copy of a successful proof. A waiter
+checks any live replacement against the same key and authority limits.
+
+When another worker removes a SQL row, a revocation can outlive that
+row. For the lifetime of a published claim the coordinator remembers
+the entry digest. On a miss it checks the catalog for a veto on that
+exact entry or key. A revoked handoff returns a shared rejection with
+no usable proof and starts no producer. A catalog error propagates to
+the waiter. A different entry's revocation leaves an ordinary miss
+eligible for a fresh claim. The digest and failure notices are scoped
+to a unique claim ID because a clear can reset generation numbers.
 
 The [unified proof store](../../common/duckdb_proof_store.py) checks
 the formal scope both when storing and when reading a positive legal

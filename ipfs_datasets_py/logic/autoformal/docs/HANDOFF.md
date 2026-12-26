@@ -1,5 +1,20 @@
 # Current handoff
 
+### 2026-12-26 Proof revocation between publication and readback
+
+A second reader could remove a published row while its revocation
+remained in the SQL catalog. A waiting worker then started a producer
+for the revoked handoff. The coordinator now checks the published
+entry digest on a miss until the claim expires. A live replacement
+still goes through ordinary proof and authority checks.
+
+Local validation on 7fb99903 plus this change passed 1,477 distinct
+cases. The coordinator tests use an in-memory catalog double for
+withdrawal, replacement, an unrelated digest, expiry and unavailable
+catalog data. The original DuckDB failure remains recorded. The
+managed physical persistence suite still needs an operator binding
+and storage reconciliation before it can verify the correction.
+
 ### Keep failed Lean diagnostics with their original request
 
 Before using a failure to repair a proof, reconstruct the outcome against
