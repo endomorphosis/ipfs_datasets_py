@@ -1137,3 +1137,41 @@ def test_law_declared_module_roster_alone_cannot_credit_manifest(law, tmp_path, 
     with pytest.raises(LawPackageError):
         apply_lake_result(project, declared)
     assert manifest.read_bytes() == before
+
+
+@pytest.mark.skipif(os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+                    reason="opt in to local, scheduler-admitted native Lean 4.26.0")
+def test_native_law_compiles_repeated_clauses_and_preserves_gap(law, tmp_path):
+    from ipfs_datasets_py.logic.autoformal.law_package import apply_lake_result
+
+    table = pq.read_table(law["spans"])
+    rows = table.to_pylist()
+    first, second = [json.loads(row["rule_json"]) for row in rows[:2]]
+    missing = {**first, "modality": "unsupported"}
+    rows[0]["rule_json"] = json.dumps({"rules": [first, second, second, missing]})
+    _write(law["spans"], rows, table.schema)
+    package = assemble_law_package(law["stitch"], law["spans"])
+    project = tmp_path / "law"
+    manifest = write_law_package(project, package)
+    # A stale output outside the fresh private project must never earn credit.
+    stale = project / ".lake/build/lib/lean/Law/Kernel.olean"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"stale")
+    result = lake_build_law(project)
+    (tmp_path / "native-law.json").write_text(json.dumps(result, sort_keys=True) + "\n")
+    assert result["lake_ok"], result
+    assert stale.read_bytes() == b"stale"
+    assert not result["admitted"] and not result["formalized"]
+    assert sorted(result["built"]) == package["modules"]
+    objects = result["evidence"]["objects"]
+    assert set(objects) == {".lake/build/lib/lean/" + m.replace(".", "/") + ".olean"
+                            for m in package["modules"]}
+    assert all(row["bytes"] > 5 and len(row["sha256"]) == 64 for row in objects.values())
+    apply_lake_result(project, json.loads(json.dumps(result)))
+    persisted = pq.read_table(manifest).to_pylist()
+    assert all(not r["formalized"] and not r["admitted"] for r in persisted)
+    assert any(r["record_kind"] == "gap" and not r["lake_ok"] and
+               json.loads(r["term_id"] or "[]") == ["span-theft#rule-4"] for r in persisted)
+    section = _joined(package["files"], "Law/Title/T1/S1")
+    assert all(f"clause_span_theft_rule_{ordinal}" in section for ordinal in (1, 2, 3))
+    assert "clause_span_theft_rule_4" not in section
