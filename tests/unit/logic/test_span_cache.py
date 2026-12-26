@@ -1409,3 +1409,20 @@ def test_grouping_rejects_conflicting_term_identity_instead_of_using_first_recor
             for i, actor in enumerate(("officer", "clerk"), 1)]
     with pytest.raises(SpanCacheError, match="conflicting term"):
         group_span_rows(rows)
+
+
+def test_bad_duration_records_do_not_interrupt_batch_or_mint_a_cache_seal(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    text = "The officer shall retain records. The clerk shall keep the journal within 5 days."
+    result = compile_span(AutoformalSession(), text, "timed")
+    rules = result["rules"]
+    rules[1]["temporal_records"][0]["quantity"] = 6
+    invalid = {**_agreed("timed"), "text": text, "rule": {"rules": rules}}
+    cache = SpanCache(tmp_path / "bad-duration.duckdb")
+    try:
+        receipt = cache.apply_census({"rows": [_agreed(), invalid]})
+        assert receipt["gaps"] == receipt["sealed"] == 1
+        assert cache.skip_compile("timed") is None and cache.skip_compile("s1") is not None
+    finally:
+        cache.close()

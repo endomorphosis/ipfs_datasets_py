@@ -1768,3 +1768,86 @@ def test_official_7214_selector_splice_cannot_retain_operative_identity(damage):
     assert retained_binding == changed[cache_id]
     assert [issue["code"] for issue in issues] == ["invalid_independent_source_binding"]
     assert row == original_row
+
+
+def test_explicit_temporal_transport_reopens_mixed_compiler_cache_in_order(tmp_path):
+    from ipfs_datasets_py.logic.autoformal.family_supervision import census_autoencoder_span
+    from ipfs_datasets_py.huggingface.autoformal_span_cache import build_span_cache_package
+
+    text = "The officer shall retain records." + " The clerk shall keep the journal within 5 days." * 2
+    raw = RAW.replace(TEXT.encode(), text.encode())
+    document = context.extract_document(raw, url=URL, edition=2024, legal_id="usc:us:10:1")
+    selector = context.exact_view_occurrences(document, raw, text=text)[0]
+    scope = graphs.bind_scope(jurisdiction="US-federal", instrument="USCode", edition=2024,
+                              applicability="section-local", definition_scope="usc:us:10:1")
+    binding = subject.make_source_binding(document, raw, document_revision="source-release-2024",
+                                         scope=scope, candidate_selectors=[selector])
+    observed = census_autoencoder_span(text, "sample", text, {
+        "cosine_similarity": 0.99, "cross_entropy_loss": 0.1, "reconstruction_loss": 0.01,
+    })
+    observed["legal_id"] = document["legal_id"]
+    ast = observed["rule"]
+    assert observed["agrees"] is True and ast["rules"][1] == ast["rules"][2]
+    assert ast["rules"][2]["temporal_records"][0]["quantity"] == 5
+    path = tmp_path / "sample.duckdb"
+    cache = span_cache.SpanCache(path)
+    try:
+        assert cache.apply_census({"rows": [observed]})["sealed"] == 1
+    finally:
+        cache.close()
+    cache = span_cache.SpanCache(path)
+    try:
+        assert cache.skip_compile("sample", source_text=text)["rule"] == ast
+        stored, = cache.sealed_rows()
+    finally:
+        cache.close()
+    build_span_cache_package([stored], tmp_path / "export")
+    path = tmp_path / "export" / "sealed-spans.parquet"
+    import pyarrow.parquet as pq
+
+    row, = pq.read_table(path).to_pylist()
+    assert json.loads(row["rule_json"]) == ast
+    restored = span_cache.span_groups_from_parquet(path)["statutes"][document["legal_id"]]
+    assert [clause["rule"] for clause in restored] == [ast]
+    pins = trusted([row], {"sample": binding})
+    report = subject.prepare_span_cache_intake([row], **pins)
+    assert subject.validate_span_cache_intake(report, [row], **pins) == report
+    record, = report["rows"]
+    assert record["disposition"] == "proposed_unreviewed_graph"
+    assert record["graph"]["profile"] == "canonical_rules_with_durations_v1"
+    assert graphs.graph_to_ast(record["graph"]) == ast
+    assert all(record[key] is False for key in subject._FALSE)
+    assert record["graph"]["source"]["selector"]["text"] == text
+    request = record["graph_request"]
+    with pytest.raises(ValueError):
+        graphs.build_graph(**{**request, "profile": "canonical_rules_v1"})
+    with pytest.raises(ValueError):
+        graphs.build_graph(**{**request, "ast": {"rules": [ast["rules"][0]]}})
+
+
+@pytest.mark.parametrize("damage", ["alias", "quantity", "extra", "kind", "swap", "key", "missing"])
+def test_duration_records_are_never_silently_normalized_in_cache_graphs(damage):
+    row, bindings, _ = fixture()
+    record = {"temporal_kind": "within_duration", "value": "1 day", "quantity": 1}
+    second = {"temporal_kind": "within_duration", "value": "2 days", "quantity": 2}
+    rule = {**RULE, "temporal": ["within 1 day", "within 2 days"], "temporal_records": [record, second]}
+    ast = {"rules": [deepcopy(RULE), rule]}
+    if damage == "alias":
+        record["quantity"] = True
+    elif damage == "quantity":
+        record["quantity"] = 2
+    elif damage == "extra":
+        record["anchor"] = "unknown"
+    elif damage == "kind":
+        record["temporal_kind"] = "minimum_duration"
+    elif damage == "swap":
+        rule["temporal_records"].reverse()
+    elif damage == "key":
+        rule["new_facet"] = []
+    else:
+        rule["temporal_records"].pop()
+    row["rule_json"] = json.dumps(ast)
+    observed, = intake([row], bindings)["rows"]
+    assert observed["graph"] is None
+    assert observed["rule_assessment"]["decoded_rule"] == ast
+    assert observed["rule_assessment"]["status"] == "unsupported_rule_ast"
