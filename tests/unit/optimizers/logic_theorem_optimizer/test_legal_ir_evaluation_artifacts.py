@@ -2467,6 +2467,51 @@ def test_reviewed_retention_reconciles_decoding_across_frozen_panels(reviewed_so
             _compare_reviewed_retention(original, artifact)
 
 
+@pytest.mark.parametrize("decoding", ["other-wire", "transport-refusal", "same-wire"])
+def test_reviewed_retention_reconciles_source_tokens_with_output_decoding(
+        reviewed_source_contrast_controls, decoding, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import _canonical_json
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import (
+        _CompleteReviewedByteTokenizer,
+    )
+
+    original = reviewed_source_contrast_controls["invalid"]
+    offered = original.to_dict()
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    raw = call["raw_generation_outputs"][1]
+    assert raw["reason"] == "invalid_complete_norm_json"
+    receipt = call["input_receipt"]
+    row = receipt["row_commitments"][0]
+    if decoding == "same-wire":
+        reference = _producer_payload(original)["reference_population"][0]
+        ir = reference["canonical_ir"]
+        text = _canonical_json({
+            "profile": receipt["source_profile"], "source_text": reference["source_text"],
+            "governing_context": ir["governing_context"], "source_binding": ir["source_binding"],
+            "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+                                  "interpretation_id": ir["interpretation_id"], "selection_mode": "identifier_only"},
+        })
+        tokenizer = _CompleteReviewedByteTokenizer()
+        tokens = [tokenizer.bos_token_id, *tokenizer.encode(text), tokenizer.eos_token_id]
+        assert _producer_text_digest(text) == row["source_wire_sha256"]
+        assert _producer_digest(tokens) == row["source_token_ids_sha256"]
+        raw.update(generated_text=text, generated_token_ids=tokens)
+        artifact = _reseal_reviewed_retention(original, offered)
+        report = _compare_reviewed_retention(original, artifact)
+        assert report["after_outcome_counts"]["invalid"] == 1
+        return
+    assert _producer_text_digest(raw["generated_text"]) != row["source_wire_sha256"]
+    row["source_token_ids_sha256"] = _producer_digest(raw["generated_token_ids"])
+    if decoding == "transport-refusal":
+        raw.update(generated_text=None, reason="invalid_output_transport")
+    artifact = _reseal_reviewed_retention(original, offered)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *args, **kwargs: pytest.fail("inconsistent decode reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="source token IDs contradict saved decoding"):
+        _compare_reviewed_retention(artifact, artifact)
+
+
 @pytest.mark.parametrize(("damage", "error"), [
     ("artifact-pin", "artifact commitment differs"),
     ("pair-pin", "pair commitment differs"),
@@ -8524,12 +8569,19 @@ def test_reviewed_ranked_context_comparison_replays_real_prepared_arms(observed_
     ("training-admission", "same frozen TRAIN admission and dependencies"),
     ("endpoint-identity", "one ranked endpoint to different TRAIN identities"),
     ("result-digest", "distinct result digests for distinct ranking modes"),
+    ("prepared-digest", "same ordered prepared rows have different record digests"),
+    ("reused-inputs", "same context inputs produced different payloads"),
+    ("changed-payload", "same context inputs produced different payloads"),
+    ("reused-payload", "same context payload produced different records"),
+    ("reused-ranked-token-ids", "one token digest describes different source wires"),
 ])
 def test_reviewed_ranked_context_comparison_refuses_unmatched_inputs(
         observed_ranked_context_pair, damage, diagnostic, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
 
     before, after = observed_ranked_context_pair.pair
+    if damage in ("prepared-digest", "changed-payload"):
+        after = before
     manifest = deepcopy(observed_ranked_context_pair.split_manifest)
     before, baseline_pin = _bind_fixture_rank(before, "lexical")
     baseline_result = _producer_payload(before)["configuration"]["rich_training_context"][
@@ -8543,6 +8595,36 @@ def test_reviewed_ranked_context_comparison_refuses_unmatched_inputs(
         candidate_pin = baseline_pin
     elif damage == "split":
         manifest["metadata"]["foreign_epoch"] = "changed split"
+    elif damage in ("reused-inputs", "changed-payload", "reused-payload", "reused-ranked-token-ids"):
+        wire = after.to_dict()
+        original = before.to_dict()["metadata"]["source_generation_observation"]
+        observation = wire["metadata"]["source_generation_observation"]
+        prior, fixed = original["input_commitment"], observation["input_commitment"]
+        assert (fixed["context_records_sha256"] == prior["context_records_sha256"]) == (damage == "changed-payload")
+        if damage == "reused-ranked-token-ids":
+            left, right = (item["last_call"]["input_receipt"]["row_commitments"] for item in (original, observation))
+            left_row, right_row = next((a, b) for a, b in zip(left, right, strict=True)
+                                       if a["source_wire_sha256"] != b["source_wire_sha256"])
+            right_row["source_token_ids_sha256"] = left_row["source_token_ids_sha256"]
+        elif damage == "reused-inputs":
+            assert fixed["rich_payload_sha256"] != prior["rich_payload_sha256"]
+            fixed["context_inputs_sha256"] = observation["context"]["inputs_sha256"] = prior["context_inputs_sha256"]
+        else:
+            saved = wire["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+            replacement = prior["rich_payload_sha256"] if damage == "reused-payload" else "d" * 64
+            assert replacement != fixed["rich_payload_sha256"]
+            fixed["rich_payload_sha256"] = observation["context"]["rich_payload_sha256"] = replacement
+            saved["configuration"]["rich_training_context"]["context_payload_sha256"] = replacement
+        after = _recommit_profiled_retention(after, wire, prefix=observation["input_profile_id"][:-64])
+    elif damage == "prepared-digest":
+        wire = after.to_dict()
+        call = wire["metadata"]["source_generation_observation"]["last_call"]
+        receipt = call["input_receipt"]
+        original = before.to_dict()["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]
+        assert receipt["row_commitments"] == original["row_commitments"]
+        assert receipt["prepared_records_sha256"] == original["prepared_records_sha256"] != "d" * 64
+        call["source_records_sha256"] = receipt["prepared_records_sha256"] = "d" * 64
+        after = _reseal_reviewed_retention(after, wire)
     elif damage == "training-admission":
         wire = after.to_dict()
         saved = wire["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
@@ -9461,6 +9543,7 @@ def test_reviewed_cuda_context_comparison_uses_the_same_checkpoint_and_full_TRAI
     ("encoder-checkpoint", "same encoder checkpoint declaration"),
     ("source-position-budget", "complete ChatML and output position budget"),
     ("prepared-records", "one prepared record digest describes different saved rows"),
+    ("reused-token-ids", "one token digest describes different source wires"),
 ))
 def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
         reviewed_cuda_context_replay_panels, damage, diagnostic, monkeypatch):
@@ -9477,7 +9560,7 @@ def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
         commitment = rich_wire["metadata"]["source_generation_observation"]["input_commitment"]
         for field in ("cuda_device", "cuda_device_budget"):
             commitment[field]["uuid"] = "GPU-01234567-abcd-0123-abcd-123456789abc"
-    elif damage == "prepared-records":
+    elif damage in ("prepared-records", "reused-token-ids"):
         source_call, rich_call = (
             wire["metadata"]["source_generation_observation"]["last_call"] for wire in (source_wire, rich_wire)
         )
@@ -9485,9 +9568,15 @@ def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
         assert source_receipt["row_commitments"][0]["source_wire_sha256"] != (
             rich_receipt["row_commitments"][0]["source_wire_sha256"]
         )
-        rich_call["source_records_sha256"] = rich_receipt["prepared_records_sha256"] = (
-            source_receipt["prepared_records_sha256"]
-        )
+        if damage == "reused-token-ids":
+            assert source_receipt["tokenizer_contract"] == rich_receipt["tokenizer_contract"]
+            rich_receipt["row_commitments"][0]["source_token_ids_sha256"] = (
+                source_receipt["row_commitments"][0]["source_token_ids_sha256"]
+            )
+        else:
+            rich_call["source_records_sha256"] = rich_receipt["prepared_records_sha256"] = (
+                source_receipt["prepared_records_sha256"]
+            )
     else:
         row = source_wire["metadata"]["source_generation_observation"]["last_call"][
             "row_phase_observation"]["rows"][0]
@@ -9531,6 +9620,7 @@ def test_reviewed_context_comparison_refuses_conflicting_token_counts(
     ("checkpoint", "same checkpoint selection for compact context"),
     ("compact-position-budget", "complete ChatML and output position budget"),
     ("prepared-records", "one prepared record digest describes different saved rows"),
+    ("reused-token-ids", "one token digest describes different source wires"),
 ))
 def test_reviewed_cuda_context_comparison_replays_compact_third_treatment(
         reviewed_cuda_context_replay_panels, damage, diagnostic):
@@ -9542,15 +9632,20 @@ def test_reviewed_cuda_context_comparison_replays_compact_third_treatment(
         checkpoint["checkpoint_manifest_sha256"] = "b4" * 32
     if damage == "compact-position-budget":
         call["row_phase_observation"]["rows"][0].update(prompt_tokens=8192, prefill_tokens=8192)
-    if damage == "prepared-records":
+    if damage in ("prepared-records", "reused-token-ids"):
         full_receipt = rich_wire["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]
         compact_receipt = call["input_receipt"]
         assert compact_receipt["row_commitments"][0]["source_wire_sha256"] != (
             full_receipt["row_commitments"][0]["source_wire_sha256"]
         )
-        call["source_records_sha256"] = compact_receipt["prepared_records_sha256"] = (
-            full_receipt["prepared_records_sha256"]
-        )
+        if damage == "reused-token-ids":
+            compact_receipt["row_commitments"][0]["source_token_ids_sha256"] = (
+                full_receipt["row_commitments"][0]["source_token_ids_sha256"]
+            )
+        else:
+            call["source_records_sha256"] = compact_receipt["prepared_records_sha256"] = (
+                full_receipt["prepared_records_sha256"]
+            )
     compact = _recommit_profiled_retention(panels.compact, compact_wire, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
     digest = None if damage == "missing-pin" else _producer_digest(compact.to_dict())
 
@@ -9733,6 +9828,8 @@ def test_reviewed_llama_context_requires_matching_policy_and_selected_examples(
     ("split-projection", "source-only split must be the exact"),
     ("retrieved-source", "reviewed source content differs from split manifest example"),
     ("context-selection", "independently selected TRAIN records"),
+    ("reused-token-ids", "one token digest describes different source wires"),
+    ("empty-source-body", "source token sequence has no body"),
 ))
 def test_reviewed_Qwen2_context_comparison_refuses_resealed_mismatch(
         reviewed_Qwen2_context_comparison_panels, change, diagnostic, monkeypatch):
@@ -9756,6 +9853,19 @@ def test_reviewed_Qwen2_context_comparison_refuses_resealed_mismatch(
 
     if change == "context-selection":
         manifests["expected_reviewed_context_records_sha256"] = "e" * 64
+    elif change in ("reused-token-ids", "empty-source-body"):
+        offered = rich.to_dict()
+        left, right = (arm["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]
+                       for arm in (source.to_dict(), offered))
+        assert left["tokenizer_contract"] == right["tokenizer_contract"]
+        source_row, rich_row = (arm["row_commitments"][0] for arm in (left, right))
+        assert rich_row["source_wire_sha256"] != source_row["source_wire_sha256"]
+        contract = left["tokenizer_contract"]
+        rich_row["source_token_ids_sha256"] = (
+            source_row["source_token_ids_sha256"] if change == "reused-token-ids"
+            else _producer_digest([contract["bos_token_id"], contract["eos_token_id"]])
+        )
+        rich = _reseal_reviewed_retention(rich, offered)
     elif change in ("deadline", "model", "optimizer"):
         offered = rich.to_dict()
         commitment = offered["metadata"]["source_generation_observation"]["input_commitment"]

@@ -244,17 +244,44 @@ def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions, v
                                   and (interval is None or interval[1:] == occurrence[1:]))
 
 
-def _reviewed_protected_source_blockers(manifest, occurrences, versions_by_source_id, source_inputs):
-    """Corroborate protected excerpt separation against authenticated source views."""
-    ranges_by_version, unit_by_version = {}, {}
-    for unit_id, (version, start, end) in occurrences.items():
-        ranges_by_version.setdefault(version, []).append((start, end))
-        unit_by_version.setdefault(version, unit_id)
+def _reviewed_protected_source_blockers(manifest, operation, versions_by_source_id, admission_inputs):
+    """Check cross-partition excerpts against the replayed V2 or V3 declaration."""
+    from ...processors.legal_data import uscode_identity
 
-    protected_splits = manifest.effective_protected_splits
+    # The split guard protects an overlap when either side is protected.
+    # Validation and holdout therefore also need to check TRAIN excerpts.
+    allowed = splits.LEGAL_IR_SPLIT_OPERATION_ALLOWED_SPLITS[operation]
+    protected = manifest.effective_protected_splits
+    other_splits = (set(manifest.partition_names) if allowed & protected else protected) - allowed
+    if other_splits.isdisjoint(manifest.assignments.values()):
+        return
+
+    preparation_inputs = admission_inputs["preparation_inputs"]
+    source_inputs = preparation_inputs["source_inputs"]
+    ranges_by_version, unit_by_version = {}, {}
+    physical_ranges, logical_ranges = {}, {}
+    for unit in preparation_inputs["declaration"]["units"]:
+        source = unit["source_version"]
+        version = source["record_cid"]
+        # Check both coordinate spaces used by admission. Distinct provisions
+        # can share exact bytes, and repackaging can preserve a legal revision.
+        raw = source["raw_artifact"]["sha256"]
+        view = source["extracted_view"]["sha256"]
+        revision = uscode_identity.logical_occurrence_revision(
+            release_id=source["release_id"], raw_sha256=raw,
+            provision_id=source["provision_id"], edition=source["edition"])
+        physical = physical_ranges.setdefault((raw, view), [])
+        logical = logical_ranges.setdefault((revision, unit["document_revision"], view), [])
+        occurrence = unit["occurrence"]
+        interval = (occurrence["start_char"], occurrence["end_char"])
+        physical.append(interval)
+        logical.append(interval)
+        ranges_by_version[version] = (physical, logical)
+        unit_by_version.setdefault(version, unit["unit_id"])
+
     for example in manifest.examples:
         partition = manifest.assignments[example.sample_id]
-        if partition not in protected_splits:
+        if partition not in other_splits:
             continue
         interval = splits._example_source_interval(example)
         identity = example.source_span_identity
@@ -288,7 +315,8 @@ def _reviewed_protected_source_blockers(manifest, occurrences, versions_by_sourc
         # candidate prevents a disjointness claim for the protected excerpt.
         if any(start < reviewed_end and reviewed_start < end
                for version in versions
-               for reviewed_start, reviewed_end in ranges_by_version[version]):
+               for ranges in ranges_by_version[version]
+               for reviewed_start, reviewed_end in ranges):
             yield {**location, "reason": "reviewed_component_protected_source_overlap"}
             continue
         try:
@@ -884,10 +912,10 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     except splits.LegalIRSplitLeakageError as error:
         global_blockers.append({"reason": "split_guard_failed", "details": error.result.to_dict()})
     else:
-        if _admission_version == "v3" and operation == splits.TRAINING_OPERATION:
-            global_blockers.extend(_reviewed_protected_source_blockers(
-                manifest, occurrences, versions_by_source_id,
-                admission_copy["preparation_inputs"]["source_inputs"]))
+        # Both signed profiles can name a source by its public ID or version
+        # CID. Resolve those aliases before dispatch, regardless of mask policy.
+        global_blockers.extend(_reviewed_protected_source_blockers(
+            manifest, operation, versions_by_source_id, admission_copy))
     blockers = list(global_blockers)
     for record in records:
         record["status"] = "blocked" if global_blockers or record["blockers"] else "ready"

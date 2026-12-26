@@ -1049,6 +1049,48 @@ def repin_official_inputs(arguments):
     ("usc:us:99:10001(a);subsection=1", "authored", 10, None, None),
     pytest.param("usc:us:99:10001(a);subsection=1", "authored", 0, "same_granule",
         "logical official occurrence", id="reacquired-same-paragraph"),
+    pytest.param("usc:us:99:10001(a);subsection=1;granule=USCODE-2024-title99-sec10001",
+        "authored", 0, "same_granule", "logical official occurrence", id="repeated-granule"),
+    pytest.param("usc:us:99:10001(a);subsection=1;edition=2024",
+        "authored", 0, "same_granule", "logical official occurrence", id="repeated-edition"),
+    pytest.param("usc:us:99:10001(a);subsection=1;edition=2024;granule=USCODE-2024-title99-sec10001",
+        "authored", 10, "same_granule", None, id="repeated-labels-disjoint"),
+    pytest.param("usc:us:99:10001(a);subsection=1;granule=USCODE-2024-title99-ch1-sec10001-1",
+        "authored", 0, "numbered_granule", None, id="repeated-distinct-granule"),
+    pytest.param("usc:us:99:10001(a);subsection=1;edition=2023",
+        "authored", 0, "different_package", None, id="repeated-distinct-year"),
+    pytest.param("usc:us:99:10001(a);subsection=1;granule=historical;edition=authored",
+        "authored", 0, "same_granule", None, id="repeated-opaque-qualifiers"),
+    pytest.param("usc:us:99:10001(a);subsection=1;edition=2024;granule=USCODE-2024-title99-sec10001",
+        "authored", 0, None, None, id="repeated-unbound-qualifiers"),
+    pytest.param("usc:us:99:10002", "authored", 0, "same_granule",
+        "GovInfo granule section differs", id="reacquired-wrong-provision"),
+    pytest.param("usc:us:99:10001–10002", "authored", 0, "same_granule",
+        "GovInfo granule section differs", id="section-is-not-range"),
+    pytest.param("usc:us:98:10001", "authored", 0, "same_granule",
+        "GovInfo package title differs", id="wrong-title"),
+    pytest.param("usc:ca:99:10001", "authored", 0, "same_granule",
+        "GovInfo package jurisdiction differs", id="wrong-jurisdiction"),
+    pytest.param("usc:us:99:10001", "2023", 0, "same_granule",
+        "GovInfo package edition differs", id="wrong-source-year"),
+    pytest.param("usc:us:99:10001;edition=2023", "authored", 0, "same_granule",
+        "GovInfo package edition differs", id="wrong-provision-year"),
+    pytest.param("usc:us:99:10001;granule=USCODE-2024-title99-sec10001-1", "authored", 0, "same_granule",
+        "GovInfo granule identifier differs", id="conflicting-explicit-granule"),
+    pytest.param("usc:us:99:10001", "2024", 0, "conflicting_package",
+        "GovInfo granule package differs", id="conflicting-package"),
+    pytest.param("usc:us:99:10001(a);subsection=2", "authored", 10, "same_granule",
+        None, id="distinct-subsection"),
+    pytest.param("usc:us:099:010001(a)(1);edition=2024;granule=USCODE-2024-title99-ch1-sec10001-1",
+        "2024", 0, "numbered_granule", None, id="numbered-granule-with-subsection"),
+    pytest.param("usc:us:99:10001-1(A)", "2024", 0, "numbered_granule",
+        None, id="literal-dashed-section"),
+    pytest.param("usc:us:99:010001", "2024", 0, "padded_section",
+        None, id="literal-leading-zero-section"),
+    pytest.param("usc:us:99:10002", "authored", 0, "opaque",
+        None, id="opaque-historical-release"),
+    pytest.param("usc:us:99:10001;granule=historical", "authored", 10, "same_granule",
+        None, id="opaque-granule-label"),
     pytest.param("usc:us:99:10001(a);subsection=1", "authored", 10, "same_granule",
         None, id="reacquired-distinct-paragraphs"),
     pytest.param("usc:us:99:10001(a);subsection=1", "authored", 0, "different_package",
@@ -1076,6 +1118,14 @@ def test_official_review_keeps_distinct_logical_occurrences_across_repackaging(
             package = f"USCODE-{year}-title99"
             digest = "0" * 64 if index and acquisition == "wrong_digest" else raw_sha
             release = f"govinfo:{package};granule={package}-sec10001;raw-sha256={digest}"
+            if index and acquisition == "conflicting_package":
+                release = release.replace("title99-sec", "title98-sec")
+            elif index and acquisition == "numbered_granule":
+                release = release.replace("-sec10001;", "-ch1-sec10001-1;")
+            elif index and acquisition == "padded_section":
+                release = release.replace("-sec10001;", "-sec010001;")
+            elif index and acquisition == "opaque":
+                release = "govinfo:historical-comparison"
         version = corpus_source.build_source_version(
             source_id=f"fixture:review-transport:{index}", release_id=release,
             edition=edition, provision_id=provision, raw_bytes=raw, expected_raw_sha256=raw_sha,

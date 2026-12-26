@@ -731,25 +731,14 @@ def test_reviewed_v3_distinct_legal_identities_and_nonoverlapping_uses_survive(s
     assert original['occurrence']['span_text'] == alternate['occurrence']['span_text']
 
 
-@pytest.mark.parametrize("case_variant,error", [
-    ("duplicate", "logical source occurrence"),
-    ("overlap", "overlapping logical source"),
-    ("disjoint", None),
-    ("other-granule", None),
-    ("other-edition", None),
-])
-def test_reviewed_v3_govinfo_transport_hash_does_not_rename_legal_release(
-        sibling, mixed_case, case_variant, error):
-    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+def _reacquired_permission_sources(case, case_variant, *, qualifier=None):
     from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
-    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
     from ipfs_datasets_py.logic.autoformal import legal_official_document_views as views
     from tests.unit.logic.autoformal.test_legal_parent_source_alignment import document
 
-    case = mixed_case
     original, alternate = fixture.reviewed_repeated_permission_source_v2(case, "duplicate_repackage")
     text = original["occurrence"]["span_text"]
-    section = 999991
+    section = 7213 if case_variant == "wrong-provision" or qualifier else 999991
     body = text + "</p><p>" + text if case_variant == "disjoint" else text
     first = document(section, body)
     second = document(section, body, edition=2025 if case_variant == "other-edition" else 2024)
@@ -769,6 +758,20 @@ def test_reviewed_v3_govinfo_transport_hash_does_not_rename_legal_release(
     for unit, acquired_raw, view in ((original, first["raw_bytes"], first["view_report"]),
                                      (alternate, raw, checked)):
         version, extracted = alignment._comparison_source_version(acquired_raw, view["descriptor"], view)
+        if unit is alternate and (case_variant == "wrong-provision" or qualifier):
+            assert version["provision_id"] == "usc:us:10:7213"
+            assert ";granule=USCODE-2024-title10-sec7213;" in version["release_id"]
+            provision = "usc:us:10:7214"
+            if qualifier:
+                value = {"granule": descriptor["granule_id"], "edition": version["edition"]}[qualifier]
+                provision = version["provision_id"] + f";{qualifier}={value}"
+            version = sources.build_source_version(
+                source_id=version["source_id"], release_id=version["release_id"],
+                edition=version["edition"], provision_id=provision,
+                raw_bytes=acquired_raw, expected_raw_sha256=version["raw_artifact"]["sha256"],
+                extracted_text=extracted, expected_extracted_sha256=version["extracted_view"]["sha256"],
+                extraction_profile=views.PARSER_PROFILE, normalization_profile=views.NORMALIZATION_PROFILE,
+                media_type="text/html")
         start = (extracted.rindex(text) if unit is alternate and case_variant == "disjoint"
                  else extracted.index(text))
         end = start + len(text)
@@ -787,6 +790,34 @@ def test_reviewed_v3_govinfo_transport_hash_does_not_rename_legal_release(
     assert original["source_version"]["release_id"] != alternate["source_version"]["release_id"]
     assert original["source_version"]["record_cid"] != alternate["source_version"]["record_cid"]
     assert original["source_version"]["extracted_view"] == alternate["source_version"]["extracted_view"]
+    return original, alternate
+
+
+@pytest.mark.parametrize("case_variant,error", [
+    ("duplicate", "logical source occurrence"),
+    ("wrong-provision", "GovInfo granule section differs"),
+    ("repeated-granule", "logical source occurrence"),
+    ("repeated-edition", "logical source occurrence"),
+    ("overlap", "overlapping logical source"),
+    ("disjoint", None),
+    ("other-granule", None),
+    ("other-edition", None),
+])
+def test_reviewed_v3_govinfo_transport_hash_does_not_rename_legal_release(
+        sibling, mixed_case, case_variant, error):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
+
+    case = mixed_case
+    qualifier = case_variant.removeprefix("repeated-") if case_variant.startswith("repeated-") else None
+    original, alternate = _reacquired_permission_sources(case, case_variant, qualifier=qualifier)
+    if case_variant == "wrong-provision" or qualifier:
+        # Repackaging one fictional §7213 passage cannot supply a second use.
+        assert original["occurrence"]["start_utf8"] == alternate["occurrence"]["start_utf8"]
+        assert original["occurrence"]["end_utf8"] == alternate["occurrence"]["end_utf8"]
+        with pytest.raises(ValueError, match=error):
+            prepare(sibling, case)
+        return
 
     def replay():
         case["preparation"] = prepare(sibling, case)

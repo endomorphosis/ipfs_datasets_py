@@ -821,7 +821,7 @@ def reviewed_public_admission_inputs(helper, admission, case):
     return dict(zip(("preparation", "registry", "policy", "reviews"), args), **kwargs)
 
 
-def reviewed_public_consumer_case():
+def reviewed_public_consumer_case(*, permitted_uses=None):
     """Reuse the admission owner's fictional source+AST+signature fixture."""
     import importlib.util
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
@@ -830,7 +830,7 @@ def reviewed_public_consumer_case():
     assert spec is not None and spec.loader is not None
     helper = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(helper)
-    case = helper.reviewed_norm_fixture_v2(admission)
+    case = helper.reviewed_norm_fixture_v2(admission, permitted_uses=permitted_uses)
     rows = [{"id": "reviewed:" + unit["unit_id"], "unit_id": unit["unit_id"],
              "source_text": unit["source_text"], "canonical_ir": deepcopy(unit["canonical_ir"])}
             for unit in case["preparation"]["units"]]
@@ -2297,16 +2297,218 @@ def test_direct_official_training_blocks_overlapping_heldout_source_alias(
                    and item["sample_id"] == heldout_id for item in blocked.value.receipt["blockers"])
 
 
+def _assert_reviewed_alias_overlap(rows, options, target, alias, other_split, *, disjoint_tail=False, version="v3"):
+    """Keep every signed row fixed while checking a cross-partition excerpt."""
+    from dataclasses import replace
+
+    if version == "v2":
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+        validate = owner.validate_reviewed_source_span_consumer_binding_v2
+        dispatch = owner.consume_reviewed_source_span_binding_v2
+    else:
+        assert version == "v3"
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+        validate = owner.validate_reviewed_source_span_consumer_binding_v3
+        dispatch = owner.consume_reviewed_source_span_binding_v3
+
+    original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+    replay = options["admission_inputs"]["preparation_inputs"]
+    units = {unit["unit_id"]: unit for unit in replay["declaration"]["units"]}
+    examples = []
+    for row in rows:
+        unit = units[row["unit_id"]]
+        occurrence = unit["occurrence"]
+        examples.append(splits.LegalIRSplitExample.from_sample({
+            "sample_id": row["id"], "text": row["source_text"],
+            "source_document_id": unit["source_version"]["record_cid"],
+            "start": occurrence["start_char"], "end": occurrence["end_char"],
+        }))
+    selected = target["source_version"]["record_cid"]
+    assert selected != alias
+    occurrence = target["occurrence"]
+    start, end = occurrence["start_char"], occurrence["end_char"]
+    stop = start + (end - start) // 3
+    view = replay["source_inputs"][target["unit_id"]]["extracted_text"]
+    excerpt = view[start:stop]
+    assert start < stop < end and excerpt.strip()
+    assert view[start:end] == occurrence["span_text"]
+    assert all(row["source_text"] != excerpt for row in rows)
+    extra_id = "fixture:other-split-excerpt"
+
+    def with_excerpt(document, begin=start, finish=stop):
+        extra = splits.LegalIRSplitExample.from_sample({
+            "sample_id": extra_id, "text": view[begin:finish], "source_document_id": document,
+            "start": begin, "end": finish,
+        })
+        return replace(original, examples=(*examples, extra),
+                       assignments={**original.assignments, extra_id: other_split})
+
+    # The split policy already blocks this exact interval under one name.
+    direct = with_excerpt(selected).guard_result()
+    assert options["operation"] in direct.blocked_operations
+    assert {item.kind for item in direct.violations} == {"source_span"}
+
+    def check(manifest, *, overlap):
+        assert manifest.guard_result().passed
+        wire = manifest.to_dict()
+        offered = {**options, "split_manifest": wire, "expected_split_manifest_sha256": digest(wire)}
+        binding = prepare(rows, **offered)
+        receipt = binding.receipt()
+        replay = reviewed_validation_inputs(offered)
+        assert validate(binding, rows, **replay) == receipt
+        assert receipt["operation"] == options["operation"]
+        assert receipt["semantic_use_eligible"] and options["operation"] in receipt["permitted_uses"]
+        assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+        assert receipt["proof_authority"] is receipt["training_executed"] is False
+        calls = []
+
+        def consume():
+            dispatch(binding, rows, **replay, consumer=calls.append)
+
+        if not overlap:
+            assert receipt["status"] == "ready"
+            consume()
+            assert calls == [rows]
+            return
+        try:
+            consume()
+        except owner.SourceSpanConsumerBindingError as blocked:
+            assert "batch is blocked" in str(blocked) and blocked.receipt == receipt
+        else:
+            pytest.fail(f"Overlapping {version} {options['operation']} dispatched {len(calls)} callback(s)")
+        assert calls == []
+        assert receipt["status"] == "blocked" and receipt["blocked_row_count"] == len(rows)
+        assert receipt["blockers"] == [{"reason": "reviewed_component_protected_source_overlap",
+                                        "sample_id": extra_id, "split": other_split}]
+
+    if disjoint_tail:
+        assert view[end:].strip()
+        check(with_excerpt(alias, end, len(view)), overlap=False)
+    else:
+        check(with_excerpt("fixture:unrelated-document"), overlap=False)
+    check(with_excerpt(alias), overlap=True)
+
+
+@pytest.mark.parametrize(("operation", "other_split"), [
+    ("training", "validation"),
+    ("training", "holdout"),
+    ("hparam_selection", "holdout"),
+    ("hparam_selection", "train"),
+    ("heldout_evaluation", "train"),
+])
+def test_reviewed_v2_blocks_cross_split_source_alias_overlap(operation, other_split):
+    if operation == "heldout_evaluation":
+        _, _, case, rows, options = reviewed_public_heldout_case()
+        options["heldout_evaluation_purpose"] = owner.REVIEWED_HELDOUT_CONTEXT_PURPOSE
+    elif operation == "hparam_selection":
+        _, _, case, rows, options = reviewed_public_consumer_case(permitted_uses=[operation])
+        manifest = manifest_for(rows, "validation")
+        for exposure in options["exposure_records"]:
+            exposure["target_exposure"] = "declared_validation_scoring"
+        options.update(operation=operation, split_manifest=manifest, expected_split_manifest_sha256=digest(manifest),
+                       expected_exposure_sha256=digest(options["exposure_records"]))
+    else:
+        _, _, case, rows, options = reviewed_public_consumer_case()
+    target = case["declaration"]["units"][-1]
+    alias = target["source_version"]["source_id"]
+    _assert_reviewed_alias_overlap(rows, options, target, alias, other_split, version="v2")
+
+
+@pytest.mark.parametrize(("operation", "other_split"), [
+    ("training", "validation"),
+    ("hparam_selection", "holdout"),
+    ("hparam_selection", "train"),
+    ("heldout_evaluation", "train"),
+])
+def test_reviewed_v3_blocks_cross_split_source_alias_overlap(operation, other_split):
+    case = _mixed_source_with_disjoint_excerpt()
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation=operation, current=case)
+    if operation == "heldout_evaluation":
+        options["heldout_evaluation_purpose"] = owner.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE
+    assert set(options["split_manifest"]["assignments"].values()) == (
+        splits.LEGAL_IR_SPLIT_OPERATION_ALLOWED_SPLITS[operation])
+    units = case["declaration"]["units"]
+    target = units[-1]
+    alias = target["source_version"]["source_id"]
+    assert [unit for unit in units if unit["source_version"]["source_id"] == alias] == [target]
+    _assert_reviewed_alias_overlap(rows, options, target, alias, other_split, disjoint_tail=True)
+
+
+@pytest.mark.parametrize("variant", ["nonoverlapping_paragraphs_different_source_id", "usc_alias_disjoint"])
+def test_reviewed_v3_training_blocks_heldout_alias_overlap_within_signed_revision(variant):
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as helper
+
+    case = helper.mixed_base.__wrapped__(admission, None)
+    first, second = helper.fixture.reviewed_repeated_permission_source_v2(case, variant)
+    left, right = first["source_version"], second["source_version"]
+    assert left["record_cid"] != right["record_cid"]
+    assert all(left[key] == right[key] for key in ("release_id", "edition"))
+    assert first["document_revision"] == second["document_revision"]
+    assert left["extracted_view"]["sha256"] == right["extracted_view"]["sha256"]
+    assert first["occurrence"]["end_char"] < second["occurrence"]["start_char"]
+    if variant == "usc_alias_disjoint":
+        from ipfs_datasets_py.processors.legal_data.uscode_identity import logical_occurrence_provision_id
+
+        assert left["raw_artifact"]["sha256"] != right["raw_artifact"]["sha256"]
+        assert left["provision_id"] != right["provision_id"]
+        assert logical_occurrence_provision_id(left["provision_id"]) == (
+            logical_occurrence_provision_id(right["provision_id"]))
+    else:
+        assert left["source_id"] != right["source_id"] and left["provision_id"] == right["provision_id"]
+        assert left["raw_artifact"]["sha256"] == right["raw_artifact"]["sha256"]
+        assert case["source_inputs"][first["unit_id"]] == case["source_inputs"][second["unit_id"]]
+    case["preparation"] = helper.prepare(admission, case)
+    helper.refresh_signed_reviews(case, admission)
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=case)
+    _assert_reviewed_alias_overlap(rows, options, first, right["record_cid"], splits.HOLDOUT_SPLIT)
+
+
+@pytest.mark.parametrize("alias", ["granule", "edition", "same-bytes"])
+def test_reviewed_v3_training_blocks_heldout_alias_of_shared_source(alias):
+    from ipfs_datasets_py.logic.autoformal import corpus_source, legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as helper
+
+    case = helper.mixed_base.__wrapped__(admission, None)
+    if alias == "same-bytes":
+        first, second = helper.fixture.reviewed_repeated_permission_source_v2(
+            case, "nonoverlapping_paragraphs_different_source_id")
+        source = second["source_version"]
+        data = case["source_inputs"][second["unit_id"]]
+        pins = dict(expected_raw_sha256=source["raw_artifact"]["sha256"],
+                    expected_extracted_sha256=source["extracted_view"]["sha256"])
+        version = corpus_source.build_source_version(
+            source_id=source["source_id"], release_id=source["release_id"], edition=source["edition"],
+            provision_id="fixture:separate-provision", extraction_profile="identity/v1",
+            normalization_profile="identity/v1", media_type="text/plain", **data, **pins)
+        occurrence = corpus_source.build_source_occurrence(version, extracted_text=data["extracted_text"], **pins,
+            **{key: second["occurrence"][key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
+        second.update(source_version=version, occurrence=occurrence)
+        for use in case["declaration"]["definition_uses"]:
+            if use["use_unit_id"] == second["unit_id"]:
+                use["use_occurrence_cid"] = occurrence["record_cid"]
+        assert first["source_version"]["source_id"] != version["source_id"]
+        assert first["source_version"]["raw_artifact"] == version["raw_artifact"]
+    else:
+        first, second = helper._reacquired_permission_sources(case, "disjoint", qualifier=alias)
+        assert first["source_version"]["raw_artifact"] != second["source_version"]["raw_artifact"]
+    left, right = first["source_version"], second["source_version"]
+    assert left["record_cid"] != right["record_cid"] and left["provision_id"] != right["provision_id"]
+    assert left["extracted_view"] == right["extracted_view"]
+    assert first["occurrence"]["end_char"] < second["occurrence"]["start_char"]
+    case["preparation"] = helper.prepare(admission, case)
+    helper.refresh_signed_reviews(case, admission)
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=case)
+    _assert_reviewed_alias_overlap(rows, options, first, right["record_cid"], splits.HOLDOUT_SPLIT)
+
+
 @pytest.fixture(scope="module")
 def direct_official_source_with_disjoint_excerpt():
     return _direct_official_source_with_disjoint_excerpt()
 
 
-def _direct_official_source_with_disjoint_excerpt(source_id=None):
-    from ipfs_datasets_py.logic.autoformal import (
-        corpus_source, corpus_source_bindings as bindings, legal_norm_interpretation_review_v1 as norm,
-        legal_reviewed_norm_admission_v3 as admission,
-    )
+def _mixed_source_with_disjoint_excerpt(source_id=None):
+    from ipfs_datasets_py.logic.autoformal import corpus_source, legal_reviewed_norm_admission_v3 as admission
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
 
     current = fixture.mixed_base.__wrapped__(admission, None)
@@ -2336,6 +2538,16 @@ def _direct_official_source_with_disjoint_excerpt(source_id=None):
     fixture.bind_reviewed_occurrences(current, source_bindings)
     current["preparation"] = fixture.prepare(admission, current)
     fixture.refresh_signed_reviews(current, admission)
+    return current
+
+
+def _direct_official_source_with_disjoint_excerpt(source_id=None):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_norm_interpretation_review_v1 as norm,
+    )
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    current = _mixed_source_with_disjoint_excerpt(source_id)
     inputs = fixture._build_official_bound_mixed_case(current)
     report = bindings.prepare_bound_norm_component_v2(**inputs)
     return current, {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),

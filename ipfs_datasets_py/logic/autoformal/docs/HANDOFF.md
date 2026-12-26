@@ -1,5 +1,26 @@
 # Current handoff
 
+### 2026-12-26 Source identity across reviewed splits and decoder comparisons
+
+Source review and V2/V3 admission now check a recognized GovInfo
+package against its granule and U.S. Code provision before comparing
+excerpts. Repeated edition and granule qualifiers no longer separate
+otherwise identical occurrences. The span consumer also checks the
+opposite partition for overlapping excerpts using both signed IDs
+and version CIDs. A protected overlap stops the callback.
+
+The saved decoder comparison checks the links between ranked input,
+payload, ordered records and tokenized source. Replaying six existing
+three-case panels through five reports yielded 16 incomplete outputs
+and two invalid outputs. No panel produced a complete prediction.
+There is no jointly complete denominator for comparing exact payloads.
+
+Local checks covered 2,178 distinct cases, including 726 V3 admission
+cases and 425 span consumer cases. The authored examples exercise
+eligibility and refusal. The two retained §7214 alternatives still
+have no selected interpretation. No new model run, compiler proof,
+statutory approval or training permission follows from these checks.
+
 ### Keep competing definitions attached to their evidence
 
 [Trace a definition through review](guides/uscode_source_coordinates.md#trace-a-definition-through-review) gives the 0.26 reader commands, proof archives and limits. Pin the release, original bytes and full ordered set of alternatives before splitting work. Reassemble responses by question and link, retain missing or conflicting returns and check the reconstructed text before scoring. Compare proof and clause lengths only for eligible translations. Keep proposed legal readings distinct from the simulated reviewer and cache states.

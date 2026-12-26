@@ -60,6 +60,16 @@ use the existing alignment and reviewed source-use contracts to establish
 identity across views. These requests remain pending source/context evidence
 and carry no meaning or admission decision.
 
+For a recognized GovInfo acquisition, the package, granule and raw
+digest must agree with each other and the selected input. Check numeric
+edition labels against the package year. A U.S. Code provision must
+also agree with the package jurisdiction, title and containing section.
+Keep the complete signed labels and raw bytes. The occurrence check
+ignores only a redundant matching edition or granule on a section or
+subsection. It retains the numbered granule, subdivision and edition
+when comparing revisions. Repackaging the same excerpt supplies no
+second normative use.
+
 For occurrence-specific draft routing, supply `source_occurrence_cid` on every
 `pending_interpretations` entry alongside `alternative_id` and
 `typed_expression_sha256`. Use the exact CID of an occurrence in the same
