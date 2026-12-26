@@ -1681,14 +1681,23 @@ def validate_retained_managed_modal_type_capture_v2(
         type_raw = _read_managed_modal_member(dir_fd, "type-checks.json", MAX_RECORD_BYTES, transport)
         observer = contracts.load_record_bytes(evidence["observer-report.json"],
             expected_sha256=receipt["evidence_files"]["observer-report.json"]["sha256"])
+        if replay_args:
+            probe_scope = "replay"
+            source_request_pin = state["source_request_sha256"]
+            receipt_pin = replay_inputs["expected_retained_receipt_sha256"]
+            packet_pin = replay_inputs["expected_retained_packet_sha256"]
+        else:
+            probe_scope = "capture"
+            source_request_pin = capture_provenance["planned_request_sha256"]
+            receipt_pin = capture_provenance["retained_receipt_sha256"]
+            packet_pin = capture_provenance["retained_packet_sha256"]
+        _need(evidence["probe-input.json"] == _managed_modal_probe_input(
+            planned_request, original_files, source_request_pin, receipt_pin, packet_pin),
+            f"managed {probe_scope} probe input differs from the original selected request")
+
         replay_result = {}
         if replay_args:
             stdout, stderr = evidence["stdout.txt"], evidence["stderr.txt"]
-            receipt_pin = replay_inputs["expected_retained_receipt_sha256"]
-            packet_pin = replay_inputs["expected_retained_packet_sha256"]
-            _need(evidence["probe-input.json"] == _managed_modal_probe_input(
-                planned_request, original_files, state["source_request_sha256"], receipt_pin, packet_pin),
-                "managed replay probe input differs from the original selected request")
             fresh = read_retained_source_bound_modal_type_capture_v2(
                 planned_request, original_files, stdout, stderr, observer_report_raw=evidence["observer-report.json"],
                 expected_observer_report_sha256=receipt["observer_report_sha256"],

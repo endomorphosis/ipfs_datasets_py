@@ -2360,3 +2360,41 @@ def test_retained_modal_kernel_replay_requires_fresh_bound_diagnostics(
     assert result["dispatch_qualified"] is result["execution_profile_qualified"] is False
     assert result["proof_receipt_issued"] is False and not any(result["authority"].values())
     assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize("selection", ["original", "other-request", "other-source", "other-receipt"])
+def test_managed_modal_capture_binds_reselected_probe_sidecar(physical_modal_managed_fixture, selection):
+    f = physical_modal_managed_fixture
+    args, expected = _managed_modal_terminal_replay_inputs(f)
+    read = elaboration_native.validate_retained_managed_modal_type_capture_v2
+
+    if selection == "original":
+        observed = read(*args, **expected)
+        assert observed["historical_lifecycle_consistency_checked"] is True
+        assert observed["live_admission_revalidated"] is False
+        return
+
+    path = f.output / "probe-input.json"
+    original = path.read_bytes()
+    probe = json.loads(original)
+    if selection == "other-request":
+        request = replace(f.case["request"], request_id="fixture:different-modal-request")
+        probe.update(request=request.to_dict(), request_sha256=request.digest)
+    elif selection == "other-source":
+        name = next(iter(probe["original_files"]))
+        probe["original_files"][name] += "\n-- another source snapshot"
+    else:
+        probe["retained_receipt_sha256"] = "0" * 64
+    raw = canonical(probe)
+    assert raw != original
+    path.write_bytes(raw)
+
+    receipt_path = f.output / "build-receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt["evidence_files"]["probe-input.json"] = {"bytes": len(raw), "sha256": sha(raw)}
+    receipt["probe_input_fits_release_cli"] = len(raw) <= contracts.MAX_RECORD_BYTES
+    sealed = canonical(seal(receipt))
+    receipt_path.write_bytes(sealed)
+    expected.update(expected_probe_input_sha256=sha(raw), expected_managed_receipt_sha256=sha(sealed))
+    with pytest.raises(ValueError, match="managed capture probe input differs from the original selected request"):
+        read(*args, **expected)
