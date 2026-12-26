@@ -196,6 +196,10 @@ class ToolRunLimits:
     between samples and counts shared pages in each process. Use cgroups for
     a kernel-enforced aggregate memory ceiling.
 
+    cpu_seconds is rounded up to a whole second. On POSIX a nested runner
+    keeps the tighter of that request and both inherited CPU limits.
+    None leaves the inherited CPU limits unchanged.
+
     max_file_bytes overrides the per-file RLIMIT_FSIZE cap when file-size
     enforcement is enabled. None preserves the max_workspace_bytes fallback;
     an explicit cap does not change the private workspace aggregate bound.
@@ -400,13 +404,28 @@ def _bounded_file_size_limit(limits: ToolRunLimits) -> int:
     return min((requested, *(value for value in inherited if value != resource.RLIM_INFINITY)))
 
 
+def _requested_cpu_limit(limits: ToolRunLimits) -> int | None:
+    return None if limits.cpu_seconds is None else max(1, math.ceil(limits.cpu_seconds))
+
+
+def _bounded_cpu_limit(limits: ToolRunLimits) -> int | None:
+    requested = _requested_cpu_limit(limits)
+    if requested is None or os.name != "posix":
+        return requested
+    import resource
+
+    inherited = resource.getrlimit(resource.RLIMIT_CPU)
+    return min((requested, *(value for value in inherited if value != resource.RLIM_INFINITY)))
+
+
 def _tool_resource_limit_envelope(limits: ToolRunLimits, *,
-        file_size_limit: int | None = None) -> tuple[tuple[str, int | float | bool | None], ...]:
-    """The existing native-limit arithmetic, reported without changing it."""
+        file_size_limit: int | None = None, cpu_limit: int | None = None) -> tuple[tuple[str, int | float | bool | None], ...]:
+    """Use configured limits for admission and the captured bounds for dispatch."""
+    cpu = _requested_cpu_limit(limits) if cpu_limit is None else cpu_limit
     return (("wall_seconds", limits.timeout_seconds),
         ("cpu_seconds_configured", limits.cpu_seconds),
-        ("cpu_soft_seconds", None if limits.cpu_seconds is None else max(1, int(math.ceil(limits.cpu_seconds)))),
-        ("cpu_hard_seconds", None if limits.cpu_seconds is None else max(1, int(math.ceil(limits.cpu_seconds)))),
+        ("cpu_soft_seconds", cpu),
+        ("cpu_hard_seconds", cpu),
         ("rlimit_cpu_enabled", os.name == "posix" and limits.cpu_seconds is not None),
         ("virtual_memory_bytes", limits.memory_bytes), ("rlimit_as_enabled", os.name == "posix" and limits.memory_bytes is not None),
         ("resident_memory_bytes", limits.resident_memory_bytes),
@@ -676,7 +695,8 @@ def _is_cancelled(cancellation: Any | None) -> bool:
     return bool(getattr(cancellation, "cancelled", False))
 
 
-def _resource_preexec(limits: ToolRunLimits, *, file_size_limit: int | None = None) -> Callable[[], None] | None:
+def _resource_preexec(limits: ToolRunLimits, *, file_size_limit: int | None = None,
+        cpu_limit: int | None = None) -> Callable[[], None] | None:
     if os.name != "posix":
         return None
 
@@ -688,8 +708,8 @@ def _resource_preexec(limits: ToolRunLimits, *, file_size_limit: int | None = No
             file_limit = _bounded_file_size_limit(limits) if file_size_limit is None else file_size_limit
             resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
         if limits.cpu_seconds is not None:
-            cpu_limit = max(1, int(math.ceil(limits.cpu_seconds)))
-            resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
+            seconds = _bounded_cpu_limit(limits) if cpu_limit is None else cpu_limit
+            resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
         if limits.memory_bytes is not None:
             resource.setrlimit(
                 resource.RLIMIT_AS, (limits.memory_bytes, limits.memory_bytes)
@@ -711,7 +731,7 @@ def _linux_prlimit_path() -> str:
 
 
 def _linux_resource_argv(argv: Sequence[str], limits: ToolRunLimits, *,
-        file_size_limit: int | None = None) -> list[str]:
+        file_size_limit: int | None = None, cpu_limit: int | None = None) -> list[str]:
     """Apply limits in a native exec helper, avoiding Python after threaded fork.
 
     The helper sets the same soft/hard limits as the legacy preexec callback and
@@ -723,8 +743,8 @@ def _linux_resource_argv(argv: Sequence[str], limits: ToolRunLimits, *,
         file_limit = _bounded_file_size_limit(limits) if file_size_limit is None else file_size_limit
         command.append(f"--fsize={file_limit}:{file_limit}")
     if limits.cpu_seconds is not None:
-        cpu_limit = max(1, int(math.ceil(limits.cpu_seconds)))
-        command.append(f"--cpu={cpu_limit}:{cpu_limit}")
+        seconds = _bounded_cpu_limit(limits) if cpu_limit is None else cpu_limit
+        command.append(f"--cpu={seconds}:{seconds}")
     if limits.memory_bytes is not None:
         command.append(f"--as={limits.memory_bytes}:{limits.memory_bytes}")
     return [*command, "--", *argv]
@@ -1454,15 +1474,18 @@ class SubprocessExecutor:
             creation_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         argv = list(invocation.argv)
         preexec = None
+        # The launch and its reported envelope must use the same inherited bounds.
+        cpu_limit = _bounded_cpu_limit(invocation.limits)
         file_size_limit = (_bounded_file_size_limit(invocation.limits)
             if os.name == "posix" and invocation.limits.enforce_file_size_limit else None)
         if sys.platform.startswith("linux"):
             try:
-                argv = _linux_resource_argv(argv, invocation.limits, file_size_limit=file_size_limit)
+                argv = _linux_resource_argv(argv, invocation.limits,
+                    file_size_limit=file_size_limit, cpu_limit=cpu_limit)
             except ToolProcessError as error:
                 return RawProcessResult(returncode=None, elapsed_seconds=self._clock() - started, error=str(error))
         else:  # Legacy non-Linux path; concurrent bounded launch is qualified on Linux.
-            preexec = _resource_preexec(invocation.limits, file_size_limit=file_size_limit)
+            preexec = _resource_preexec(invocation.limits, file_size_limit=file_size_limit, cpu_limit=cpu_limit)
         process = None
         descendants = None
         workers = []
@@ -1484,7 +1507,7 @@ class SubprocessExecutor:
                     error="operation stopped before process start",
                 )
             effective_resource_limits = _tool_resource_limit_envelope(
-                invocation.limits, file_size_limit=file_size_limit)
+                invocation.limits, file_size_limit=file_size_limit, cpu_limit=cpu_limit)
             # No-input launches need a read-only EOF source. CPython DEVNULL
             # opens O_RDWR, which exceeds strict read-only external I/O scopes.
             # Keep the original Popen and close the parent's handle immediately.

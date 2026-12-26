@@ -1,5 +1,31 @@
 # Current handoff
 
+## Replaying the U.S. Code class fixtures in a bounded job
+
+When a nested Lake build fails before Lean starts, check the launch
+diagnostic and the recorded CPU limits. The saved class evaluation requested
+2,400 seconds inside a job limited to 180. Linux refused to raise that
+limit. The same six installed Lean cases passed after the runner applied 180
+seconds to the child and kept the original request in the record. Keep the
+parent reservation in place.
+
+The focused comparison had ten failures among fifteen cases. Six exposed CPU
+handling. Four also failed on the unchanged parent because the job's 8 MiB
+file limit was lower than the requested size. Two file-limit unit tests now
+isolate the unbounded-parent assumption. Real inherited hard, soft and zero
+limits still have separate tests. All fifteen passed.
+
+The wider local check covered 1,201 distinct cases, including the focused
+selection and the six Lean cases above. The three disjoint groups were 283
+process and admission cases, 838 U.S. Code round-trip cases and 80 Lake
+probe and law-package cases. These used the repository pytest configuration
+with isolated imports, empty addopts, no conftest and no external plugin
+autoload. Retain temporary paths through pytest teardown for the
+directory-scan tests and put the installed Lake toolchain on the probe's
+path. Earlier runs recorded three teardown errors and one missing-tool
+failure. No legal review or model training followed from these fixture
+results.
+
 ## Constitution evidence, voting and reconstruction in IPFSLogic 0.34
 
 Use [the conditional model guide](guides/uscode_source_coordinates.md#check-conditional-constitution-models)

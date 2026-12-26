@@ -20,6 +20,24 @@ def test_file_limit_rejects_invalid_values(invalid):
         module.ToolRunLimits(max_file_bytes=invalid)
 
 
+@pytest.fixture
+def unbounded_parent_file_limit(monkeypatch):
+    # These two unit cases isolate the requested cap. The native cases below
+    # also launch under real hard, soft and zero inherited file limits.
+    if os.name == "posix":
+        import resource
+
+        original = resource.getrlimit
+
+        def file_ceiling(kind):
+            if kind == resource.RLIMIT_FSIZE:
+                return resource.RLIM_INFINITY, resource.RLIM_INFINITY
+            return original(kind)
+
+        monkeypatch.setattr(resource, "getrlimit", file_ceiling)
+
+
+@pytest.mark.usefixtures("unbounded_parent_file_limit")
 @pytest.mark.parametrize("file_bytes", [None, 1, 4 * 1024**3])
 def test_posix_limit_callback_uses_explicit_file_cap_or_workspace_fallback(monkeypatch, file_bytes):
     resource = pytest.importorskip("resource")
@@ -34,6 +52,7 @@ def test_posix_limit_callback_uses_explicit_file_cap_or_workspace_fallback(monke
     assert (resource.RLIMIT_FSIZE, (expected, expected)) in observed
 
 
+@pytest.mark.usefixtures("unbounded_parent_file_limit")
 @pytest.mark.parametrize("file_bytes", [None, 1, 4 * 1024**3])
 def test_linux_limit_argv_uses_explicit_file_cap_or_workspace_fallback(monkeypatch, file_bytes):
     monkeypatch.setattr(module, "_linux_prlimit_path", lambda: "/trusted/prlimit")

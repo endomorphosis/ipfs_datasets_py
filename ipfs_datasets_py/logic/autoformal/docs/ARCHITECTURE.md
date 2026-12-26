@@ -1,5 +1,26 @@
 # Architecture and owner map
 
+## CPU limits on nested Lean builds
+
+The [bounded tool runner](../../backends/process.py) can itself run inside
+a resource-limited validation job. A child that asks for a larger CPU
+limit can fail in `prlimit` before Lake starts. It can also raise the
+inherited soft limit when the hard limit allows it.
+
+For a configured CPU limit, the POSIX runner rounds the request up to whole
+seconds and takes the minimum of that value and each finite inherited
+`RLIMIT_CPU` bound. Zero remains a bound. The runner takes one sample per
+dispatch and uses it for both the launch and the execution record. The Linux
+argument vector and the POSIX callback set the same soft and hard values.
+An unset request leaves the inherited pair untouched.
+
+Compare `cpu_seconds_configured` with `cpu_soft_seconds` and
+`cpu_hard_seconds` in the execution record to distinguish the request
+from the applied ceiling. The scheduler still admits the original request.
+A caller requiring an exact resource profile can still refuse a tighter
+execution record. CPU time is per process. The enclosing wall deadline,
+workspace limit and child-process admission continue to apply independently.
+
 ## Stable premises in retained build replay
 
 The reviewed preservation reader compares the same canonical subset
