@@ -71,9 +71,12 @@ stores. Either way the worker and coordinator must agree on both.
 For current reuse the authority configuration in the proved result must
 match the digest of the selected context. Validate and compare a single
 snapshot of the dependency revisions. The coverage projection uses
-`bound-v2-coherent-coverage/v8`. A retained receipt can still be opened
+`bound-v2-coherent-coverage/v9`. A retained receipt can still be opened
 under its original identity. A missing or different configuration earns
-no current coverage, including after migration.
+no current coverage, including after migration. Explicitly fictional
+Lean evidence requires fixture provenance throughout the artifact. Older
+aggregate rows remain available for audit and must be regenerated from a
+retained proof record to qualify for current lookup.
 
 The [unified proof store](../../common/duckdb_proof_store.py) checks
 the formal scope both when storing and when reading a positive legal
@@ -832,7 +835,7 @@ receipt determines the actual executable and compiler version.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v7 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v8` and a result authority configuration digest matching the exact proof context. See [current acceptance rules](HANDOFF.md#one-lean-version-observation-per-proof) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v9` and a result authority configuration digest matching the exact proof context. See [current acceptance rules](HANDOFF.md#keep-fictional-lean-evidence-in-fixture-scope) and [the earlier v3 qualification](HANDOFF.md#evidence610--current-lean-verifier-profile).
 
 The Lean request reader passes translation fields to
 `KernelTranslationBinding` with their original JSON types. When supplied,
