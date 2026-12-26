@@ -1,5 +1,16 @@
 # Current handoff
 
+## Constitution evidence, voting and reconstruction in IPFSLogic 0.34
+
+Use [the conditional model guide](guides/uscode_source_coordinates.md#check-conditional-constitution-models)
+for the six topic modules and the piece reader. Keep the paragraph,
+interval, complete ordered rule list, chosen ordinal, matter, time and
+review version together. Test different denominators and conflicting
+observations before trusting a positive result. The measured V6
+development count remains zero exact bilateral reconstructions.
+Preserve the grammar, omission and addition counts with that result.
+These checks supply no legal approval.
+
 ## Replaying reviewed preservation builds
 
 When inspecting a saved V3–V7 build, keep its reviewed inputs fixed

@@ -1,5 +1,200 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check conditional Constitution models
+
+IPFSLogic 0.34 connects six sets of questions to the Constitution
+register. It also adds a piece lexicon, a reconstruction score and a
+reader for complete predictions. The package has 393 library modules,
+including 4,284 named theorems. Its 8,819 public checks retain all
+8,429 earlier queries in order. The 2,062 fixture queries are separate.
+
+Start with the [National Archives transcription](https://www.archives.gov/founding-docs/constitution-transcript)
+and the [Bill of Rights](https://www.archives.gov/founding-docs/bill-of-rights-transcript)
+for the source wording. To reproduce the software questions, use the
+edition, paragraph digest, local UTF-8 byte range and one-based rule
+ordinal from the Lean register. Preserve annotations and every competing
+proposal. All thresholds, classification rules and interpretations
+described below are choices of the specified models. A source match
+does not establish that a choice is legally correct or operative.
+
+Across 139 paragraphs and 251 selected intervals the register contains
+410 proposed rules. In a static review of the Constitution modules,
+40 had a direct link to a topic-specific question, including 14 in this
+release. Another four had component checks, 11 had conditional matches
+to whole lists, 40 had a parallel reading of the same paragraph and 31
+had a related reference. That leaves 284 for which the review found no
+specialized path. These categories count each proposal once using the
+closest association found. Even a direct link can concern only one gate.
+The register supplies no denominator for all possible legal claims.
+
+### What the six constitutional examples establish
+
+The six modules under `IPFSLogic.Constitution` examine 14 proposed
+readings across 11 intervals in eight paragraphs. In each module,
+`coordinates` locates the source in the register. Given a successful
+`Transcription.read`, `attached` connects the joined row to the paragraph
+and its reconstructed bytes. Under the same assumption, `review_required`
+equates selection of an item with membership in the supplied review list.
+Multiple proposals can share an interval. Review of one item cannot
+substitute for review of another.
+
+The 119 fixture theorems include fictional records. The caller supplies
+identities, completeness claims and any links between records and facts.
+To draw a conclusion under a reviewed reading, the caller must also supply
+the reviewed item, an interpretation, the applicable time, effectiveness
+and bearer. The proofs leave the legal interpretation and the accuracy of
+the reports open. A modeled prohibition concerns ideal alternatives and
+does not establish what anyone did.
+
+#### Chamber votes and impeachment
+
+**Article I §5, paragraphs 1–3.** `ChamberVote` counts distinct
+identifiers for one house, instant, question and target. On coherent
+rolls, `quorum_iff` requires more than half the membership to be present,
+`roll_call_iff` requires requests from at least one fifth of those
+present, and `expulsion_iff` requires concurrence from at least two thirds
+of a separately supplied, nonempty roll of members. Each concurring member
+must be present and on that roll. In the `same_concurrences` fixture, two
+votes meet the threshold on a roll of three and fall short on a roll of
+five. A missing denominator yields no report and leaves the expulsion
+condition unknown. With a supported positive observation and the
+corresponding `Reading`, `business_status`, `journal_duty` and
+`expulsion_power` yield distinct conclusions. Neither a duty nor a power
+establishes performance.
+
+**Article I §3, paragraph 6.** `Impeachment.protocol_iff` requires
+concurrence from at least two thirds of senators present, pledge coverage
+and a conditional chair check. Abstentions stay in the denominator.
+Duplicate identifiers within a roll invalidate that measurement. Each
+senator present must appear on at least one of the oath or affirmation
+lists. Both are allowed. For a reported presidential trial,
+`chief_required` recovers the specified Chief Justice as presider from a
+successful protocol. An explicit `.other` classification satisfies the
+chair condition alone. `independent_finding` shows that changing the
+reported verdict leaves the protocol unchanged. `measured_minimum` needs a
+reviewed reading, a positive conviction trigger and a known, calibrated
+tally.
+
+#### Evidence and warrants
+
+**Article III §3, paragraph 1, second sentence.** In
+`TreasonEvidence.report_exact`, a positive report requires either two
+distinct witness identifiers for the same overt act, proceeding and
+accused, or the accused’s own reported confession in open court in that
+matter. Replaying one witness or combining different acts cannot supply
+the pair. A failed search leaves the report unknown. Under the reviewed
+interpretation, `reviewed_requirement` takes conviction as a premise and
+derives the evidence requirement. No verdict follows from the file.
+Recovering a positive file report from that requirement via `recover`
+needs separate completeness assumptions for both routes.
+
+**Amendment IV, warrant clause.** `WarrantBasis.simultaneous` combines
+three necessary conditions for a claim of conforming issuance. One request
+must have probable cause, support by oath or affirmation, and particular
+descriptions of the place and selected targets. Mixed requests require
+both groups. Under `restriction_iff`, the fourth proposal’s premise needs
+a contrary observation. A negative oath report with affirmation still open
+cannot by itself trigger the bar. `reviewed_bar` requires calibrated facts
+and review of the issuer restriction itself. The checks neither establish
+issuance nor decide when a search requires a warrant.
+
+#### Suspension and Treasury draws
+
+**Article I §9, paragraph 2.** `SuspensionGuard` tracks support and
+refutation separately for one proposed suspension of the privilege of the
+writ of habeas corpus. Supporting the exception requires a report of
+rebellion or invasion plus a report that public safety may require
+suspension. In the absence of conflict, denying both emergencies or
+denying that safety condition activates the proposed bar. Silence leaves
+it undecided. Under `contested`, opposing reports even on an unused
+alternative withhold a decision. `replay` relates each settled result to a
+checked proof of the corresponding sign of the premise. `defeasible`
+equates both cautious and possible trigger queries with activation.
+Inactivity confers no permission. The bearer remains a placeholder.
+
+**Article I §9, paragraph 7.** `TreasuryDraw.triggered` requires an
+explicit report that no appropriation applies to this draw, with no
+matching positive evidence. Rejecting one citation leaves other
+possibilities open. A supported alternative defeats exclusion without
+validating the requested citation. `flagged_iff` additionally requires a
+complete positive payment report. The separate publication duty sets no
+schedule. For one hypothetical book, `Hypothetical.exact_split` shows that
+a successful run splits the opening balance into total debits and
+remaining units. `Hypothetical.no_replay` prevents reuse of a posted
+serial along that history. Copies of an earlier book fall outside this
+check.
+
+### How to read the piece scores
+
+The two piece modules have 34 fixture theorems. `PieceLexicon.read` checks
+a 512-entry dictionary of distinct spellings. The first 256 entries
+represent single bytes in order. The rest contain 2–16 ASCII letters each.
+`restored` gives byte-identical serialization after a successful read.
+`canonical_iff` requires the reference spelling chosen by the encoder to
+expand to the original bytes. On equal token counts the code prefers the
+longer immediate piece. The proof makes no claim of optimal segmentation.
+Check the dictionary digest and training split independently.
+
+`PieceCredit.decode_iff` allows at most 512 positions including the
+terminal ID 512. A short stream must terminate. An interior or repeated
+terminal fails decoding. An otherwise valid full-length stream without a
+terminal keeps its bytes and earns zero exact credit.
+`alternate_expansion` shows how different terminated token sequences can
+match the same bytes and differ in token credit. The alias fixture uses a
+synthetic binary dictionary outside the stricter lexicon format.
+`cycle_iff` requires both legs to terminate and match their respective
+reference IDs.
+
+`Tools/InspectPieceCycle.lean` reconstructs both targets from 139
+paragraphs, 251 ordered intervals and 410 proposed rules. Use
+`--references bank.bin references.tsv` to inspect them. With
+`(words|wire) N bank.bin panel.bin result.tsv`, the first argument names
+the starting side and `N` selects one to three checkpoints. The output
+distinguishes token and byte scores for each leg and the pair. Use a new
+output path. The `--refusals` mode takes the bank and 21 ordered fixtures
+and checks each rejection reason. Keep the original streams and generation
+records. The inspector scores the supplied pair and cannot verify that the
+return leg consumed the first output.
+
+### Reproduce the model comparison
+
+The [V6 proof and evaluation record](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/0fe47b805f7ff1449223cfafda193fe6776f01aa/experiments/20261226-ipfs-uscode-constitution-piece-reconstruction-v6)
+and [paired GPU checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/6cf07215e233cb7674e12a807b0ceeae96422c7a/experiments/20261226-ipfs-uscode-packed-constitution-pieces-gb10-v6)
+use the same fit-only vocabulary and the same 206 training and 45
+development intervals. Check the dataset and model indexes against
+`d2bd03c75ca118112f8a562b58d50e7dc093736476d2c2e3a08e45d7713e2637`
+and `680cac0f006daa56d7b035617c6ca8d07f735702eb45ea82176f67a1ead24b09`
+respectively. Verify the model ZIP against
+`cfaea3793a98c9ab3494fc58a1fa5ad77f481b139beb1ea0b28a3d528fd077a8`
+before checking its member list and contents.
+
+The experiment used 166,568 parameters. It compared support for
+source copying and reinforcement from proof results across three seeds.
+Two snapshots per training run and six final copy-disabled interventions
+give 30 configurations. In each direction, feed the original output
+into the inverse without repairing it. Count a round trip only after
+checking each intermediate and the final output, including the stop.
+The 15,060 rows count both directions and repeated configurations.
+Each source-side prediction appears wherever its input recurs.
+The earlier runs used the same new declarations over 0.32 imports.
+The 0.34 replays check all 20 prediction batches, dictionary references,
+a calibration batch and 21 refusals using the packaged reader.
+
+None of the 12 final trained configurations produced an exact pair
+in both directions on any of the 45 previously examined development
+intervals. Relative to the earlier V4 model, the number of grammatically
+valid outputs increased from 22 to 71 in 540 dependent observations.
+Missing line positions fell from 249 to 220 and extra lines rose from
+141 to 169. Keep these counts alongside edit distance so a shorter
+incomplete reading cannot win simply for being shorter. Exact byte
+transport, a proof of a conditional rule and legal review are separate.
+
+The U.S. Code comparison continues to use
+[ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9).
+The modality report for 37,323 comparisons has SHA-256
+`b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`.
+Keep that statutory count separate from the Constitution register.
+
 ## Check passage matches in both directions
 
 IPFSLogic 0.33 retains each record and each parsed section site in the

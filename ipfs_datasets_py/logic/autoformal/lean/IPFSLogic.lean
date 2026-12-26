@@ -384,3 +384,11 @@ import IPFSLogic.USCode.PassageOccurrence
 import IPFSLogic.USCode.PassageOccurrenceViews
 import IPFSLogic.USCode.PassageOccurrenceTrace
 import IPFSLogic.USCode.PassageOccurrencePartition
+import IPFSLogic.Constitution.TreasonEvidence
+import IPFSLogic.Constitution.WarrantBasis
+import IPFSLogic.Constitution.ChamberVote
+import IPFSLogic.Constitution.Impeachment
+import IPFSLogic.Constitution.PieceCredit
+import IPFSLogic.Constitution.PieceLexicon
+import IPFSLogic.Constitution.TreasuryDraw
+import IPFSLogic.Constitution.SuspensionGuard

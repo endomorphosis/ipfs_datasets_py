@@ -4375,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 8429 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 8819 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4809,7 +4809,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 8429
+    assert len(verified) == len(set(verified)) >= 8819
     _exercise_until_emitter(executable, run)
 
 
@@ -7493,3 +7493,113 @@ def test_lean_logic_library_rejects_occurrence_query_loss():
             changed = {**observed, key: observed[key].replace(line, replacement)}
             with pytest.raises(AssertionError):
                 _check_library_readback(request, changed, original=original)
+
+
+def test_lean_logic_library_constitution_forum_inventory():
+    """Keep every 0.33 query in order and require the new checks under their owning namespaces."""
+    import hashlib
+    import re
+    import tomllib
+
+    data = gate.lean_logic_sources()
+    version = tuple(map(int, tomllib.loads(data["lakefile.toml"])["version"].split(".")))
+    assert version >= (0, 34, 0)
+    subjects = (
+        "TreasonEvidence", "WarrantBasis", "ChamberVote", "Impeachment",
+        "PieceCredit", "PieceLexicon", "TreasuryDraw", "SuspensionGuard",
+    )
+    queries = [name for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for name in page]
+    imports = data["IPFSLogic.lean"].splitlines()
+    assert len(queries) == len(set(queries))
+    exports, proofs = [], []
+    for subject in subjects:
+        namespace = "IPFSLogic.Constitution." + subject
+        assert imports.count("import " + namespace) == 1
+        text = data[namespace.replace(".", "/") + ".lean"]
+        nested = ["Hypothetical"] if subject == "TreasuryDraw" else []
+        assert re.findall(r"^namespace (\S+)$", text, re.M) == [namespace, *nested]
+        stack, declarations = [], []
+        for line in text.splitlines():
+            if line.startswith("namespace "):
+                stack.append(line.split()[1])
+            elif line.startswith("end "):
+                assert stack.pop() == line.split()[1]
+            elif match := re.match(r"^(def|abbrev|inductive|structure|theorem) ([\w.]+)", line):
+                assert stack and stack[0] == namespace
+                declarations.append((match[1], ".".join([*stack[1:], match[2]])))
+        assert not stack
+        theorems = [name for category, name in declarations if category == "theorem"]
+        proofs.extend(subject + "." + name for name in theorems)
+        names = theorems + [name for category, name in declarations if category != "theorem"]
+        exports.extend(namespace + "." + name for name in names)
+    assert set(exports) <= set(queries)
+    assert {
+        "TreasonEvidence.pair_exact", "TreasonEvidence.confession_exact", "TreasonEvidence.no_verdict",
+        "WarrantBasis.ordered", "WarrantBasis.no_pooling", "WarrantBasis.restriction_iff",
+        "ChamberVote.quorum_iff", "ChamberVote.roll_call_iff", "ChamberVote.separate_denominator",
+        "Impeachment.same_panel", "Impeachment.chief_required", "Impeachment.necessary_share",
+        "PieceCredit.decode_iff", "PieceCredit.unfinished", "PieceCredit.cycle_iff",
+        "PieceLexicon.canonical_iff", "PieceLexicon.round_trip", "PieceLexicon.reject_alias",
+        "TreasuryDraw.Hypothetical.conserved", "TreasuryDraw.Hypothetical.no_replay", "TreasuryDraw.reviewed_publication",
+        "SuspensionGuard.no_pooling", "SuspensionGuard.defeasible", "SuspensionGuard.exception_blocks",
+    } <= set(proofs)
+    if version == (0, 34, 0):
+        assert (len(data), len(exports), len(proofs), len(queries)) == (397, 390, 178, 8819)
+        assert queries[8429:] == exports
+        for name, size, expected in (
+            ("IPFSLogic.lean", 14331, "b89e01406c98ef7ed436fb62432cd51f45cdfee65bb3f320fdb6487c18003b12"),
+            ("Tests/Axioms.lean", 474798, "5f72d44e20570aedc3dfb178b2f8cc76390afb12b04df73a27efb3901b1dcf65"),
+        ):
+            assert hashlib.sha256(data[name].encode()[:size]).hexdigest() == expected
+
+
+def test_lean_logic_library_constitution_binding_and_cycle_fixtures():
+    """Bind individual readings, docket boundaries and exact reconstruction examples."""
+    import re
+
+    root = Path(gate.__file__).parent / "lean"
+    groups = (
+        ("TreasonEvidence", 22, {"distinct_acts", "repeated_witness", "open_court_required"}),
+        ("WarrantBasis", 20, {"coexisting_slots", "different_warrant", "mixed_groups"}),
+        ("ChamberVote", 24, {"cross_house", "half_is_short", "duplicated_seats", "fifth_of_present"}),
+        ("Impeachment", 17, {"slice_ordinals", "present_including_abstentions", "passing_without_conviction"}),
+        ("PieceCredit", 21, {"interior_stop", "ordered_cycles", "truncation_unpaid", "over_limit"}),
+        ("PieceLexicon", 13, {"no_eos_piece", "same_bytes_alternate_ids", "non_greedy"}),
+        ("TreasuryDraw", 18, {"locator_pair", "cannot_pool", "no_duplicate_even_with_balance"}),
+        ("SuspensionGuard", 18, {"shifted_key", "different_suspension", "strict_unused_branch", "no_license"}),
+    )
+    for stem, count, required in groups:
+        name = stem + "Cases"
+        body = (root / "Tests" / (name + ".lean")).read_text(encoding="utf-8")
+        namespace = "IPFSLogic.Tests." + name
+        assert re.findall(r"^namespace (\S+)$", body, re.M) == [namespace]
+        proofs = re.findall(r"^theorem (\w+)\s", body, re.M)
+        queries = re.findall(r"^#print axioms (\S+)$", body, re.M)
+        assert len(proofs) == len(set(proofs)) == count and required <= set(proofs)
+        assert queries == [namespace + "." + key for key in proofs]
+    inspector = (root / "Tools/InspectPieceCycle.lean").read_text(encoding="utf-8")
+    assert 'ClauseDecoder.recover r.statement == some rules' in inspector
+    assert 'check (u16 data pos == j && u16 data (pos+2) == i) "order"' in inspector
+    assert 'let (a,b) := if side == 0 then (wire,words) else (words,wire)' in inspector
+    assert 'let tokenBoth := cycleHit a.ids b.ids x y' in inspector
+    assert 'check (p ≤ u && q ≤ v && tokenBoth == p*q) "inconsistent credit"' in inspector
+    assert 'packet d.ids d.ended == stream' in inspector
+
+
+def test_lean_logic_library_rejects_coalescing_distinct_constitutional_questions():
+    """Never re-use a quorum observation as evidence of a roll-call request."""
+    data = gate.lean_logic_sources()
+    prefix = "IPFSLogic.Constitution.ChamberVote."
+    expected = prefix + "roll_call_iff"
+    request, = [r for r, goals, first in _library_audit_jobs("lake", data) if first and expected in goals]
+    observed = {k: v if isinstance(v, bytes) else v.encode()
+                for k, v in request.input_files.items() if k in request.output_paths}
+    page = "ProofAudit.lean"
+    original = data["Tests/Axioms.lean"]
+    _check_library_readback(request, observed, original=original)
+    before = b"#print axioms " + expected.encode() + b"\n"
+    assert observed[page].count(before) == 1
+    for after in (b"\n", before * 2, before.replace(b"roll_call_iff", b"quorum_iff")):
+        altered = {**observed, page: observed[page].replace(before, after)}
+        with pytest.raises(AssertionError):
+            _check_library_readback(request, altered, original=original)
