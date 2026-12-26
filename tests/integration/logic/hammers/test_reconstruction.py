@@ -44,8 +44,10 @@ These tests cover:
 
 from __future__ import annotations
 
-import shutil
 import hashlib
+import json
+import shutil
+from pathlib import Path
 from types import SimpleNamespace
 
 from ipfs_datasets_py.logic.backends.process import ToolRunResult, ToolRuntime
@@ -56,7 +58,9 @@ import pytest
 
 from ipfs_datasets_py.logic.hammers.frontends import CoqFrontend, LeanFrontend
 from ipfs_datasets_py.logic.hammers.frontends.base import (
+    BoundedProcessResult,
     CapabilityEvidence,
+    GoalCaptureError,
     GoalSnapshot,
     LocalHypothesis,
     SourcePosition,
@@ -469,10 +473,336 @@ class TestReconstructorRegistry:
 # ---------------------------------------------------------------------------
 
 
+def _captured_lean_goal():
+    return make_goal_snapshot(
+        native_command=["/fake/lean", "--json", "Goal.lean"],
+        itp_version="synthetic-version",
+        source_position=SourcePosition(
+            file="Goal.lean", line=2, column=2,
+            source_sha256=hashlib.sha256(LEAN_GOOD_SOURCE.encode()).hexdigest(),
+        ),
+    )
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "wrong_line", "wrong_column", "version", "executable", "hypotheses",
+    "goal", "imports", "changed_text", "changed_declaration", "lock", "lock_id",
+])
+def test_lean_reconstruction_refuses_unbound_input_before_check(monkeypatch, case):
+    checker = LeanReconstructor()
+    live = make_available_capability(ITPKind.LEAN, "lean")
+    monkeypatch.setattr(checker, "capability", lambda: live)
+    monkeypatch.setattr(lean_reconstructor_module, "run_kernel_check",
+                        lambda *a, **k: pytest.fail("unexpected kernel invocation"))
+    request = make_request()
+    captured = _captured_lean_goal()
+    source = LEAN_GOOD_SOURCE
+    lock = build_environment_lock(
+        ITPKind.LEAN, live, kernel_command_template="{lean} --json {source_file}",
+        primary_executable="lean", policy=request.policy,
+    )
+    if case == "missing":
+        captured.source_position.source_sha256 = None
+    elif case == "wrong_line":
+        captured.source_position.line = 1
+    elif case == "wrong_column":
+        captured.source_position.column = 3
+    elif case == "version":
+        captured.itp_version = "stale"
+    elif case == "executable":
+        captured.native_command[0] = "/different/lean"
+    elif case == "hypotheses":
+        captured.hypotheses.pop()
+    elif case == "goal":
+        captured.goal_text = "False"
+    elif case == "imports":
+        captured.imports = ["Init"]
+    elif case == "changed_text":
+        source += "\n"
+    elif case == "changed_declaration":
+        captured.theorem_id = request.theorem_id = "different"
+    elif case == "lock":
+        lock.itp_version = "stale"
+    elif case == "lock_id":
+        lock.lock_id = "stale"
+    with pytest.raises(ReconstructionInputError):
+        checker.reconstruct(
+            request=request, candidate=make_candidate(), native_source=source,
+            goal_snapshot=GoalSnapshot.from_dict(captured.to_dict()), environment_lock=lock,
+        )
+
+
+@pytest.mark.parametrize("reason", [
+    "ok", "nonzero", "boolean", "stderr", "stderr_only", "multiple", "timeout", "empty",
+])
+def test_lean_frontend_uses_a_clean_version_probe(monkeypatch, reason):
+    version = "Lean (version 4.34.1)"
+    module = lean_frontend_module
+    monkeypatch.setattr(module, "find_executable", lambda name: "/fake/lean" if name == "lean" else None)
+
+    def observed(command, **kwargs):
+        assert command == ["/fake/lean", "--version"]
+        return BoundedProcessResult(
+            command=command, returncode={"nonzero": 1, "boolean": False}.get(reason, 0),
+            stdout={"stderr_only": "", "empty": "", "multiple": version + "\nextra"}.get(reason, version + "\n"),
+            stderr={"stderr": "warning", "stderr_only": version}.get(reason, ""),
+            timed_out=reason == "timeout",
+        )
+
+    monkeypatch.setattr(module, "run_bounded_process", observed)
+    identity = LeanFrontend().capability().executables["lean"]
+    if reason == "ok":
+        assert identity["version"] == version and not identity["version_probe_error"]
+    else:
+        assert identity["version"] is None and identity["version_probe_error"]
+        with pytest.raises(GoalCaptureError, match="version"):
+            LeanFrontend().snapshot_goal(LEAN_GOOD_SOURCE, theorem_id="hammer_recon_good")
+
+
+@pytest.mark.parametrize("case", [
+    "ok", "duplicate", "foreign_path", "wrong_column", "boolean_line", "severity",
+    "not_error_exit", "timeout", "duplicate_field", "missing_context",
+])
+def test_lean_frontend_selects_only_the_instrumented_hole(monkeypatch, case):
+    frontend = LeanFrontend()
+    monkeypatch.setattr(frontend, "capability", lambda: make_available_capability(ITPKind.LEAN, "lean"))
+
+    def observed(command, **kwargs):
+        assert Path(command[-1]).read_text().splitlines()[1] == "  exact _"
+        earlier = dict(kind="Elab.synthPlaceholder", severity="error", fileName=command[-1],
+                       pos={"line": 1, "column": 0}, data="context:\n⊢ False")
+        selected = dict(earlier, pos={"line": 2, "column": 8}, data="context:\nn : Nat\n⊢ n = n")
+        if case == "wrong_column":
+            selected["pos"]["column"] = 2
+        elif case == "foreign_path":
+            selected["fileName"] = "elsewhere.lean"
+        elif case == "severity":
+            selected["severity"] = "information"
+        elif case == "boolean_line":
+            selected["pos"]["line"] = True
+        elif case == "missing_context":
+            selected["data"] = "unrelated"
+        raw = json.dumps(selected)
+        if case == "duplicate_field":
+            raw = '{"data":"context:",' + raw[1:]
+        stream = json.dumps(earlier) + "\n" + raw + "\n"
+        if case == "duplicate":
+            stream += raw + "\n"
+        return BoundedProcessResult(command=command, stdout=stream,
+                                    returncode=0 if case == "not_error_exit" else 1, timed_out=case == "timeout")
+
+    monkeypatch.setattr(lean_frontend_module, "run_bounded_process", observed)
+    if case == "ok":
+        captured = frontend.snapshot_goal(LEAN_GOOD_SOURCE, theorem_id="hammer_recon_good")
+        assert captured.goal_text == "n = n"
+        assert captured.source_position == _captured_lean_goal().source_position
+        assert GoalSnapshot.from_dict(captured.to_dict()) == captured
+        assert "source_sha256" not in make_goal_snapshot().to_dict()["source_position"]
+    else:
+        with pytest.raises(GoalCaptureError):
+            frontend.snapshot_goal(LEAN_GOOD_SOURCE, theorem_id="hammer_recon_good")
+
+
+@pytest.mark.parametrize("diagnostic_case, accepted", [
+    ("empty_dependencies", True),
+    ("named_dependencies", True),
+    ("warning_on_stderr", True),
+    ("error_on_stderr", False),
+    ("malformed_stdout", False),
+    ("duplicate_report", False),
+    ("foreign_file", False),
+    ("wrong_line", False),
+    ("wrong_column", False),
+    ("wrong_severity", False),
+    ("cancelled", False),
+    ("boolean_exit_status", False),
+    ("sorry_dependency", False),
+    ("no_policy", False),
+    ("partial_policy", False),
+    ("missing_trace", False),
+    ("duplicate_trace", False),
+    ("foreign_trace", False),
+    ("misplaced_trace", False),
+    ("wrong_trace_context", False),
+    ("wrong_trace_goal", False),
+])
+def test_lean_reconstruction_requires_bound_diagnostic_evidence(monkeypatch, diagnostic_case, accepted):
+    approved = {
+        "named_dependencies": ("propext", "Classical.choice"),
+        "partial_policy": ("propext",),
+    }.get(diagnostic_case, ())
+    reconstructor = LeanReconstructor(approved_axioms=approved)
+    monkeypatch.setattr(reconstructor, "capability", lambda: make_available_capability(ITPKind.LEAN, "lean"))
+
+    def fake_check(command, *, cwd, timeout, policy):
+        source = Path(cwd, command[-1]).read_text(encoding="utf-8")
+        name = "hammer_recon_good"
+        assert source.endswith(f"#print axioms _root_.{name}\n")
+        report = {"fileName": command[-1], "pos": {"line": source.count("\n"), "column": 0},
+                  "severity": "information", "data": f"'{name}' does not depend on any axioms"}
+        stderr = ""
+        if diagnostic_case in {"named_dependencies", "no_policy", "partial_policy"}:
+            report["data"] = f"'{name}' depends on axioms: [propext, Classical.choice]"
+        elif diagnostic_case in {"warning_on_stderr", "error_on_stderr"}:
+            stderr = json.dumps({"severity": diagnostic_case.split("_")[0], "data": "fixture diagnostic"})
+        elif diagnostic_case == "foreign_file":
+            report["fileName"] = "Other.lean"
+        elif diagnostic_case == "wrong_line":
+            report["pos"]["line"] -= 1
+        elif diagnostic_case == "wrong_column":
+            report["pos"]["column"] = 1
+        elif diagnostic_case == "wrong_severity":
+            report["severity"] = "warning"
+        elif diagnostic_case == "sorry_dependency":
+            report["data"] = f"'{name}' depends on axioms: [sorryAx]"
+        trace = dict(kind="trace", fileName=command[-1], severity="information",
+                     pos={"line": 2, "column": 2}, data="n : Nat\nh : n = n\n⊢ n = n")
+        if diagnostic_case == "foreign_trace":
+            trace["fileName"] = "Elsewhere.lean"
+        elif diagnostic_case == "misplaced_trace":
+            trace["pos"]["column"] = 0
+        elif diagnostic_case == "wrong_trace_context":
+            trace["data"] = "n : Nat\n⊢ n = n"
+        elif diagnostic_case == "wrong_trace_goal":
+            trace["data"] += " + 1"
+        stdout = json.dumps(report) + "\n"
+        if diagnostic_case != "missing_trace":
+            stdout += json.dumps(trace) + "\n"
+        if diagnostic_case == "duplicate_trace":
+            stdout += json.dumps(trace) + "\n"
+        if diagnostic_case == "malformed_stdout":
+            stdout += '{"severity":"warning"\n'
+        elif diagnostic_case == "duplicate_report":
+            stdout += stdout
+        return SolverProcessOutcome(command=list(command), stdout=stdout, stderr=stderr,
+                                    returncode=False if diagnostic_case == "boolean_exit_status" else 0,
+                                    cancelled=diagnostic_case == "cancelled")
+
+    monkeypatch.setattr(lean_reconstructor_module, "run_kernel_check", fake_check)
+    record, evidence, _lock = reconstructor.reconstruct(
+        request=make_request(theorem_id="hammer_recon_good"), candidate=make_candidate(),
+        goal_snapshot=_captured_lean_goal(), native_source=LEAN_GOOD_SOURCE,
+    )
+    assert evidence.execution["approved_axioms"] == sorted(approved)
+    assert evidence.execution["declaration"] == "hammer_recon_good"
+    assert evidence.execution["source_sha256"] == _captured_lean_goal().source_position.source_sha256
+    assert record.kernel_accepted is accepted
+    assert bool(record.failure_reason) is not accepted
+    assert record.kernel_output_digest == evidence.raw_output_digest
+
+
 @pytest.mark.skipif(not LEAN_AVAILABLE, reason="lean executable not available in this environment")
 class TestLeanReconstructorReal:
     def _snapshot(self, source: str, theorem_id: str) -> GoalSnapshot:
         return LeanFrontend().snapshot_goal(source, theorem_id=theorem_id)
+
+    @pytest.mark.parametrize("case", [
+        "namespace", "term", "trailing_comment", "foreign_axiom", "decoy", "changed_source",
+        "recomputed_pin", "changed_context", "comment_only", "mutated_request",
+    ])
+    def test_checked_hole_and_captured_obligation(self, monkeypatch, case):
+        name = "checked"
+        source = "theorem checked (n : Nat) : n = n := by\n  sorry\n"
+        if case == "namespace":
+            name = "UnitA.checked"
+            source = "namespace UnitA\n" + source + "end UnitA\n"
+        elif case == "term":
+            source = "theorem checked (α : Type) : True := sorry\n"
+        elif case == "trailing_comment":
+            source = source.rstrip() + " -- sorry\n"
+        elif case == "foreign_axiom":
+            source = ("axiom foreignWitness : False\ntheorem checked : False := by\n"
+                      "  have h : False := by exact foreignWitness\n  sorry\n")
+        elif case == "decoy":
+            source = ("theorem clean : True := trivial\ntheorem checked : False := by\n"
+                      "  have h : False := by admit\n  sorry\n")
+        elif case in {"changed_source", "recomputed_pin"}:
+            source = source.replace("n = n", "n = n + 1")
+        snapshot = self._snapshot(source, name)
+        request = make_request(theorem_id=name, goal_statement=snapshot.goal_text)
+        if case in {"changed_source", "recomputed_pin"}:
+            source = source.replace("n = n + 1", "n = n")
+            if case == "recomputed_pin":
+                snapshot.source_position.source_sha256 = hashlib.sha256(source.encode()).hexdigest()
+        elif case == "changed_context":
+            snapshot.goal_text = "n = n + 1"
+            snapshot.raw_native_output = snapshot.raw_native_output.replace("n = n", snapshot.goal_text)
+        elif case == "comment_only":
+            source = "theorem checked : True := trivial\n-- sorry\n"
+            snapshot.source_position.source_sha256 = hashlib.sha256(source.encode()).hexdigest()
+        elif case == "mutated_request":
+            run = lean_reconstructor_module.run_kernel_check
+
+            def change_after_check(*args, **kwargs):
+                observed = run(*args, **kwargs)
+                request.request_id = "different-request"
+                return observed
+
+            monkeypatch.setattr(lean_reconstructor_module, "run_kernel_check", change_after_check)
+
+        def check():
+            return LeanReconstructor().reconstruct(
+                request=request, candidate=make_candidate(), goal_snapshot=snapshot, native_source=source,
+            )
+
+        if case in {"decoy", "foreign_axiom", "changed_source", "comment_only", "mutated_request"}:
+            with pytest.raises(ReconstructionInputError):
+                check()
+        else:
+            record, evidence, lock = check()
+            assert evidence.execution["environment"] == lock.lock_id
+            if case in {"recomputed_pin", "changed_context"}:
+                assert not record.kernel_accepted and "captured context" in record.failure_reason
+            else:
+                assert record.kernel_accepted, record.failure_reason
+                assert evidence.execution["declaration"] == name
+                assert evidence.execution["approved_axioms"] == []
+
+    @pytest.mark.parametrize("approval", [(), ("Classical.choice",), ("propext",)])
+    def test_only_approved_elaborated_dependencies_are_accepted(self, approval):
+        source = (
+            "theorem chosen (p q : Prop) (h : p ↔ q) : p = q := by\n"
+            "  have hp : p = q := propext h\n"
+            "  sorry\n"
+        )
+        captured = self._snapshot(source, "chosen")
+        record, evidence, _ = LeanReconstructor(approved_axioms=approval).reconstruct(
+            request=make_request(theorem_id="chosen", goal_statement=captured.goal_text),
+            candidate=make_candidate(premise_ids=["hp"]), goal_snapshot=captured, native_source=source,
+        )
+        assert evidence.returncode == 0 and "[propext]" in evidence.stdout
+        assert record.kernel_accepted is ("propext" in approval)
+        if not record.kernel_accepted:
+            assert "unapproved Lean axioms" in record.failure_reason
+
+    @pytest.mark.parametrize("damage", ["changed", "removed", "command"])
+    def test_checked_file_and_command_survive_until_readback(self, monkeypatch, damage):
+        captured = self._snapshot(LEAN_GOOD_SOURCE, "hammer_recon_good")
+        execute = lean_reconstructor_module.run_kernel_check
+
+        def change_during_check(command, **kwargs):
+            observed = execute(command, **kwargs)
+            assert observed.returncode == 0
+            if damage == "command":
+                observed.command = ["elsewhere.lean"]
+            elif damage == "removed":
+                Path(command[-1]).unlink()
+            else:
+                Path(command[-1]).write_text("theorem different : True := trivial\n", encoding="utf-8")
+            return observed
+
+        monkeypatch.setattr(lean_reconstructor_module, "run_kernel_check", change_during_check)
+        with pytest.raises(ReconstructionInputError, match="Lean input|different command"):
+            LeanReconstructor().reconstruct(
+                request=make_request(), candidate=make_candidate(),
+                goal_snapshot=captured, native_source=LEAN_GOOD_SOURCE,
+            )
+
+    def test_earlier_placeholder_cannot_supply_the_selected_goal(self):
+        source = "theorem earlier : False := _\ntheorem chosen : True := by sorry\n"
+        assert self._snapshot(source, "chosen").goal_text == "True"
+        with pytest.raises(GoalCaptureError):
+            self._snapshot("theorem earlier : False := _\n-- sorry\n", "chosen")
 
     def test_accepts_a_genuinely_provable_theorem(self):
         snapshot = self._snapshot(LEAN_GOOD_SOURCE, "hammer_recon_good")
@@ -492,7 +822,7 @@ class TestLeanReconstructorReal:
         assert record.environment_lock_id == lock.lock_id
         assert record.kernel_output_digest == evidence.raw_output_digest
         assert "first |" in evidence.reconstructed_proof_text
-        assert "#print axioms hammer_recon_good" in evidence.checked_source
+        assert "#print axioms _root_.hammer_recon_good" in evidence.checked_source
         assert evidence.returncode == 0
         assert "sorryAx" not in evidence.stdout
 
