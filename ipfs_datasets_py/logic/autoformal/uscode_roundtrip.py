@@ -19207,7 +19207,13 @@ def _negative_window_row(row, split):
 
 
 def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
-    """Read a bounded JSONL window, without test enrollment or label substitution."""
+    """Read windowed examples with the requested role, without authenticating arbitrary local labels."""
+    examples, _ = _read_paired_window(path, profile, split=split, limit=limit, offset=offset, marked=marked)
+    return examples
+
+
+def _read_paired_window(path, profile, *, split, limit, offset, marked=None):
+    """Return the existing row/pair tuple and the evidence from the reader that opened it."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
     require(split in ("train", "validation") and type(limit) is int and 1 <= limit <= 4096,
@@ -19250,7 +19256,10 @@ def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
             examples.extend(_release_pair(row,profile,marked=profile=="collection" if marked is None else marked))
     require(rows, "no paired examples")
     pointer.legacy._pairs(examples)
-    return rows, examples
+    evidence = "local_declaration"
+    if compact or site:
+        evidence = "pinned_train" if split == "train" else "pinned_train_development"
+    return (rows, examples), evidence
 
 
 def _check_paired_splits(train, validation):
@@ -19338,10 +19347,13 @@ def train_paired_release(directory, profile, *, train_file, validation_file, out
     """Fit a fresh overlay and replay validation without passing targets to inference."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
 
-    train = read_paired_examples(train_file, profile, split="train", limit=train_limit, offset=train_offset)
-    validation = read_paired_examples(validation_file, profile, split="validation",
-                                      limit=validation_limit, offset=validation_offset)
+    train, train_evidence = _read_paired_window(
+        train_file, profile, split="train", limit=train_limit, offset=train_offset)
+    validation, validation_evidence = _read_paired_window(
+        validation_file, profile, split="validation", limit=validation_limit, offset=validation_offset)
     _check_paired_splits(train, validation)
+    # Disjoint windows alone do not tell us where either file came from.
+    training_only = train_evidence == "pinned_train" and validation_evidence == "pinned_train_development"
     parent = (load_paired_release(directory, profile) if feedback_arm is None else
               load_paired_release(directory, profile, feedback_arm=feedback_arm))
     start = parent if previous is None else adapter.load(parent, **previous, profile=profile)
@@ -19358,7 +19370,9 @@ def train_paired_release(directory, profile, *, train_file, validation_file, out
     after = evaluate(loaded)
     return dict(profile=profile, overlay=child, training=loaded["training"], train_rows=len(train[0]),
                 training_rows_sha256=sha(wire(train[0])), validation_before=before, validation_after=after,
-                holdout_read=False, model_promoted=False, **_LIMITS)
+                split_evidence=dict(train=train_evidence, validation=validation_evidence),
+                validation_used_for_gradients=False, holdout_read=False if training_only else None,
+                model_promoted=False, **_LIMITS)
 
 
 def _collection_frame(line):
@@ -20059,11 +20073,16 @@ def _conditional_repair_files(method):
 
 def _check_conditional_transfer(donor, edited):
     """The frozen projection changes only five class rows and their biases."""
-    import torch
 
     expected = {"applicability", "ruleforbidden_rulerequiredOmission",
                 "ruleforbidden_rulerequiredOmission_rulenoDuty", "rulerequired",
                 "rulerequiredOmission_rulenoDuty"}
+    _check_output_rows(donor, edited, expected)
+
+
+def _check_output_rows(donor, edited, expected):
+    import torch
+
     vocab = donor["config"]["vocabulary"]
     current = edited.state_dict()
     for key, before in donor["model"].state_dict().items():
@@ -20112,6 +20131,130 @@ def _load_conditional_repair(directory, method, donor):
     return loaded, dict(method=method, step=step, origin=origin, files=files, checkpoint=pin,
                         objective=_CONDITIONAL_OBJECTIVE, model_sha256=state["model_sha256"],
                         training_allowed=False)
+
+
+# These experimental CPU branches share the original mapped step-192 donor.
+# File identities are for inference. The continuation policies are never run here.
+_STOPPING_DONOR_ID = "94b4f51fbc4573c1428d0997f79772cc9720a5aa4e4d862a9308e5d9d6809b02"
+_STOPPING_REPAIR_DESIGN = "86863137e87a8d2d43eb6c09ba7a5ee0d0aa7c182a6e63d5cde39abe806bc7a6"
+_STOPPING_PROOFS = "7860e4aa367cd184a5ecaa375acd65bb564629ab239563d4d9e6cfd8487c1665"
+_STOPPING_PRICES = "2fb65c82c5d2357cd53ba4e3d81e4eb855a289f94f8e2ce000fedce270a6597f"
+_STOPPING_PAIR_DESIGN = "7afc14abba8b2307b8ac70551b288dffaf85d21e9ece98958707704551b018e9"
+_STOPPING_PAIR = ("rulerequired_conductrequired", "rulerequired_conductrequired_stateavailable")
+_STOPPING_REPAIRS = {
+    "replay": dict(bytes=411667, sha256="6a5c5fad95aaf26861e432faaa6bd791351667ddf145d324dcc0b0269cecb8a2"),
+    "focused": dict(bytes=411551, sha256="51494f3d9660ecb78465d225d8afdcb31568716f05f40afcf2b9223e2a4f88f1"),
+    "supported": dict(bytes=411618, sha256="0f7f99c1c7d42a4fef0bb93bcc75acebdd6fd352690dc1b894a4c83e7845e3c7"),
+    "priced": dict(bytes=411718, sha256="f65bc880a3d5f5e5dc64c27523d64137f50c4ee3a57c3fe5057ae44a5486f935"),
+    "projection": dict(bytes=411709, sha256="781fc14acc3ad8ef49b3f818863f0065053cb65afe2609974a836abdcf20db9a"),
+    "frozen-dense": dict(bytes=411741, sha256="789119abca7d9405d701887b9578712509655cccd410a8bc2980e98e650f81fd"),
+    "frozen-limited": dict(bytes=3063, sha256="3a1ae6b938a0c605ae2303e030eb236019cd4113c213db5067367142fced8f2d"),
+    "replay-dense": dict(bytes=411592, sha256="48281f72278148cc152f7b8510db560e7f5eaca611f26b44922ac10380470081"),
+    "replay-limited": dict(bytes=3061, sha256="7a26394bbe6449e5a3cb65b2ed7e81e3501bb88b3062952ca15333e9d04e0404"),
+    "priced-dense": dict(bytes=411648, sha256="a164dfbb05eba02152fa602cdef8d48e77ac0189e4d59c0c8be5578cb1aa1c79"),
+    "priced-limited": dict(bytes=3065, sha256="f36cd50775951c8c69c150ad627b171442ca357478ea4166b7ac9986a6a55d74"),
+}
+
+
+def _stopping_repair_files(name):
+    require(name in _STOPPING_REPAIRS, "unknown stopping repair")
+    parent, _, edit = name.partition("-")
+    root = f"stopping/repair/{parent}/"
+    files = {}
+    if parent != "frozen":
+        files[root + "model.json"] = dict(_STOPPING_REPAIRS[parent])
+    if edit:
+        files[root + "dense.json"] = dict(_STOPPING_REPAIRS[parent + "-dense"])
+    if edit == "limited":
+        files[root + "limited.json"] = dict(_STOPPING_REPAIRS[name])
+    return files
+
+
+def _load_stopping_repair(directory, name, donor):
+    """Reconstruct the named branch, verifying both sides of a limited readout."""
+    import math
+    from copy import deepcopy
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    files = _stopping_repair_files(name)
+    parent, _, edit = name.partition("-")
+    require("stopping_readout" not in donor and "cuda_inference" not in donor
+            and not donor["model"].training and paired.fb._identity(donor["model"]) == _STOPPING_DONOR_ID,
+            "stopping repair donor mismatch")
+    origin = _STOPPING_CHECKPOINTS["mapped-192"]
+    parent_sha = origin["sha256"]
+    vocab = donor["config"]["vocabulary"]
+    require(all(t in vocab for t in _STOPPING_PAIR), "missing stopping decision")
+    rows = [vocab.index(t) for t in _STOPPING_PAIR]
+
+    def read(leaf):
+        path = f"stopping/repair/{parent}/{leaf}.json"
+        return json.loads(source._snapshot_read(directory, path, files[path]))
+
+    def restore(state, base, *, projection):
+        result = dict(base, model=deepcopy(base["model"]))
+        _restore_conditional_tensors(result, dict(state, model_sha256=state["identity"]))
+        if projection:
+            _check_output_rows(base, result["model"], set(_STOPPING_PAIR))
+        return result
+
+    context = None
+    loaded = donor
+    step = 192
+    if parent != "frozen":
+        state = read("model")
+        trained = parent != "projection"
+        step += 96 if trained else 0
+        require(state["schema"] == "conditional-stopping-repair-branch/v1" and state["method"] == parent
+                and state["prior"] == parent_sha and state["design"] == _STOPPING_REPAIR_DESIGN
+                and state["checked"] == _STOPPING_PROOFS and state["rewards"] == _STOPPING_PRICES
+                and state["authority"] is False and state["split"] == "TRAIN"
+                and state["optimizer_restore"] is trained and type(state["step"]) is int
+                and state["step"] == step and type(state["additional"]) is int
+                and state["additional"] == step - 192, "stopping repair lineage mismatch")
+        context = state["context"]
+        if trained:
+            require(type(context) is list and len(context) == 2 and all(
+                type(row) is list and len(row) == 4 and all(type(v) is float and math.isfinite(v)
+                and (parent == "priced" or v == 0) for v in row) for row in context),
+                "stopping repair policy mismatch")
+        else:
+            require(context is None, "unexpected stopping projection policy")
+        loaded = restore(state, donor, projection=not trained)
+        parent_sha = _STOPPING_REPAIRS[parent]["sha256"]
+
+    if edit:
+        identity = paired.fb._identity(loaded["model"])
+
+        def check_edit(data, schema):
+            require(data["schema"] == schema and data["design"] == _STOPPING_PAIR_DESIGN
+                    and data["origin"] == parent_sha and data["parent"] == parent
+                    and data["source"] == identity and data["decision"] == list(_STOPPING_PAIR)
+                    and data["rows"] == rows and all(type(i) is int for i in data["rows"])
+                    and data["admitted"] is False and data["authority"] is False
+                    and data["optimizer_restore"] is False, "stopping edit lineage mismatch")
+
+        dense = read("dense")
+        check_edit(dense, "ipfslogic-stop-pair-projection/v1")
+        require(dense["split"] == "TRAIN" and wire(dense["context"]) == wire(context),
+                "stopping projection scope or policy mismatch")
+        projected = restore(dense, loaded, projection=True)
+        if edit == "dense":
+            loaded = projected
+        else:
+            limited = read("limited")
+            check_edit(limited, "ipfslogic-stop-pair-swap/v1")
+            head = projected["model"].output
+            wanted = torch.cat((head.weight[rows], head.bias[rows, None]), dim=1).detach()
+            require(limited["training"] is False
+                    and limited["readout"] == _STOPPING_REPAIRS[parent + "-dense"]["sha256"]
+                    and wire(limited["layers"]) == wire(wanted.tolist()) and bool(wanted.isfinite().all()),
+                    "stopping readout does not match the projected rows")
+            loaded = dict(loaded, stopping_readout=wanted)
+    return loaded, dict(method=name, step=step, origin=origin, files=files,
+                        checkpoint=_STOPPING_REPAIRS[name], model_sha256=paired.fb._identity(loaded["model"]),
+                        forward_only=edit == "limited", training_allowed=False)
 
 
 def _conditional_frame(value, *, program, stopping=False):
@@ -20259,18 +20402,23 @@ def _conditional_cli(args):
     kind = args.conditional_selector
     attempts = args.conditional_attempts
     method = args.conditional_repair
-    require((method is None) == (args.repair_dir is None) and (
-        method is None or (arm == "explicit" and args.action in ("files", "encode", "decode", "roundtrip")
-                           and (kind is None or (kind == "reward" and
-                                (args.action == "files" or attempts == 2))))),
-        "conditional repair requires explicit CPU inference and a repair directory, optionally two reward attempts")
+    stop_method = args.stopping_repair
+    if stop_method is not None:
+        require(stopping and arm == "mapped-192" and method is None and args.repair_dir is not None
+                and kind is None and attempts is None, "stopping repair requires mapped-192 and a repair directory")
+    else:
+        require((method is None) == (args.repair_dir is None) and (
+            method is None or (arm == "explicit" and args.action in ("files", "encode", "decode", "roundtrip")
+                               and (kind is None or (kind == "reward" and
+                                    (args.action == "files" or attempts == 2))))),
+            "conditional repair requires explicit CPU inference and a repair directory, optionally two reward attempts")
     require(attempts is None or (kind is not None and args.action == "roundtrip"),
             "conditional attempts require a selector and roundtrip")
     require((kind is None) == (args.selector_dir is None) and
             (kind is None or (arm == "explicit" and args.action in ("files", "encode", "roundtrip"))),
             "conditional selector and directory require explicit CPU source input or files")
     permitted = {"profile", "model_dir", "conditional_arm", "stopping_model", "device", "cuda_lock_dir", "action", "input",
-                 "conditional_selector", "selector_dir", "conditional_attempts", "conditional_repair", "repair_dir"}
+                 "conditional_selector", "selector_dir", "conditional_attempts", "conditional_repair", "stopping_repair", "repair_dir"}
     require(args.action in ("files", "encode", "decode", "roundtrip") and args.device != "cuda"
             and all(k in permitted or v is None or v is False for k, v in vars(args).items()),
             "conditional inference supports CPU, one --input, and no overlays or exports")
@@ -20278,6 +20426,8 @@ def _conditional_cli(args):
         print(_stopping_path(arm) if stopping else _conditional_path(arm))
         if method is not None:
             print(*_conditional_repair_files(method), sep="\n")
+        if stop_method is not None:
+            print(*_stopping_repair_files(stop_method), sep="\n")
         if kind is not None:
             print(*_conditional_selector_files(kind), sep="\n")
         return 0
@@ -20292,7 +20442,16 @@ def _conditional_cli(args):
     selector = _load_conditional_selector(args.selector_dir, kind, loaded) if kind is not None else None
     if method is not None:
         loaded, repair = _load_conditional_repair(args.repair_dir, method, loaded)
-    if selector is None:
+    if stop_method is not None:
+        loaded, repair = _load_stopping_repair(args.repair_dir, stop_method, loaded)
+    if stop_method is not None and repair["forward_only"] and not decode:
+        from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+        row, = search.infer_with_pair_readout(loaded, [args.input], prefix=("stopping", '"'),
+                                              choices=_STOPPING_PAIR, readout=loaded["stopping_readout"],
+                                              max_new_tokens=64)
+        result = _conditional_result(row, "encode", stopping=True)
+    elif selector is None:
         result = _conditional_step(loaded, args.input, "decode" if decode else "encode", stopping=stopping)
     elif attempts is not None:
         result = _conditional_proposals(loaded, args.input, selector, attempts)
@@ -20301,6 +20460,9 @@ def _conditional_cli(args):
     checkpoint = (_STOPPING_CHECKPOINTS if stopping else _CONDITIONAL_CHECKPOINTS)[arm]
     if stopping:
         result["requires_lean_check"] = True
+    if stop_method is not None:
+        result["repair"] = repair
+        checkpoint = repair["checkpoint"]
     if method is not None:
         result["repair"] = dict(repair, selector_on_original=selector is not None)
         checkpoint = repair["checkpoint"]
@@ -20345,7 +20507,9 @@ def _paired_cli(argv=None):
                         help="roundtrip only. Emit ordered conditional proposal pairs for Lean family-select")
     parser.add_argument("--conditional-repair", choices=tuple(_CONDITIONAL_REPAIRS),
                         help="replay a frozen continuation or five-row edit from the explicit arm")
-    parser.add_argument("--repair-dir", type=Path, help="separate root containing repairs/")
+    parser.add_argument("--stopping-repair", choices=tuple(_STOPPING_REPAIRS),
+                        help="replay a mapped-192 continuation or two-row edit on CPU")
+    parser.add_argument("--repair-dir", type=Path, help="separate root containing repairs/ or stopping/repair/")
     parser.add_argument("--conditional-selector", choices=_CONDITIONAL_SELECTORS,
                         help="experimental two-slot transfer for the explicit conditional arm")
     parser.add_argument("--selector-dir", type=Path, help="separate root of the conditional policy release")
@@ -20436,8 +20600,8 @@ def _paired_cli(argv=None):
                 "choose a stopping model exactly for --profile stopping")
         if profile in ("conditional", "stopping"):
             return _conditional_cli(args)
-        require(args.conditional_repair is None and args.repair_dir is None,
-                "conditional repair options require the conditional profile")
+        require(args.conditional_repair is None and args.stopping_repair is None and args.repair_dir is None,
+                "conditional repair or stopping repair options require their corresponding profile")
         require(args.conditional_selector is None and args.selector_dir is None and args.conditional_attempts is None,
                 "selector options require the conditional profile")
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")

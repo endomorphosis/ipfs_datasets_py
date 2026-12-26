@@ -461,3 +461,89 @@ def test_slot_transfer_refuses_invalid_routes_before_generation(monkeypatch, fai
         positions = {"duplicate": (0, 0), "outside": (0, 2)}.get(failure, (0, 1))
         search.infer_with_slot_transfer(loaded, "_a _b", positions=positions, shifts=shifts,
                                         choice=True if failure == "boolean" else 3, max_new_tokens=8)
+
+
+def _two_row_readout(torch, *, tight=False):
+    loaded = _tiny_transfer_net(torch)
+    model = loaded["model"]
+    with torch.no_grad():
+        for weight in model.parameters():
+            weight.zero_()
+        model.copy_gate.bias.fill_(10)
+        model.output.bias[-3] = 5
+        model.output.bias[-2] = 4.99998 if tight else 1
+    layer = torch.zeros(2, model.output.in_features + 1)
+    layer[1, -1] = 7
+    return loaded, dict(prefix=("_anchor", "_anchor"), choices=("_anchor", "_other"),
+                        readout=layer, max_new_tokens=5)
+
+
+@pytest.mark.parametrize("tight", [False, True])
+def test_pair_readout_changes_only_one_step_and_survives_scalar_recheck(tight):
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    loaded, settings = _two_row_readout(torch, tight=tight)
+    model = loaded["model"]
+    saved = {k: v.clone() for k, v in model.state_dict().items()}
+    sources = ["_unseen", "_else _fixed"]
+    def unmodified():
+        return search.infer_paired_copy_batch(loaded, sources, "encode", max_new_tokens=5)
+    baseline = unmodified()
+    assert all(r["tokens"] == ["_anchor"] * 5 for r in baseline)
+    rows = search.infer_with_pair_readout(loaded, sources, **settings)
+    for row in rows:
+        assert row["tokens"] == ["_anchor", "_anchor", "_other", "_anchor", "_anchor"]
+        assert row["scalar_recheck"] is tight and row["scalar_changed"] is False
+        assert row["teacher_forcing"] is row["target_access"] is row["ended"] is False
+    assert unmodified() == baseline
+    assert all(torch.equal(v, saved[k]) for k, v in model.state_dict().items())
+
+
+@pytest.mark.parametrize("case", ["prefix", "outsider", "tied_layer", "short"])
+def test_pair_readout_cannot_supply_an_unselected_token(case):
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    loaded, settings = _two_row_readout(torch)
+    if case == "prefix":
+        settings["prefix"] = ("_anchor", "_other")
+    if case == "outsider":
+        settings["choices"] = ("_other", "_fixed")
+    if case == "tied_layer":
+        settings["readout"].zero_()
+    if case == "short":
+        settings["max_new_tokens"] = 2
+    sources = ["_new"]
+    plain = search.infer_paired_copy_batch(loaded, sources, "encode", max_new_tokens=settings["max_new_tokens"])
+    assert search.infer_with_pair_readout(loaded, sources, **settings) == plain
+
+
+@pytest.mark.parametrize("case", ["duplicate", "missing", "reserved", "unbounded", "copy", "shape",
+                                  "nonfinite", "dtype", "training", "cuda"])
+def test_pair_readout_requires_distinct_known_scores_and_no_copy_mass(case):
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    loaded, settings = _two_row_readout(torch)
+    text = "_anchor" if case == "copy" else "_new"
+    if case == "duplicate":
+        settings["choices"] = ("_anchor", "_anchor")
+    if case == "missing":
+        settings["choices"] = ("_other", "_new")
+    if case == "reserved":
+        settings["prefix"] = ("_anchor", copy.SPECIAL[2])
+    if case == "unbounded":
+        settings["prefix"] = ("_anchor",) * copy.MAX_TOKENS
+    if case == "shape":
+        settings["readout"] = settings["readout"][:, :-1]
+    if case == "nonfinite":
+        settings["readout"][0, 0] = float("nan")
+    if case == "dtype":
+        settings["readout"] = settings["readout"].double()
+    if case == "training":
+        loaded["model"].train()
+    if case == "cuda":
+        loaded["cuda_inference"] = object()
+    with pytest.raises(ValueError):
+        search.infer_with_pair_readout(loaded, [text], **settings)

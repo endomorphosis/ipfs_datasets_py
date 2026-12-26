@@ -1,5 +1,35 @@
 # Current handoff
 
+### Compare bounded stopping repairs with their unedited parents
+
+[LIR-19, LIR-21 and LIR-23](guides/uscode_source_coordinates.md#replay-the-stopping-repairs)
+now have a CPU reader for 11 named branches. The two restricted readouts
+on the replay and proof-priced continuations each recovered 384/384 new
+authored cases, compared with 368/384 for the corresponding parents.
+All four reversed the slots exactly. They differed on which readings
+the forward program preserved. These results give no reason to prefer
+the cost-trained decoder to the cheaper control on this task.
+
+Keep the 24 unsupported and 42 wrong cases in the earlier 312-row
+conditional panel. The next experiment needs independent TRAIN
+examples for those distinctions, tests on new sources, and the same
+controls on stopping clauses. Do not tune on the scored panel.
+[Training and replay details](TRAINING_HISTORY.md#stopping-clauses-and-the-cost-of-a-proof).
+
+### Report the source of each paired fit window
+
+The CPU fit command used to report that it had read no holdout data
+even for arbitrary JSONL files. It now reports unknown access for either
+unverified window. Both pinned TRAIN readers must succeed to report
+exclusion. The overlap checks still run for every pair of windows.
+
+A one-step CPU fit reproduced the incorrect report. Its trained tensors
+matched after repair. The focused tests also cover mixed inputs and
+tampering. The round-trip suite passed 732 software cases and its six
+installed Lean cases separately. The latter exercise saved classification
+receipts on an authored fixture. They give no evidence about the split
+of a caller's private data.
+
 ### Check the saved contrastive loss before comparing projections
 
 For LIR-17 and LIR-19, use [checkpoint separation](ARCHITECTURE.md#compare-methods-on-the-same-evidence)

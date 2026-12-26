@@ -2057,6 +2057,41 @@ All 129 rejected programs with correct wording missed the scope token.
 A separate mechanical inverse of a proposed reading cannot establish
 whether the model kept every interpretation of the original text.
 
+### Replay the stopping repairs
+
+Use the [original model release](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/ce2fa7ffe60b0bb20783fca7ef98b017269fc7cf/releases/20261223-ipfslogic-stopping-model-438fcba5) as `$MODEL` and the
+[repair release](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/2357abc89e3a106efcbbe66b83f6077e7ba9cffd/releases/20261226-ipfslogic-stopping-feedback-52440992) as `$REPAIRS`. Both roots contain
+`stopping/`. The commands below reuse the `model` array above. Run
+`files` before downloading. Its first path is relative to `$MODEL`.
+All remaining paths are relative to `$REPAIRS` and appear in load order.
+
+```bash
+edited=("${model[@]}" --repair-dir "$REPAIRS" --stopping-repair priced-limited)
+"${edited[@]}" files
+"${edited[@]}" roundtrip --input '_ bare _Such_sums shall positive _remain_available joined until _expended'
+```
+
+The example now emits `rulerequired_conductrequired_stateavailable`.
+Both versions recover the same nine slots. Read the forward term too.
+Only the second output retains the availability interpretation. The
+independent source and Lean checks described below still apply.
+
+Select `replay`, `focused`, `supported`, `priced` or `projection` for
+an individual experiment. For the later two-row edits, choose
+`frozen`, `replay` or `priced` followed by `-dense` or `-limited`.
+Use only `mapped-192` with these choices. The dense edit affects the
+generator in both directions. The limited readout uses the two
+projected rows at a single forward decision. It preserves the parent's
+reverse model. The `checkpoint` field identifies the final file.
+For a limited readout, `repair.model_sha256` identifies the unchanged
+underlying network and `repair.files` includes the projection used
+to check the small readout. Inspect this file map by name.
+
+See the [retained inputs, proofs and predictions](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d34ed727209a45f77470e5a0b9bd099055f19f31/releases/20261226-ipfslogic-stopping-feedback-52440992)
+for the exact experiments. They use segmented slots, a closed grammar
+and conditional proofs. No selection of the legally controlling
+reading follows from reproducing them.
+
 ### Check an “until” program in both directions
 
 `ConditionNames.lean` defines `stopping` alongside `family`. Both fit
@@ -6858,6 +6893,19 @@ Select `head` for the output and copy gate or `full` for the full network.
 Keep the scope unchanged on resume. Use only the training split to update
 parameters. Validation can inform development decisions. The fitting
 window is bounded and does not claim a full evaluation or proof reward.
+
+When reading a fit report, check `split_evidence` for both inputs.
+A `local_declaration` is a role supplied by the file. The reader still
+checks the type, row identity, reconstruction and cross-window overlap.
+It cannot tell which source partition produced a local copy. If either
+file is local, `holdout_read` is JSON `null`, even if the filename and
+all declared digests look like a published release. Only the pinned
+`train` and `development` readers for finite, citation and negative
+pairs record `pinned_train` and `pinned_train_development` together.
+In that case the two windows are inside TRAIN and `holdout_read` is
+`false`. This evidence covers the current windows. It says nothing
+about the history of the parent weights or a previous overlay.
+`validation_used_for_gradients` describes the update itself.
 
 The public downloader lives in
 `logic/formalization/autoencoder/checkpoint_hub.py`. Neural inference
