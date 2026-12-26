@@ -565,6 +565,26 @@ or training authority. The archive identifies the recorded producer
 revision and the explicit proof premises.
 [Checked corpus, replay inputs, and scope](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/8e62008150fb30178c113ca3b823ca19339e559c/experiments/20261222-fictional-six-checked-consumers-2607b68150eb)
 
+### Rebuild the fictional six-occurrence archive after a producer change
+
+At `49af6a4d`, the training-input and held-out replays both stopped
+before scoring because the retained report pinned an older emitter.
+An initial preparation on `6dc3e832` missed a new temporal import.
+The corrected preparation passed. After the next emitter change,
+`800979697811` supplied the fresh, package-relative fixture.
+
+Installed Lean compiled 13 modules. All 54 conditional obligations
+had empty axiom-dependency reports. The native build and observation
+took 1019.30 seconds. The child and parent leases closed.
+With all 14 original fixture files moved aside, V5 replayed all six
+records through lossless source and target tokenization. The held-out
+check used an authored callback for the six cases and refused a
+resealed sibling occurrence. Both eligibility masks remained zero.
+The archive records the explicit hypotheses. Statutory review and
+model evaluation remain separate.
+
+[Checked corpus, replay inputs, and scope](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/f5a6fee67464d930824b9b8ce41a65a9e227a13c/experiments/20261226-fictional-six-checked-consumers-bbf39644a25c)
+
 ### Bind the numbered Lean type checks to their corpus entries
 
 The retained plain physical projection now uses the existing whole-project
