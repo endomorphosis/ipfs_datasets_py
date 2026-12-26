@@ -821,7 +821,7 @@ def test_lean_preserves_request_verdict_restrictions(entry, fields, denial):
 
 
 def _rebind_lean_outcome(outcome, request, source):
-    """Recompute all request joins, so only the verdict restriction can refuse a matching receipt."""
+    """Recompute request joins while preserving the original evidence and witness kind."""
     from dataclasses import replace
 
     from ipfs_datasets_py.logic.backends.kernel import lean
@@ -830,8 +830,10 @@ def _rebind_lean_outcome(outcome, request, source):
     receipt = replace(outcome.receipt, request_digest=request.digest, source_binding=binding)
     metadata = outcome.result.metadata.to_dict()
     metadata.update(kernel_receipt=receipt.to_dict(), source_binding=binding.to_dict())
+    witness = outcome.result.witness.to_dict()
+    witness["receipt_id"] = receipt.receipt_id
     result = replace(outcome.result, result_id=lean._result_id("lean", request),
-                     metadata=metadata, witness=receipt._theorem_witness())
+                     metadata=metadata, witness=witness)
     return replace(outcome, request=request, request_digest=request.digest,
                    source_binding=binding, result=result, receipt=receipt)
 
@@ -957,6 +959,8 @@ def test_lean_request_payload_cannot_self_approve_a_dependency():
 @pytest.mark.skipif(os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",reason="explicit native Lean resource authorization required")
 def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path, monkeypatch):
     """Actual compiler checks; opt-in CI host only, never a mocked native claim."""
+    from dataclasses import replace
+
     from ipfs_datasets_py.logic.backends.kernel.lean import parse_lean_json_messages
     from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
     executable=os.environ.get("IPFS_DATASETS_LEAN_EXECUTABLE","")
@@ -1012,6 +1016,14 @@ def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path, monkeypatc
             assert outcome.result.status is not ResultStatus.PROVED and not outcome.receipt.accepted
         if name == "unapproved_dependency":
             assert outcome.receipt.axiom_report is not None and outcome.receipt.axiom_report.axioms
+        if name == "wrong_type":
+            observed, = compile_observations[observation_start:]
+            assert observed.returncode == 1 and "type mismatch" in observed.stdout.lower()
+            corrected = replace(outcome.request, payload=FrozenMap({
+                **outcome.request.payload.to_dict(), "expected_proposition": "True",
+            }))
+            with pytest.raises(LeanKernelError, match="outcome diagnostic receipt .*request"):
+                _rebind_lean_outcome(outcome, corrected, source)
         if name in warning_binders:
             observed, = compile_observations[observation_start:]
             assert observed.native_lifecycle is not None and observed.native_lifecycle.cleanup_confirmed
@@ -1027,8 +1039,6 @@ def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path, monkeypatc
             rows[-1]["compiler_observation"] = observed.to_dict()
     assert completed_commands == {"--version", "Main.lean"}
     # Both bodies prove True. Only one of them was submitted for this receipt.
-    from dataclasses import replace
-
     prepare = backend._tool_request
     selected = "theorem wanted : True := by trivial\n"
     compiled_before = len(compile_observations)
@@ -5662,3 +5672,68 @@ def test_lean_punctuated_unused_binder_still_requires_a_unique_dependency_report
         assert outcome.receipt.axiom_report.axioms == ()
     else:
         assert outcome.receipt.diagnostics
+
+
+@pytest.mark.parametrize("mode", ["failed", "source-only"])
+@pytest.mark.parametrize("change", [
+    "exact", "source-alias", "source", "translation", "binding-mode", "missing-proposition",
+])
+def test_lean_nonverdict_outcome_keeps_the_original_request_payload(mode, change):
+    """A repair agent must see diagnostics only for the source and goal that produced them."""
+    from dataclasses import replace
+
+    source = "theorem wanted : True := by trivial\n"
+    if mode == "failed":
+        outcome, calls, original = _bound_lean_outcome(source=source, stdout="")
+        assert outcome.receipt.diagnostics and outcome.receipt.expected_proposition == "True"
+    else:
+        outcome, calls, original = _bound_lean_outcome(
+            source=source, name=None, proposition=None,
+            stdout=_axiom_message("'wanted' does not depend on any axioms"),
+        )
+        assert outcome.result.status is ResultStatus.CANDIDATE
+        assert outcome.receipt.expected_proposition == ""
+    assert len(calls) == 1 and not outcome.receipt.accepted
+    payload = original.payload.to_dict()
+    if change == "source-alias":
+        payload["checked_source"] = payload.pop("source")
+    elif change == "source":
+        payload["source"] += "-- a different submission\n"
+    elif change == "translation":
+        payload["translation"] = _translation("lean4")
+    elif change == "binding-mode":
+        if mode == "failed":
+            del payload["expected_declaration"], payload["expected_proposition"]
+        else:
+            payload.update(expected_declaration="wanted", expected_proposition="True")
+    elif change == "missing-proposition":
+        payload["expected_declaration"] = "wanted"
+        payload.pop("expected_proposition", None)
+
+    request = replace(original, payload=FrozenMap(payload))
+    if change in {"exact", "source-alias"}:
+        replayed = _rebind_lean_outcome(outcome, request, source)
+        assert not replayed.receipt.accepted
+        assert replayed.result.status is outcome.result.status
+        assert replayed.result.diagnostics == outcome.result.diagnostics
+    else:
+        with pytest.raises(LeanKernelError, match="outcome .*receipt .*request"):
+            _rebind_lean_outcome(outcome, request, source)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("field, other", [
+    ("expected_declaration", "alternative"),
+    ("expected_proposition", "(True)"),
+])
+def test_lean_failed_diagnostics_cannot_move_between_requested_goals(field, other):
+    from dataclasses import replace
+
+    source = "theorem wanted : True := by trivial\ntheorem alternative : True := by trivial\n"
+    outcome, calls, original = _bound_lean_outcome(source=source, stdout="")
+    assert not outcome.receipt.accepted and outcome.receipt.diagnostics
+    assert outcome.receipt.expected_obligation_declaration
+    request = replace(original, payload=FrozenMap({**original.payload.to_dict(), field: other}))
+    with pytest.raises(LeanKernelError, match="outcome .*receipt .*request"):
+        _rebind_lean_outcome(outcome, request, source)
+    assert len(calls) == 1

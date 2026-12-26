@@ -1,5 +1,21 @@
 # Current handoff
 
+### Keep failed Lean diagnostics with their original request
+
+Before using a failure to repair a proof, reconstruct the outcome against
+the request that produced it. Changing the submitted source, translation,
+declaration or proposition now invalidates the replay, even if the caller
+rebuilds the surrounding identifiers. A valid replay can still use another
+supported source key for identical source text.
+
+Ten mismatched replays previously succeeded. All 22 focused cases now
+pass within the 916 software passes. The ten opt-in tests passed separately
+on Lean 4.34.1. For example, Lean rejected `wanted : True` when the
+request required `False`. Its failure could no longer be attached to a
+request for `True`. The [fixture proof caches and test summary](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b827812ad89992ba9da9b328e0d86d14e895434a/experiments/20261226-native-lean-diagnostics-fcb3466d524d)
+preserve a historical record alongside three current records. The examples
+carry no statutory approval.
+
 ### Verify the Constitution archive before using proof feedback
 
 [Replay the Constitution archive](guides/uscode_source_coordinates.md#replay-the-constitution-archive) covers the retained Archives texts, all 40 family checks and the exact reversal contract in IPFSLogic 0.25. Start with `Constitution.Transcription.read`. Keep edition, locator, issues, rule, ordinal and original bytes together. A rejected submission earns no length reward. A successful replay identifies a proposal and its source. It gives no decision on legal force.
