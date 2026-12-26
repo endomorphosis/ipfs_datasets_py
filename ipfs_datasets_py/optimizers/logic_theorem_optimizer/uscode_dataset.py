@@ -11,7 +11,28 @@ import re
 import stat
 from typing import Any, BinaryIO, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
-from .legal_samples import LegalSample, build_us_code_sample
+from .legal_samples import LegalSample, LegalSampleValidationError, build_us_code_sample
+
+
+def _resolve_release_vector(
+    resolver: Any, record: "USCodeParquetRecord"
+) -> tuple[str, Sequence[float]] | None:
+    """Resolve ``(model_tag, vector)`` for one record, or None if unmapped."""
+    get_vector = getattr(resolver, "vector_for_entry_cid", None)
+    get_legal = getattr(resolver, "vector_for_legal_id", None)
+    model_tag = str(getattr(resolver, "model_tag", "uscode:vectors") or "uscode:vectors")
+    if get_vector is not None and record.ipfs_cid:
+        try:
+            return model_tag, get_vector(record.ipfs_cid)
+        except (KeyError, ValueError):
+            pass
+    if get_legal is not None:
+        try:
+            legal_id = f"usc:us:{record.title_number}:{record.section_number}"
+            return model_tag, get_legal(legal_id, text=record.text)
+        except (KeyError, ValueError, TypeError):
+            pass
+    return None
 
 HF_USCODE_DATASET_ID = "justicedao/ipfs_uscode"
 USCODE_PARQUET_DIR = "uscode_parquet"
@@ -250,24 +271,41 @@ class USCodeParquetRecord:
         *,
         embedding_vector: Optional[Sequence[float]] = None,
         embedding_model: Optional[str] = None,
+        vector_resolver: Optional[Any] = None,
+        require_provenance: bool = False,
     ) -> LegalSample:
-        """Convert this record into the modal parser's legal sample contract."""
-        resolved_embedding_model = (
-            embedding_model
-            if embedding_model is not None
-            else (
-                f"uscode:{USCODE_EMBEDDINGS_PARQUET}"
-                if embedding_vector is not None
-                else "mock:stable-sha256"
-            )
-        )
+        """Convert this record into the modal parser's legal sample contract.
+
+        ``vector_resolver`` is an optional ``UscodeReleaseVectors`` (or any
+        object with ``model_tag`` plus ``vector_for_entry_cid`` /
+        ``vector_for_legal_id``): the record's ``ipfs_cid`` is tried as an
+        entry_cid first, then the derived ``usc:us:{title}:{section}``
+        legal_id. With ``require_provenance``, an unresolvable record raises
+        instead of falling back to the tagged mock embedding.
+        """
+        resolved_vector = embedding_vector
+        resolved_model = embedding_model
+        if resolved_vector is None and vector_resolver is not None:
+            resolved = _resolve_release_vector(vector_resolver, self)
+            if resolved is not None:
+                resolved_model, resolved_vector = resolved
+        if resolved_vector is None:
+            if require_provenance:
+                raise LegalSampleValidationError(
+                    "require_provenance refuses the mock embedding fallback: "
+                    f"no release vector for {self.title_number} U.S.C. {self.section_number}"
+                )
+            resolved_model = resolved_model if resolved_model is not None else "mock:stable-sha256"
+        elif resolved_model is None:
+            resolved_model = f"uscode:{USCODE_EMBEDDINGS_PARQUET}"
         return build_us_code_sample(
             title=self.title_number,
             section=self.section_number,
             citation=self.citation,
             text=self.text,
-            embedding_model=resolved_embedding_model,
-            embedding_vector=embedding_vector,
+            embedding_model=resolved_model,
+            embedding_vector=resolved_vector,
+            require_provenance=require_provenance,
         )
 
 

@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Trace a definition through review](docs/guides/uscode_source_coordinates.md#trace-a-definition-through-review). IPFSLogic 0.26 follows references within the same source record and checks which independent replies can earn feedback. Shorter proofs and clauses earn credit only after the program and its inverse pass the same checks.
+
 [Replay the Constitution archive](docs/guides/uscode_source_coordinates.md#replay-the-constitution-archive). IPFSLogic 0.25 checks complete ordered readings and exact source reconstruction before comparing proof and clause lengths. The review guide lists the formal claims and assumptions for 40 logic families.
 
 [Check competing definition readings](docs/guides/uscode_source_coordinates.md#check-competing-definition-readings). IPFSLogic 0.24 preserves alternatives, checks both translation directions and prices proofs only after the entire candidate list agrees.

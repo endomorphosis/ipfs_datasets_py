@@ -3413,6 +3413,17 @@ def _compare_ranked_context_inputs(prior, current, configs, payloads, manifest, 
                 != stable_digest(without(current["input_receipt"], variable_input))):
         raise InvalidEvaluationArtifactError(scope + " requires matched decoder custody, tokenizer, transport and budgets")
 
+    # With the same producer and split, ordered retrieval inputs determine
+    # the rich payload, which determines the expanded examples. Two rankings
+    # may still select the same examples.
+    left, right = prior["fixed_commitment"], current["fixed_commitment"]
+    if (left["context_inputs_sha256"] == right["context_inputs_sha256"]
+            and left["rich_payload_sha256"] != right["rich_payload_sha256"]):
+        raise InvalidEvaluationArtifactError(scope + " same context inputs produced different payloads")
+    if (left["rich_payload_sha256"] == right["rich_payload_sha256"]
+            and left["context_records_sha256"] != right["context_records_sha256"]):
+        raise InvalidEvaluationArtifactError(scope + " same context payload produced different records")
+
     shared_examples = {}
     for config, payload in zip(configs, payloads, strict=True):
         _check_reviewed_context_split(manifest, config, payload["reference_population"], scope=scope)
@@ -4782,25 +4793,43 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         panels = [(prior_generation, prior_payload, prior_config)]
         if not single_observation_replay:
             panels.append((next_generation, next_payload, next_config))
+        if compact_panel is not None:
+            panels.append((compact_generation, compact_payload, compact_config))
         for generation, payload, config in panels:
-            if "rich_training_context" in config:
-                continue
             receipt = generation["input_receipt"]
-            if receipt is not None:
+            if receipt is None:
+                continue
+            if "rich_training_context" not in config:
                 try:
                     _check_observed_source_only_retention_receipt(receipt, payload["reference_population"])
                 except InvalidEvaluationArtifactError:
                     raise
                 except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
                     raise InvalidEvaluationArtifactError("normal retention source-only wire could not be replayed") from error
+            # The producer decodes each source body losslessly. A completed
+            # output with the same tokenizer and IDs must recover those bytes,
+            # including when another arm or a different row emitted it.
+            tokenizer = receipt["tokenizer_contract"]
+            tokenizer_digest = stable_digest(tokenizer)
+            empty = stable_digest([tokenizer["bos_token_id"], tokenizer["eos_token_id"]])
+            for row in receipt["row_commitments"]:
+                token_digest = row["source_token_ids_sha256"]
+                require(token_digest != empty, "source token sequence has no body")
+                key = (tokenizer_digest, token_digest)
+                if key in observed_decodings:
+                    text = observed_decodings[key]
+                    require(text is not None and sha256(text.encode("utf-8")).hexdigest() == row["source_wire_sha256"],
+                            "source token IDs contradict saved decoding")
     if selection_comparison:
-        # The input owner hashes the ordered prepared records, including their
-        # exact source wires and token IDs. A single digest cannot identify
-        # different record projections across context treatments.
+        # These arms share a lossless tokenizer. Identical token IDs must
+        # decode to the same source wire, even across different rows or arms.
+        # The input owner hashes the ordered records, excluding ranking metadata.
         generations = [prior_generation, next_generation]
         if compact_panel is not None:
             generations.append(compact_generation)
         observed_prepared_records = {}
+        digest_by_rows = {}
+        wire_by_token_digest = {}
         observed_prompt_lengths = {}
         for arm, generation in zip(row_phases, generations, strict=True):
             receipt = generation["input_receipt"]
@@ -4809,6 +4838,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             digest = receipt["prepared_records_sha256"]
             require(observed_prepared_records.setdefault(digest, rows) == rows,
                     "one prepared record digest describes different saved rows")
+            require(digest_by_rows.setdefault(rows, digest) == digest,
+                    "same ordered prepared rows have different record digests")
+            for _, _, wire, token_digest in rows:
+                require(wire_by_token_digest.setdefault(token_digest, wire) == wire,
+                        "one token digest describes different source wires")
             if ranked_context_inputs is not None and row_phases[arm] is not None:
                 for prepared, observed in zip(receipt["row_commitments"], row_phases[arm]["rows"], strict=True):
                     wire, tokens = prepared["source_wire_sha256"], observed["prompt_tokens"]

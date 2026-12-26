@@ -911,9 +911,9 @@ class _ReviewedSourceUseTracker:
             _need(not any(parent == physical_parent and max(begin, start) < min(finish, end)
                 for parent, begin, finish in self.physical_norm_intervals),
                 "overlapping interpretations are not two distinct normative uses")
-        provision_id = uscode_identity.logical_occurrence_provision_id(version["provision_id"])
-        release_id = uscode_identity.logical_occurrence_release_id(version["release_id"], raw_sha256=raw_sha)
-        legal_revision = (release_id, version["edition"], provision_id)
+        legal_revision = uscode_identity.logical_occurrence_revision(
+            release_id=version["release_id"], raw_sha256=raw_sha,
+            provision_id=version["provision_id"], edition=version["edition"])
         _need(raw_sha not in self.raw_views or self.raw_views[raw_sha] == view_sha,
               "same raw source across different extracted views requires unsupported source-view alignment")
         _need(legal_revision not in self.logical_views or self.logical_views[legal_revision] == view_sha,
