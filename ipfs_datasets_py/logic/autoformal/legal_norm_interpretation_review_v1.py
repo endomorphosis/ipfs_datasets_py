@@ -60,17 +60,23 @@ def _same(left, right):
     return _wire(left) == _wire(right)
 
 
-def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_budget=None):
+def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_budget=None,
+                           cache_short_text=False):
     budget, nodes = MAX_INPUT_BYTES, max_nodes
     digest = hashlib.sha256()
     update = digest.update
+    text_wires = {} if cache_short_text else None
+    reused_text = False
 
-    def token(tag, raw):
+    def charge(size):
         nonlocal budget
-        size = len(raw)
         budget -= size + 16
         if budget < 0:
             raise ValueError("aggregate review input byte bound exceeded")
+
+    def token(tag, raw):
+        size = len(raw)
+        charge(size)
         if size < 4096:
             update(b"%s%d:%s" % (tag, size, raw))
         else:
@@ -79,7 +85,7 @@ def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_b
             update(raw)
 
     def visit(item, depth):
-        nonlocal nodes, container_budget
+        nonlocal nodes, container_budget, text_wires, reused_text
         nodes -= 1
         if nodes < 0 or depth > 96:
             raise ValueError("bounded review input structure required")
@@ -109,6 +115,26 @@ def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_b
         elif kind is bytes:
             _need(len(item) <= min(budget, 32 * 1024**2), "bounded exact review bytes required")
             token(b"b", item)
+        elif text_wires is not None and kind is str and len(item) <= 128:
+            retained = text_wires.get(item)
+            if retained is not None and retained[0] <= budget:
+                size, frame = retained
+                charge(size)
+                update(frame)
+                reused_text = True
+            else:
+                raw = scalar_wire(item, budget)
+                if len(text_wires) < 512:
+                    size = len(raw)
+                    frame = b"j%d:%s" % (size, raw)
+                    charge(size)
+                    text_wires[item] = (size, frame)
+                    update(frame)
+                else:
+                    if not reused_text:
+                        # The bounded table found no repeats in this population.
+                        text_wires = None
+                    token(b"j", raw)
         else:
             if scalar_wire is None:
                 raw = correspondence_owner._wire(item, budget)
@@ -738,6 +764,11 @@ _PARENT_CONTEXT_REQUIREMENTS = (
     "definition", "authority", "antecedent", "shared_qualifier", "temporal_origin", "referenced_provision",
 )
 _PARENT_SCALAR_WIRE = correspondence_owner._scalar_wire
+_PARENT_SCALAR_WIRE_BINDINGS = (
+    _PARENT_SCALAR_WIRE, _PARENT_SCALAR_WIRE.__code__,
+    correspondence_owner._need, correspondence_owner._need.__code__,
+    json.encoder, json.encoder.encode_basestring,
+)
 
 
 def _parent_review_fingerprint(value):
@@ -747,7 +778,17 @@ def _parent_review_fingerprint(value):
     scalar encoder is captured directly, bypassing the instrumentable general
     correspondence encoder used by the original detaching snapshot.
     """
-    return _review_input_snapshot(value, 1_500_000, _PARENT_SCALAR_WIRE, detach=False)[1]
+    scalar, scalar_code, require, require_code, encoder, encode_string = _PARENT_SCALAR_WIRE_BINDINGS
+    # Only the captured pure encoder can reuse an immutable string wire.
+    # The traversal still charges and commits each occurrence independently.
+    cache_short_text = (
+        _PARENT_SCALAR_WIRE is scalar and scalar.__code__ is scalar_code
+        and correspondence_owner._need is require and require.__code__ is require_code
+        and correspondence_owner.json is json and json.encoder is encoder
+        and encoder.encode_basestring is encode_string
+    )
+    return _review_input_snapshot(value, 1_500_000, _PARENT_SCALAR_WIRE,
+                                  detach=False, cache_short_text=cache_short_text)[1]
 
 
 def _copy_parent_review_snapshot(value, container_budget):

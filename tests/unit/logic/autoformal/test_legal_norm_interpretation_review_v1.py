@@ -1468,6 +1468,44 @@ def test_review_snapshot_hash_only_enforces_original_byte_and_structure_bounds(o
     fingerprint_and_snapshot(b"x" * 65, "bounded exact review bytes required")
 
 
+def test_parent_review_charges_every_repeated_string_wire(owner, monkeypatch):
+    value = 'é\n"'
+    sequence = [value, value]
+    size = len(correspondence._scalar_wire(value, 100))
+    expected = owner._snapshot_commitment(sequence)
+    # Each scalar and the one-byte list length have 16 bytes of framing.
+    exact = 17 + 2 * (size + 16)
+    monkeypatch.setattr(owner, "MAX_INPUT_BYTES", exact)
+    assert owner._parent_review_fingerprint(sequence) == expected
+    monkeypatch.setattr(owner, "MAX_INPUT_BYTES", exact - 1)
+    with pytest.raises(ValueError, match="aggregate review input byte bound exceeded"):
+        owner._parent_review_fingerprint(sequence)
+    monkeypatch.setattr(owner, "MAX_INPUT_BYTES", 17 + (size + 16) + size - 1)
+    with pytest.raises(ValueError, match="complete JSON byte bound exceeded"):
+        owner._parent_review_fingerprint(sequence)
+
+
+@pytest.mark.parametrize("replacement", ["scalar", "string_encoder"])
+def test_parent_review_does_not_reuse_outputs_of_replaced_scalar_path(owner, monkeypatch, replacement):
+    value = "same string"
+    sequence = [value, value]
+    expected = owner._parent_review_fingerprint(sequence)
+    seen = []
+    if replacement == "scalar":
+        target, name = owner, "_PARENT_SCALAR_WIRE"
+    else:
+        target, name = correspondence.json.encoder, "encode_basestring"
+    original = getattr(target, name)
+
+    def observe(text, *args):
+        seen.append(text)
+        return original(text, *args)
+
+    monkeypatch.setattr(target, name, observe)
+    assert owner._parent_review_fingerprint(sequence) == expected
+    assert seen == sequence
+
+
 def _cold_parent_dependency_binding_owner(owner):
     name = "ipfs_datasets_py.logic.autoformal._parent_dependency_binding_review"
     spec = importlib.util.spec_from_file_location(name, Path(owner.__file__))
