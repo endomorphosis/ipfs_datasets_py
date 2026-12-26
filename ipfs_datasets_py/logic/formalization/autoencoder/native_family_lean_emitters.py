@@ -573,6 +573,8 @@ def emit_projection(row):
         return program_document(payload)
     if family=='authorization' and isinstance(payload,dict):
         return authorization_document(payload)
+    if family=='concurrency' and isinstance(payload,dict):
+        return concurrency_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -3548,3 +3550,24 @@ def authorization_document(payload):
     require(payload.get('schema_version') == 'authorization-ir/v1', 'authorization_schema_required')
     inner = {key: value for key, value in payload.items() if key != 'profile_id'}
     return authz.emit_authorization(inner)
+
+
+_CONCURRENCY_NATIVE_PROFILE = 'concurrency_native'
+
+
+def concurrency_document(payload):
+    """Route concurrency IR through the closed-fragment lowering.
+
+    Only the closed fragment is routed; interpreted runs stay outside
+    this path. The envelope validates the dispatch shape and strips
+    it; exact roundtrip, bounds and canonical-statement checks stay in
+    the concurrency lowering.
+    """
+    from . import native_concurrency_lean as concurrent
+    require(type(payload) is dict, 'concurrency_payload_required')
+    require(payload.get('profile_id', _CONCURRENCY_NATIVE_PROFILE) == _CONCURRENCY_NATIVE_PROFILE,
+            'concurrency_named_profile_required')
+    require(payload.get('schema_version') == 'concurrency-ir/v1', 'concurrency_schema_required')
+    require('interpretation' not in payload, 'concurrency_interpreted_run_not_routed')
+    inner = {key: value for key, value in payload.items() if key != 'profile_id'}
+    return concurrent.emit_concurrency(inner)
