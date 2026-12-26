@@ -1,5 +1,28 @@
 # Current handoff
 
+### Match proof bodies to the declaration Lean checks
+
+Use verifier v14 and aggregate coverage v18 for new checks. Lean 4.34.1
+accepted a global `def Law.wanted : True` while the old verifier selected
+an inner theorem proving `False → False` under `namespace _root_.Law`.
+Both declarations were valid. The empty axiom report described the wrong
+proof. The verifier now refuses this namespace header before dispatch.
+The ordinary `namespace Law` control still compiles. Retain historical
+v13 receipts with their original IDs and recheck the source for reuse.
+
+Local verification covered 2,413 distinct cases. The 922 kernel software
+cases and 1,480 cache, migration and coordination cases passed. The same
+11 cases skipped in software mode passed separately on installed Lean
+4.34.1, including six expected compiler refusals across the suite.
+The catalog tests used synthetic data. Physical DuckDB qualification
+remains separate.
+
+The [fictional caches and verification summary](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/f20cda17365d611f4f9163a369b920b8cdb41f6e/experiments/20261226-lean-namespace-v14-ca19e3280a0b)
+include three current records and one historical record. Replaying
+two checked proofs of one obligation gave the 16-byte proof a reward of
+0.9846 and the 47-byte proof 0.9561. The update reused cached evidence
+without running Lean again. No statutory interpretation was approved.
+
 ### 2026-12-26 Source identity across reviewed splits and decoder comparisons
 
 Source review and V2/V3 admission now check a recognized GovInfo
@@ -55,7 +78,7 @@ pass within the 916 software passes. The ten opt-in tests passed separately
 on Lean 4.34.1. For example, Lean rejected `wanted : True` when the
 request required `False`. Its failure could no longer be attached to a
 request for `True`. The [fixture proof caches and test summary](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b827812ad89992ba9da9b328e0d86d14e895434a/experiments/20261226-native-lean-diagnostics-fcb3466d524d)
-preserve a historical record alongside three current records. The examples
+preserve a historical record alongside three then-current v13 records. The examples
 carry no statutory approval.
 
 ### Verify the Constitution archive before using proof feedback
@@ -70,7 +93,7 @@ The proof cache now checks any declared artifact and obligation digests in the
 translation request against the selected binding. Sixteen negative cases had
 accepted a foreign or null digest, including a different obligation with the
 same rendered proposition. Omission remains compatible. Aggregate DuckDB
-coverage advances to `bound-v2-coherent-coverage/v17`. Read older projections
+coverage advanced to `bound-v2-coherent-coverage/v17`. Read older projections
 as history and derive current coverage from the underlying proof evidence.
 
 The local runs covered 1,414 distinct passing cases after removing overlap.

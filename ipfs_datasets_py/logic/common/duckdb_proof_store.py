@@ -75,8 +75,9 @@ PROOFS_CATALOG_NAME: Final = "proofs"
 LEGAL_FORMAL_OBLIGATION_COVERAGE: Final = "declared_formal_obligation_coverage"
 # Earlier aggregates cannot distinguish pre-dispatch source or slot substitution.
 # v15 projects fictional Lean observations only within trusted fixture sources.
-# Only v17 checks asserted translation input identities before projecting coverage.
-LEGAL_FORMAL_COVERAGE_VERSION: Final = "bound-v2-coherent-coverage/v17"
+# v17 checks asserted translation input identities before projecting coverage.
+# v18 excludes proofs selected with ambiguous _root_ namespace headers.
+LEGAL_FORMAL_COVERAGE_VERSION: Final = "bound-v2-coherent-coverage/v18"
 SQL_MAX_ENTRY_JSON_BYTES: Final = 8 * 1024 * 1024
 SQL_MAX_KEY_JSON_BYTES: Final = 64 * 1024
 SQL_MAX_PREMISES: Final = 4096

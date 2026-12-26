@@ -1668,7 +1668,7 @@ def test_current_lean_verification_profile_survives_bound_cache_wire_replay(tmp_
     assert reopened.theorem_receipt_results(expected_context=context) == (receipt,)
 
 
-@pytest.mark.parametrize("version", ["v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10"])
+@pytest.mark.parametrize("version", ["v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v13"])
 def test_retired_lean_verification_receipt_remains_archival_without_cache_authority(tmp_path: Path, version: str) -> None:
     from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelError, LeanKernelReceipt
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -2037,6 +2037,7 @@ def test_bound_migration_does_not_alias_distinct_receipts_with_omitted_addresses
     ("bound-v2-coherent-coverage/v14", True),
     ("bound-v2-coherent-coverage/v15", True),
     ("bound-v2-coherent-coverage/v16", True),
+    ("bound-v2-coherent-coverage/v17", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
