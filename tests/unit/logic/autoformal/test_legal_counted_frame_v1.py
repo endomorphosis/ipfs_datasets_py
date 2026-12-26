@@ -1272,3 +1272,299 @@ def test_relation_binding_resealed_reports_and_final_serialization_mutations_are
             patch.setattr(binding, "_relation_binding_wire", serialize)
             with pytest.raises(ValueError):
                 _relation_binding_prepare(relation_binding_request)
+
+
+def _counted_trace_request(relation_binding_request, *, counts=(4, 3, 4),
+                           kind="finite", loop_start=None, position=0):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.software_verification.trace import TraceIR
+
+    # These unrelated atoms intentionally contradict the local Detail count.
+    states = [SimpleNamespace(time=5 + index * 3,
+                             valuations={"counted.detail.at-most-three": size > 3})
+              for index, size in enumerate(counts)]
+    trace = TraceIR.from_state_sequence(states, trace_kind=kind, loop_start=loop_start)
+    frames = [{"event_id": event.event_id, "event_frame": "E", "time_frame": f"T{index}"}
+              for index, event in enumerate(trace.events)]
+    objects = [f"obj-{index}" for index in range(4)]
+    request_body = wire(relation_binding_request)
+    member_rows, detail_rows = [], []
+    for frame, size in zip(frames, counts, strict=True):
+        for item in objects[:size]:
+            row = [item, frame["event_frame"], frame["time_frame"]]
+            member_rows.append(row)
+            detail_rows.append([objects[0], *row])
+    return {
+        "schema": "legal-counted-relation-next-request/v1",
+        "relation_request_raw_utf8": request_body.decode("utf-8"),
+        "relation_request_sha256": sha(request_body),
+        "trace": trace.to_dict(), "frames": frames, "position": position,
+        "object_ids": objects, "actor": objects[0], "event_frame_ids": ["E"],
+        "time_frame_ids": [frame["time_frame"] for frame in frames],
+        "member_rows": member_rows, "detail_rows": detail_rows,
+    }
+
+
+def _counted_trace_prepare(request):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_relation_trace_v1 as bridge
+
+    body = wire(request)
+    return bridge.prepare_counted_relation_next_v1(body, expected_request_sha256=sha(body))
+
+
+def test_counted_relation_next_replays_the_typed_child_in_its_bound_fibre(relation_binding_request):
+    request = _counted_trace_request(relation_binding_request)
+    before = deepcopy(request)
+    report = _counted_trace_prepare(request)
+    cap_member, coverage, cap_detail = _relation_binding_parts(relation_binding_request)
+    tables = {"Member": set(map(tuple, request["member_rows"])),
+              "Detail": set(map(tuple, request["detail_rows"]))}
+    domains = _relation_binding_domains(objects=request["object_ids"], events=("E",),
+                                        times=("T0", "T1", "T2"))
+    assert [item["detail_count"] for item in report["observations"]] == [4, 3, 4]
+    for frame, observation in zip(request["frames"], report["observations"], strict=True):
+        values = {"actor": request["actor"], "event": frame["event_frame"], "time": frame["time_frame"]}
+        assert observation["member_within_cap"] == finite(cap_member, tables, domains, values)
+        assert observation["detail_implies_member"] == finite(coverage, tables, domains, values)
+        assert observation["detail_within_cap"] == finite(cap_detail, tables, domains, values)
+    assert report["next"] == {"position": 1, "verdict": "true"}
+    assert report["trace_id"] == request["trace"]["trace_id"]
+    assert report["typed_expression_content_digest"] == relation_binding_request["expression"]["content_digest"]
+    assert report["target_typed_path"] == "/root/arguments/0/arguments/0/arguments/0/arguments/1"
+    assert request == before
+    assert not any(report["authority"].values())
+    assert not report["native_build_executed"]
+
+
+@pytest.mark.parametrize(("kind", "loop_start", "expected_successor", "verdict"), [
+    ("finite", None, None, "false"),
+    ("finite_prefix", None, None, "inconclusive"),
+    ("infinite", 1, 1, "true"),
+])
+def test_counted_relation_next_distinguishes_trace_ends(
+        relation_binding_request, kind, loop_start, expected_successor, verdict):
+    request = _counted_trace_request(relation_binding_request, counts=(4, 3, 3), kind=kind,
+                                     loop_start=loop_start, position=2)
+    report = _counted_trace_prepare(request)
+    assert report["next"] == {"position": expected_successor, "verdict": verdict}
+    assert _counted_trace_prepare(request | {"position": 0})["next"]["verdict"] == "true"
+
+
+def test_counted_relation_next_rebinds_the_fibre_instead_of_using_clock_or_atoms(relation_binding_request):
+    request = _counted_trace_request(relation_binding_request)
+    request["event_frame_ids"].append("Other")
+    request["frames"][2]["event_frame"] = "Other"
+    # All four roles retain their literal meanings. Add a different event at T1
+    # containing four objects, leaving the original event at T1 with three.
+    request["member_rows"].extend([[obj, "Other", "T1"] for obj in request["object_ids"]])
+    request["detail_rows"].extend([[request["actor"], obj, "Other", "T1"]
+                                   for obj in request["object_ids"]])
+    assert _counted_trace_prepare(request)["next"]["verdict"] == "true"
+    request["frames"][1]["event_frame"] = "Other"
+    assert _counted_trace_prepare(request)["next"]["verdict"] == "false"
+    request["frames"][1]["time_frame"] = "T2"
+    assert _counted_trace_prepare(request)["next"]["verdict"] == "true"
+
+
+def test_counted_relation_next_distinguishes_actor_object_and_vacuous_coverage(relation_binding_request):
+    request = _counted_trace_request(relation_binding_request, counts=(3, 4))
+    request["member_rows"].remove(["obj-3", "E", "T1"])
+    over = _counted_trace_prepare(request)
+    target = over["observations"][1]
+    assert target["member_within_cap"] and not target["detail_implies_member"]
+    assert not target["detail_within_cap"]
+    assert over["next"]["verdict"] == "false"
+    request["detail_rows"] = [[obj, actor, event, time]
+                              for actor, obj, event, time in request["detail_rows"]]
+    swapped = _counted_trace_prepare(request)
+    assert swapped["observations"][1]["detail_count"] == 1
+    assert swapped["next"]["verdict"] == "true"
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (lambda r: r["frames"].pop(), "one binding per trace event"),
+    (lambda r: r["frames"][1].update(event_id="event:0"), "event identity"),
+    (lambda r: r["object_ids"].append(r["object_ids"][0]), "distinct object identities"),
+    (lambda r: r["detail_rows"].append(list(r["detail_rows"][0])), "duplicate Detail"),
+    (lambda r: r["frames"][1].update(time_frame="missing"), "declared event and time frame"),
+    (lambda r: r["member_rows"][0].__setitem__(2, "missing"), "typed Member"),
+    (lambda r: r["detail_rows"][0].__setitem__(0, "missing"), "typed Detail"),
+    (lambda r: r.update(actor="missing"), "actor"),
+    (lambda r: r.update(position=True), "position"),
+    (lambda r: r.update(relation_request_sha256="0" * 64), "binding request byte pin"),
+    (lambda r: r["trace"]["events"][1].update(event_id="rewritten"), "trace_id"),
+])
+def test_counted_relation_next_rejects_incomplete_or_crossed_bindings(
+        relation_binding_request, change, message):
+    request = _counted_trace_request(relation_binding_request, position=2)
+    change(request)
+    with pytest.raises(ValueError, match=message):
+        _counted_trace_prepare(request)
+
+
+def test_counted_relation_next_regenerates_exact_report_and_rejects_resealed_claims(relation_binding_request):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_relation_trace_v1 as bridge
+
+    request = _counted_trace_request(relation_binding_request)
+    body = wire(request)
+    report = _counted_trace_prepare(request)
+    report_sha = sha(wire(report))
+    assert bridge.validate_counted_relation_next_v1(report, body, expected_request_sha256=sha(body),
+        expected_report_sha256=report_sha) == report
+    changed = deepcopy(report)
+    changed["next"]["verdict"] = "false"
+    with pytest.raises(ValueError, match="authoritative replay"):
+        bridge.validate_counted_relation_next_v1(changed, body, expected_request_sha256=sha(body),
+            expected_report_sha256=sha(wire(changed)))
+    with pytest.raises(ValueError, match="request SHA256"):
+        bridge.prepare_counted_relation_next_v1(body, expected_request_sha256="0" * 64)
+
+
+@pytest.fixture(scope="module")
+def counted_next_native_backend(tmp_path_factory):
+    """Use the installed Lean alongside the existing opt-in native Lake path."""
+    import os
+
+    from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    if os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1":
+        pytest.skip("set IPFS_DATASETS_RUN_NATIVE_LEAN=1 for actual Lean checks")
+    lake = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    assert lake, "explicit installed native Lake ELF path required"
+    path = Path(lake)
+    assert path.is_absolute() and path.resolve(strict=True) == path
+    executable = path.with_name("lean")
+    assert executable.resolve(strict=True) == executable
+    for tool in (path, executable):
+        assert tool.is_file() and os.access(tool, os.X_OK) and tool.read_bytes()[:4] == b"\x7fELF"
+    return LeanKernelBackend(
+        executable=str(executable),
+        approved_axioms=(),
+        runner=ResourceAdmittedToolRunner(
+            cpu_slots=1,
+            child_process_slots=1,
+            workspace_root=tmp_path_factory.mktemp("counted-next-kernel"),
+        ),
+    )
+
+
+def _check_counted_next_native(backend, report, proposition, output, *, proof="rfl"):
+    from ipfs_datasets_py.logic.backends.kernel.lean import (
+        instrument_lean_source_for_axioms,
+        lean_expected_obligation_declaration,
+    )
+    from ipfs_datasets_py.logic.backends.kernel.wasm import content_digest
+    from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest, ExecutionBounds, QueryKind
+
+    body = report["lean_body"]
+    assert body.startswith("namespace LegalCountedTrace\n")
+    assert body.rstrip().endswith("end LegalCountedTrace")
+    theorem = "countedTraceFixtureVerdict"
+    source = body + f"\n\ntheorem {theorem} : {proposition} := by {proof}\n"
+    identity = sha(wire({"body_sha256": sha(body.encode("utf-8")), "proposition": proposition}))
+    request = BackendRequest(
+        request_id=f"counted-trace-native-request:{identity}",
+        claim_id=f"counted-trace-native-claim:{identity}",
+        declaration_id=theorem,
+        claim_digest=identity,
+        obligation_id=f"counted-trace-native-obligation:{identity}",
+        obligation_digest=identity,
+        assumption_ids=(),
+        logic_family="lean4",
+        query_kind=QueryKind.THEOREM_PROOF,
+        bounds=ExecutionBounds(timeout_ms=30_000, max_memory_bytes=512 * 1024**2, max_output_bytes=65_536),
+        requested_backend_id="lean",
+        payload={
+            "source": source,
+            "encoding": "lean4",
+            "expected_declaration": theorem,
+            "expected_proposition": proposition,
+        },
+    )
+    selected_binary = sha(Path(backend.executable).read_bytes())
+    outcome = backend.run(request)
+    receipt = outcome.receipt
+    (output / "counted-trace-bridge.json").write_bytes(wire(report))
+    (output / "counted-trace-kernel.json").write_bytes(wire({
+        "request": request.to_dict(), "receipt": receipt.to_dict(),
+        "result": outcome.result.to_dict(),
+    }))
+    assert receipt.request_digest == request.digest
+    assert receipt.submitted_source == source
+    assert receipt.source_binding.source_digest == content_digest(source)
+    assert receipt.theorem_name == theorem and receipt.expected_proposition == proposition
+    assert receipt.expected_obligation_declaration == lean_expected_obligation_declaration(
+        source, theorem, proposition)
+    assert receipt.compiled_source_digest == content_digest(instrument_lean_source_for_axioms(
+        source, theorem, expected_proposition=proposition))
+    assert receipt.native_identity is not None, outcome.result.reason
+    assert receipt.native_identity.observation_kind == "bounded_native_version_probe"
+    assert receipt.native_identity.resolved_executable == backend.executable
+    assert receipt.native_identity.executable_sha256 == selected_binary
+    assert receipt.native_identity_checked_after_compile, outcome.result.reason
+    return outcome
+
+
+@pytest.mark.parametrize(("kind", "position", "loop_start", "last_count", "expected"), [
+    pytest.param("finite", 0, None, 4, "some true", id="successor-at-cap"),
+    pytest.param("finite", 1, None, 4, "some false", id="successor-over-cap"),
+    pytest.param("finite", 2, None, 3, "some false", id="strong-finite-terminal"),
+    pytest.param("finite_prefix", 2, None, 3, "none", id="incomplete-prefix-terminal"),
+    pytest.param("infinite", 2, 1, 4, "some true", id="lasso-back-edge"),
+])
+def test_counted_relation_next_native_checks_generated_option_verdict(
+        counted_next_native_backend, relation_binding_request, kind, position, loop_start,
+        last_count, expected, tmp_path):
+    from ipfs_datasets_py.logic.backends.results import ResultStatus
+
+    report = _counted_trace_prepare(_counted_trace_request(
+        relation_binding_request, counts=(4, 3, last_count), kind=kind, position=position, loop_start=loop_start))
+    outcome = _check_counted_next_native(
+        counted_next_native_backend, report, f"LegalCountedTrace.nextDetailWithinCap = {expected}", tmp_path)
+    receipt = outcome.receipt
+    assert outcome.result.status is ResultStatus.PROVED, (outcome.result.reason, receipt.axiom_report)
+    assert receipt.accepted and receipt.expected_proposition_checked
+    assert receipt.axiom_report is not None
+    assert receipt.axiom_report.declaration == receipt.expected_obligation_declaration
+    assert receipt.axiom_report.source_path == "Main.lean"
+    assert receipt.axiom_report.axioms == ()
+    assert not receipt.axiom_report.contains_sorry_ax
+    assert not any(report["authority"].values())
+
+
+def test_counted_relation_next_native_rejects_wrong_successor_verdict(
+        counted_next_native_backend, relation_binding_request, tmp_path):
+    from ipfs_datasets_py.logic.backends.results import ResultStatus
+
+    # At position zero the successor has exactly three objects, so false is wrong.
+    report = _counted_trace_prepare(_counted_trace_request(
+        relation_binding_request, counts=(4, 3, 4), kind="finite", position=0, loop_start=None))
+    outcome = _check_counted_next_native(counted_next_native_backend, report,
+        "LegalCountedTrace.nextDetailWithinCap = some false", tmp_path, proof="decide")
+    assert outcome.result.status is ResultStatus.ERROR, outcome.result.reason
+    receipt = outcome.receipt
+    assert not receipt.accepted and not receipt.expected_proposition_checked
+    assert receipt.axiom_report is None
+    diagnostic = " ".join(receipt.diagnostics).casefold()
+    assert "decide" in diagnostic and "is false" in diagnostic, receipt.diagnostics
+
+
+def test_counted_relation_next_native_checks_both_coverage_and_the_ordered_frame(
+        counted_next_native_backend, relation_binding_request, tmp_path):
+    request = _counted_trace_request(relation_binding_request, counts=(3, 3))
+    request["event_frame_ids"].append("Other")
+    request["frames"][1]["event_frame"] = "Other"
+    request["member_rows"].extend([[obj, "Other", "T1"] for obj in request["object_ids"][:3]])
+    request["detail_rows"].extend([["obj-0", obj, "Other", "T1"] for obj in request["object_ids"]])
+    report = _counted_trace_prepare(request)
+    scope = "LegalCountedTrace"
+    frame = f"({scope}.EventFrame.v1, {scope}.TimeFrame.v1)"
+    proposition = (f"{scope}.memberWithinCap {frame} = true ∧ "
+                   f"{scope}.detailWithinCap {frame} = false ∧ "
+                   f"{scope}.detailImpliesMember {frame} = false ∧ "
+                   f"{scope}.nextDetailWithinCap = some false")
+    outcome = _check_counted_next_native(counted_next_native_backend, report, proposition, tmp_path,
+                                         proof="exact ⟨rfl, rfl, rfl, rfl⟩")
+    assert outcome.receipt.accepted and outcome.receipt.expected_proposition_checked
+    assert outcome.receipt.axiom_report.axioms == ()

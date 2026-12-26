@@ -2887,3 +2887,84 @@ def test_source_withheld_citation_without_operative_referenced_deadline_still_re
     assert result.text == f"Clerk must file {expected}."
     assert result.text_cid == cid_for_bytes(result.text.encode("utf-8"))
     assert len(result.component_trace) == 1 and receipt is not None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize(
+    "modality, actor, prose, reparsed_actor",
+    [
+        ("P", "no_clerk", "No clerk may file notice.", "clerk"),
+        ("O", "no_clerk", "No clerk must file notice.", "clerk"),
+        ("F", "no_clerk", "No clerk must not file notice.", "clerk"),
+        ("P", "none_of_the_clerks", "None of the clerks may file notice.", "of_the_clerks"),
+        ("P", "neither_clerk_nor_inspector", "Neither clerk nor inspector may file notice.", None),
+        ("P", "then_no_clerk", "Then no clerk may file notice.", "clerk"),
+        ("P", "no-fault_board", "No-fault board may file notice.", "no-fault_board"),
+    ],
+)
+def test_opaque_negated_actor_cannot_change_the_modal_or_actor(
+    calendar_profile, modality, actor, prose, reparsed_actor,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule(modality, actor, "file", "notice")
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    vocabulary = CanonicalAtomVocabulary(
+        actors=(actor, reparsed_actor) if reparsed_actor else (actor,),
+        actions=("file",),
+        objects=("notice",),
+    )
+    inverse = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(prose, "negated-actor-inverse", vocabulary)
+    )
+    if reparsed_actor is None:
+        assert inverse.status is OperationStatus.ABSTAINED
+        assert inverse.canonical_ir is None
+        assert not inverse.source_map
+        assert [issue.code for issue in inverse.unsupported_semantics] == [
+            "typed_deontic.unrepresented_actor_coordination",
+        ]
+    else:
+        assert inverse.status is OperationStatus.SUCCESS
+        assert inverse.canonical_ir.rules == (CanonicalRule("F", reparsed_actor, "file", "notice"),)
+        assert inverse.canonical_ir.ir_cid != ir.ir_cid
+
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.request_cid == request.request_cid
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "actor", "delimiter": "negated_subject"}
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize(
+    "modality, actor, prose",
+    [
+        ("P", "clerk", "Clerk may file notice."),
+        ("O", "clerk", "Clerk must file notice."),
+        ("F", "clerk", "Clerk must not file notice."),
+        ("P", "notary", "Notary may file notice."),
+        ("P", "nonprofit_board", "Nonprofit board may file notice."),
+        ("P", "clerk_from_the_office_of_no_return", "Clerk from the office of no return may file notice."),
+    ],
+)
+def test_plain_actor_keeps_its_explicit_modal_and_round_trips(calendar_profile, modality, actor, prose):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule(modality, actor, "file", "notice")
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == prose
+    assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid
+
+    vocabulary = CanonicalAtomVocabulary(actors=(actor,), actions=("file",), objects=("notice",))
+    inverse = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(result.text, "plain-actor-inverse", vocabulary)
+    )
+    assert inverse.status is OperationStatus.SUCCESS
+    assert inverse.canonical_ir == ir

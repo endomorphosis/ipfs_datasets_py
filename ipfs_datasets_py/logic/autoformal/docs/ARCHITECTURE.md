@@ -31,6 +31,22 @@ parent and state digests. It checks both proof bodies in the emitted
 program. It recounts the historical Lean observations. Local compilation
 uses only local objects.
 
+## Counted relations on an ordered trace
+
+The [counted relation companion](../legal_counted_relation_trace_v1.py)
+checks the [pointwise relation request](../legal_counted_relation_binding_v1.py)
+against an explicit finite model. Each trace event binds an event frame
+and a time frame. The actor stays fixed. The successor's distinct Detail
+objects determine the verdict. Coverage by Member is recorded separately.
+
+The [trace owner](../../software_verification/trace.py) supplies the
+successor. Strong NEXT is false at a complete finite endpoint, inconclusive
+at an incomplete endpoint and follows the declared loop on a lasso. The
+generated Lean module computes the cap from the ordered rows. The
+[controlled prose codec](../../legal_ir/counted_trace_prose.py) round-trips
+the model's ordered carriers, frame bindings and relation tables. It
+accepts no proof, source wording or claimed evaluation.
+
 ## Alternative readings and proofs without review
 
 For term applications, use `corpus_index._exact_definition_links` for
