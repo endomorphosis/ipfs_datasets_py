@@ -525,3 +525,221 @@ def test_typed_sample_does_not_reuse_an_artifact_from_its_old_partial_key(tmp_pa
     assert requested != old_key
     assert cache.get(requested) is None
     assert cache.get(old_key).to_dict() == artifact.to_dict()
+
+
+@pytest.mark.parametrize("change", ["unchanged", "equal", "corrected", "current-cycle", "unrelated", "evicted"])
+def test_result_cache_rechecks_selected_entry_after_successful_factory(change):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
+        EvaluationResultLineage, LegalIREvaluationResultCache,
+    )
+
+    lineage = EvaluationResultLineage("state", "panel", "evaluator", "metric")
+    other = EvaluationResultLineage("state", "elsewhere", "evaluator", "metric")
+    cache = LegalIREvaluationResultCache(max_entries=1 if change == "evicted" else 2)
+    original = cache.put_after(lineage, {"score": .1}, role="after_train", cycle=1, computation_seconds=.5)
+    replacements = []
+
+    def materialize(**payload):
+        if change != "unchanged":
+            replacements.append(cache.put_after(
+                other if change in {"unrelated", "evicted"} else lineage,
+                {"score": .1 if change == "equal" else .9},
+                role="after_train", cycle=2 if change == "current-cycle" else 1, computation_seconds=.5,
+            ))
+        return payload
+
+    result = cache.get_before(lineage, materialize, role="before_train", current_cycle=2)
+    valid = change in {"unchanged", "unrelated"}
+    assert result == ({"score": .1} if valid else None)
+    if change == "equal":
+        assert replacements[0] == original and replacements[0] is not original
+    summary = cache.summary()
+    assert summary["lineage_rejections"] == summary["misses"] == int(not valid)
+    assert summary["hits"] == int(valid)
+    assert summary["saved_wall_time_seconds"] == (.5 if valid else 0.)
+    if change == "current-cycle":
+        assert cache.get_before(lineage, dict, role="before_train", current_cycle=2) is None
+    target = other if change in {"unrelated", "evicted"} else lineage
+    expected_score = .1 if change in {"unchanged", "equal"} else .9
+    assert cache.get_before(target, dict, role="before_validation", current_cycle=3) == {"score": expected_score}
+
+
+@pytest.mark.parametrize("field", ["edition", "review", "retrieved", "selected_frame", "identical"])
+def test_runtime_sample_context_is_bound_in_artifact_and_result_caches(tmp_path, field):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
+        EvaluationResultLineage, LegalIREvaluationResultCache,
+    )
+
+    sample = SimpleNamespace(
+        sample_id="fictional-1", text="The office shall report.", citation="fictional",
+        source="unit-test", embedding_vector=[.2, .8], embedding_model="test",
+        title="Fictional", section="1", selected_frame={"actor": "office"},
+        context={"edition": "one", "review": "review-v1", "retrieved": ["r1", "r2"]},
+    )
+    changed = SimpleNamespace(**{**vars(sample), "context": dict(reversed(list(sample.context.items())))})
+    if field == "selected_frame":
+        changed.selected_frame = None
+    elif field == "retrieved":
+        changed.context[field] = ["r2", "r1"]
+    elif field != "identical":
+        changed.context[field] = "two" if field == "edition" else "review-v2"
+    config = dict(compiler_commit="compiler", state_hash="state", metric_schema="metric", configuration={})
+    key = LegalIREvaluationCacheKey.for_sample(sample, **config)
+    requested = LegalIREvaluationCacheKey.for_sample(changed, **config)
+    lineage_config = dict(state_hash="state", evaluator_configuration={}, metric_schema="metric")
+    lineage = EvaluationResultLineage.for_samples([sample], **lineage_config)
+    requested_lineage = EvaluationResultLineage.for_samples([changed], **lineage_config)
+    cache = LegalIREvaluationCache(tmp_path)
+    original = _artifact(key)
+    cache.put(original)
+    path = cache.entry_path(key)
+    saved = path.read_bytes()
+    results = LegalIREvaluationResultCache()
+    results.put_after(lineage, {"score": .9}, role="after_train", cycle=1)
+    memory = cache.get(requested)
+    cache.clear_memory()
+    disk = cache.get(requested)
+    aggregate = results.get_before(requested_lineage, dict, role="before_validation", current_cycle=2)
+    same = field == "identical"
+    assert (memory, disk, aggregate) == ((original, original, {"score": .9}) if same else (None, None, None))
+    assert (key == requested) is same and (lineage == requested_lineage) is same
+    assert path.read_bytes() == saved and cache.get(key) == original
+    assert results.get_before(lineage, dict, role="before_validation", current_cycle=2) == {"score": .9}
+
+
+@pytest.mark.parametrize("style", ["slots", "wire"])
+def test_sample_key_preserves_runtime_context_outside_legacy_fields(style):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import sample_content_hash
+
+    class Slotted:
+        __slots__ = ("sample_id", "context")
+
+        def __init__(self, edition):
+            self.sample_id = "fictional"
+            self.context = {"edition": edition}
+
+    class Serialized:
+        def __init__(self, edition):
+            self.sample_id = "fictional"
+            self._edition = edition
+
+        def to_dict(self):
+            return {"sample_id": self.sample_id, "edition": self._edition}
+
+    make = Slotted if style == "slots" else Serialized
+    assert sample_content_hash(make("one")) == sample_content_hash(make("one"))
+    assert sample_content_hash(make("one")) != sample_content_hash(make("two"))
+
+
+def test_runtime_sample_cannot_hit_an_earlier_partial_hash_even_when_context_is_absent(tmp_path):
+    legacy_projection = {"sample_id": "fictional", "text": "The office shall report."}
+    options = dict(compiler_commit="compiler", state_hash="state", metric_schema="metric", configuration={})
+    old_key = LegalIREvaluationCacheKey.for_sample(legacy_projection, **options)
+    cache = LegalIREvaluationCache(tmp_path)
+    original = _artifact(old_key)
+    cache.put(original)
+    saved = cache.entry_path(old_key).read_bytes()
+    key = LegalIREvaluationCacheKey.for_sample(SimpleNamespace(**legacy_projection), **options)
+    assert cache.get(key) is None
+    assert cache.get(old_key) == original and cache.entry_path(old_key).read_bytes() == saved
+
+
+@pytest.mark.parametrize("damage", [
+    "opaque", "empty", "coerced-key", "cycle", "unstable", "error", "private", "alternating",
+])
+def test_runtime_sample_refuses_unserializable_or_unstable_identity(damage):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import sample_content_hash
+
+    class ChangingProjection:
+        revision = 0
+
+        def to_dict(self):
+            if damage == "error":
+                raise ValueError("private sample content")
+            self.revision += 1
+            return {"revision": self.revision}
+
+    class AlternatingText:
+        def __init__(self):
+            self.sample_id = "fictional"
+
+        @property
+        def text(self):
+            return next(alternatives)
+
+    alternatives = iter(["first", "second", "first", "second"])
+    sample = SimpleNamespace(sample_id="fictional")
+    if damage == "private":
+        sample._context = "private sample content"
+    elif damage == "alternating":
+        sample = AlternatingText()
+    elif damage == "opaque":
+        sample.context = object()
+    elif damage == "empty":
+        sample = object()
+    elif damage == "coerced-key":
+        sample.context = {1: "private sample content", "1": "other"}
+    elif damage == "cycle":
+        sample.context = {}
+        sample.context["self"] = sample.context
+    else:
+        sample = ChangingProjection()
+    with pytest.raises(InvalidEvaluationArtifactError) as exc:
+        sample_content_hash(sample)
+    assert "private sample content" not in str(exc.value)
+
+
+
+def test_runtime_sample_accepts_shared_acyclic_context_and_preserves_legacy_keys():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
+        sample_content_hash, stable_digest,
+    )
+
+    context = {"edition": "one", "retrieved": ("a", "b")}
+    shared = SimpleNamespace(text="Report.", left=context, right=context)
+    separate = SimpleNamespace(text="Report.", right=dict(context), left=dict(context))
+    assert sample_content_hash(shared) == sample_content_hash(separate)
+    assert sample_content_hash(context) == stable_digest(context)
+    assert sample_content_hash("Report.") == sample_content_hash(b"Report.")
+
+
+@pytest.mark.parametrize("storage", ["private", "slot", "class"])
+def test_partial_serializer_cannot_hide_a_changed_source_edition(storage):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import sample_content_hash
+
+    class Entry:
+        __slots__ = ("sample_id", "_edition") if storage == "slot" else ("__dict__",)
+
+        def __init__(self, edition):
+            self.sample_id = "fictional"
+            if storage == "class":
+                type(self).edition = edition
+            else:
+                self._edition = edition
+
+        def to_dict(self):
+            # The public wire retains the ID but omits the edition used to score it.
+            return {"sample_id": self.sample_id}
+
+    first = sample_content_hash(Entry("original"))
+    assert first == sample_content_hash(Entry("original"))
+    assert first != sample_content_hash(Entry("corrected"))
+
+
+def test_unbound_public_property_cannot_reuse_runtime_sample_without_calling_getter():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import sample_content_hash
+
+    calls = []
+
+    class Entry:
+        def __init__(self):
+            self.sample_id = "fictional"
+
+        @property
+        def governing_edition(self):
+            calls.append(self.sample_id)
+            return "external"
+
+    with pytest.raises(InvalidEvaluationArtifactError, match="stable JSON identity"):
+        sample_content_hash(Entry())
+    assert not calls

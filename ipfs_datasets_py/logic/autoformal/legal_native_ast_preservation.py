@@ -2547,6 +2547,15 @@ def prepare_counted_relation_binding_ast_preservation(
           and witness["extension_count"] == 0 and checked["source_binding"] is None,
           "exact source-unbound first-order pointwise expression required")
 
+    # The witness and the reified JSON share a string encoder. Check their
+    # ordered role labels independently against the original declaration.
+    binding = _parse(request_raw, MAX_RECORD_BYTES // 8)["relation_binding"]
+    rows = [{"symbol": binding[key + "_symbol"], "roles": binding[key + "_argument_roles"]}
+            for key in ("counted", "target")]
+    requested_roles = "[" + ", ".join("⟨" + name + ", " + labels + "⟩"
+        for name, labels in _requested_role_literals({"argument_roles": rows})) + "]"
+    _need(witness["roles"] == requested_roles, "pointwise ordered roles differ from original request")
+
     # Reify the pinned inputs directly, independently of the sorted witness
     # used by closedness and denotation. Order and binder identities are data.
     source_root = _counted_json_value(checked["typed_expression"]["root"])

@@ -304,6 +304,20 @@ class FamilyShardResult:
         if not self.error:
             object.__setattr__(self, "retryable", False)
 
+    def _evidence_mismatches(self, sequence: int, versions: SnapshotVersions) -> tuple[str, ...]:
+        """Check snapshot identity and any family label supplied with the metrics."""
+        mismatches = self.versions.mismatch_fields(versions)
+        if self.sequence != sequence:
+            mismatches = (*mismatches, "sequence")
+        if "family" in self.metrics:
+            try:
+                claimed = canonical_legal_ir_evaluation_family(self.metrics["family"])
+            except ValueError:
+                claimed = None
+            if claimed != self.family:
+                mismatches = (*mismatches, "metrics.family")
+        return mismatches
+
     @property
     def succeeded(self) -> bool:
         return not self.error
@@ -384,9 +398,7 @@ class FamilyEvaluationAggregate:
                 raise FamilySnapshotMismatchError(
                     f"result key {family} contains family {result.family}"
                 )
-            mismatches = result.versions.mismatch_fields(self.versions)
-            if result.sequence != self.sequence:
-                mismatches = (*mismatches, "sequence")
+            mismatches = result._evidence_mismatches(self.sequence, self.versions)
             if mismatches:
                 raise FamilySnapshotMismatchError(
                     f"{family} result does not match aggregate: {', '.join(mismatches)}"
@@ -631,9 +643,7 @@ class LegalIRFamilyEvaluator:
                 "family evaluator must return a metrics mapping, "
                 "FamilyShardResult, or SnapshotEvaluationResult"
             )
-        mismatches = raw.versions.mismatch_fields(request.versions)
-        if raw.sequence != request.sequence:
-            mismatches = (*mismatches, "sequence")
+        mismatches = raw._evidence_mismatches(request.sequence, request.versions)
         if raw.family != request.family:
             mismatches = (*mismatches, "family")
         if mismatches:

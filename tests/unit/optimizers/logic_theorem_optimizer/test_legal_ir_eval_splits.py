@@ -2052,3 +2052,42 @@ def test_source_version_cid_grouping_retains_disjoint_excerpt_and_version_contro
                                    config_digest="fictional")
     assert validate_legal_ir_eval_splits(manifest).passed
     assert require_training_split(manifest, [{"sample_id": "ordinary"}]).passed
+
+
+@pytest.mark.parametrize("same_version", [True, False], ids=["same-version", "distinct-versions"])
+@pytest.mark.parametrize("alias_in_train", [True, False], ids=["train-alias", "holdout-alias"])
+def test_saved_whole_document_cid_aliases_without_structured_spans(same_version, alias_in_train):
+    from dataclasses import replace
+
+    from multiformats import CID
+
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    version = cid_for_dag_json({"fixture": "archived-ordinance"})
+    other = version if same_version else cid_for_dag_json({"fixture": "different-ordinance"})
+    alias = CID.decode(other).encode("base58btc")
+    training, protected = (alias, version) if alias_in_train else (version, alias)
+    # Legacy manifests can store a bare source key for every row. Neither
+    # structured identities nor excerpt coordinates are available to join them.
+    examples = tuple(replace(LegalIRSplitExample.from_sample(sample), source_span_identity=None) for sample in (
+        {"sample_id": "ordinary", "text": "Notices expire annually.", "source_document_id": training},
+        {"sample_id": "protected", "text": "Officers sign registers.", "source_document_id": protected},
+    ))
+    payload = LegalIRSplitManifest(
+        examples=examples,
+        assignments={"ordinary": TRAIN_SPLIT, "protected": HOLDOUT_SPLIT},
+        config_digest="fictional",
+    ).to_dict(include_digest=False)
+    payload["legal_ir_split_guard"] = {"passed": True}
+    restored = LegalIRSplitManifest.from_mapping(payload)
+    assert [row.source_span_key for row in restored.examples] == [training, protected]
+    assert all(row.source_span_identity is None for row in restored.examples)
+    if same_version:
+        with pytest.raises(LegalIRSplitLeakageError) as blocked:
+            require_training_split(restored, [{"sample_id": "ordinary"}])
+        violation, = blocked.value.result.violations
+        assert violation.kind == "source_span" and violation.key == version
+        assert violation.sample_ids_by_split == {TRAIN_SPLIT: ("ordinary",), HOLDOUT_SPLIT: ("protected",)}
+    else:
+        assert require_training_split(restored, [{"sample_id": "ordinary"}]).passed
+    assert split_guard_blocks_operation(payload, REPRESENTATION_PROMOTION_OPERATION) is same_version

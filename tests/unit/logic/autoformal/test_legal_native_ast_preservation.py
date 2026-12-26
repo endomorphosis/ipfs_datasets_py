@@ -2449,6 +2449,36 @@ def test_positive_quantity_preservation_fences_final_cardinality_replay(monkeypa
     assert observations == [1, 1]
 
 
+@pytest.mark.parametrize(("left", "right"), [("actor", "object"), ("event", "time")])
+def test_pointwise_preservation_checks_shared_role_encoding_against_request(left, right):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_relation_binding_v1 as relation
+
+    request = relation.authored_counted_relation_binding_request_v1()
+    raw = canonical(request)
+    report = relation.prepare_counted_relation_binding_v1(raw, expected_request_sha256=sha(raw))
+    params = {"expected_report_sha256": sha(canonical(report)), "expected_request_sha256": sha(raw),
+              "toolchain": TOOLCHAIN}
+    prepare_project = owner.prepare_counted_relation_binding_ast_preservation
+    original = prepare_project(report, raw, **params)
+    binding = request["relation_binding"]
+    roles = [{"symbol": binding[key + "_symbol"], "roles": binding[key + "_argument_roles"]}
+             for key in ("counted", "target")]
+    assert manifest(original)["support_profile"]["argument_roles"] == roles == report["argument_roles"]
+
+    # Both the sorted witness and its JSON comparison use this string encoder.
+    # A common change can leave the two in agreement with the wrong roles.
+    encode = owner._counted_string
+    with patch.object(owner, "_counted_string",
+                      lambda value: encode({left: right, right: left}.get(value, value))):
+        with pytest.raises(ValueError, match="pointwise ordered roles differ from original request"):
+            prepare_project(report, raw, **params)
+
+    assert sha(canonical(report)) == params["expected_report_sha256"]
+    assert owner.validate_counted_relation_binding_ast_preservation(
+        original, report, raw, expected_preparation_sha256=owner.preparation_sha256(original),
+        **params) == original
+
+
 @pytest.mark.parametrize("profile", ["pointwise", "quantity"])
 def test_preservation_rejects_a_replay_change_restored_after_project_assembly(monkeypatch, profile):
     if profile == "pointwise":

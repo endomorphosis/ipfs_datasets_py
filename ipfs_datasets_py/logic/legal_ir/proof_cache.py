@@ -924,8 +924,10 @@ class LegalProofRecord:
         context_bytes = _canonical_bytes(context)
         artifact = self.formalization_artifact()
         bindings = {item["receipt_digest"]: item for item in self.proof_bindings}
+        # Caller-defined equality can match a different ID. Compare the exact
+        # text and treat NotImplemented for non-text selectors as a mismatch.
         matches = tuple(receipt for receipt in headers
-                        if (obligation_id is None or receipt.obligation_id == obligation_id)
+                        if (obligation_id is None or str.__eq__(receipt.obligation_id, obligation_id) is True)
                         and _verification_profile(bindings[receipt.digest]["context"]) == _CURRENT_LEAN_VERIFICATION_PROFILE
                         and _binding_authority_matches_context(bindings[receipt.digest], context)
                         and _binding_matches_compiler_request(bindings[receipt.digest])

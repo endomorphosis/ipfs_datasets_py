@@ -1121,6 +1121,41 @@ def test_bound_record_v2_disk_round_trip_and_explicit_context(tmp_path: Path) ->
         restored.theorem_receipt_results()
 
 
+@pytest.mark.parametrize("selector", ["exact", "wrapped-exact", "other", "wrapped-other", "wildcard"])
+def test_proof_reuse_selects_obligation_by_exact_identifier(tmp_path, selector):
+    """Two distinct fictional targets can have the same statement and premises."""
+    from unittest.mock import ANY
+
+    class CaseInsensitiveID(str):
+        def __eq__(self, other):
+            return isinstance(other, str) and self.casefold() == other.casefold()
+
+    artifact, receipt, binding, context = _bound_fixture(
+        extra_obligation=True, obligation_id="obligation:UNPROVED-SECOND",
+    )
+    proved, other = artifact.proof_obligations
+    assert proved.obligation_id == receipt.obligation_id != other.obligation_id
+    assert proved.statement == other.statement and proved.assumption_ids == other.assumption_ids
+    assert proved.digest != other.digest
+    selected = {
+        "exact": proved.obligation_id,
+        "wrapped-exact": CaseInsensitiveID(proved.obligation_id),
+        "other": other.obligation_id,
+        "wrapped-other": CaseInsensitiveID(other.obligation_id),
+        "wildcard": ANY,
+    }[selector]
+    record = LegalProofCache(root=tmp_path).put(
+        artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,),
+    )
+    restored = LegalProofCache.read_exact(tmp_path, record.content_cid)
+    if selector in {"exact", "wrapped-exact"}:
+        assert restored.theorem_receipt_results(expected_context=context, obligation_id=selected) == (receipt,)
+    else:
+        with pytest.raises(LegalProofCacheError, match="obligation"):
+            restored.theorem_receipt_results(expected_context=context, obligation_id=selected)
+
+
 @pytest.mark.parametrize("facet", ["toolchain", "backend", "interpretation", "dependencies", "declaration", "proposition", "axiom-policy", "jurisdiction"])
 def test_proof_reuse_rejects_changed_expected_context(facet: str) -> None:
     record, _, _, _, context = _bound_record()

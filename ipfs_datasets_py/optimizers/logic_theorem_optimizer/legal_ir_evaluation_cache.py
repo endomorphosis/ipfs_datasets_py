@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, MemberDescriptorType
 from typing import Any, Final, Optional, TypeVar
 
 try:  # pragma: no cover - exercised on POSIX in normal daemon deployments.
@@ -114,21 +114,47 @@ def sample_content_hash(sample: Any) -> str:
         modal["frame_candidates"] = [frame.to_dict() for frame in sample.modal_ir.frame_candidates]
         return stable_digest(payload)
 
-    return stable_digest({
-        name: getattr(sample, name, None)
-        for name in (
-            "sample_id",
-            "text",
-            "normalized_text",
-            "citation",
-            "source",
-            "title",
-            "section",
-            "embedding_model",
-            "embedding_vector",
-        )
-        if hasattr(sample, name)
-    })
+    # The old nine-field projection could reuse a sibling's review or
+    # retrieval context. Isolate only this fallback from its old keys.
+    try:
+        digest = _runtime_sample_digest(sample)
+        if digest == _runtime_sample_digest(sample):
+            return digest
+    except Exception:
+        # A custom serializer's error can contain private sample contents.
+        pass
+    raise InvalidEvaluationArtifactError("runtime sample needs a stable JSON identity")
+
+
+def _runtime_sample_digest(sample: Any) -> str:
+    # Hash stored fields even when the public serializer projects only
+    # the sample ID. Preserve slotted values, including private context.
+    fields = dict(getattr(sample, "__dict__", {}))
+    for base in type(sample).__mro__:
+        for name, member in vars(base).items():
+            if name.startswith("__") and name.endswith("__"):
+                continue
+            if isinstance(member, MemberDescriptorType):
+                if name in fields:
+                    raise InvalidEvaluationArtifactError("ambiguous runtime sample slot")
+                try:
+                    fields[name] = member.__get__(sample, type(sample))
+                except AttributeError:
+                    continue  # Uninitialized slot.
+            elif not name.startswith("_") and not (
+                callable(member) or isinstance(member, (staticmethod, classmethod))
+            ):
+                # A property can depend on external mutable state. Require a
+                # caller-owned snapshot instead of running arbitrary getters.
+                if hasattr(type(member), "__get__"):
+                    raise InvalidEvaluationArtifactError("unbound runtime sample descriptor")
+                fields.setdefault(name, member)
+    serialize = getattr(sample, "to_dict", None)
+    wire = serialize() if callable(serialize) else {}
+    if not isinstance(wire, Mapping) or (not wire and (not fields or any(n.startswith("_") for n in fields))):
+        raise InvalidEvaluationArtifactError("missing runtime sample identity")
+    projection = _json_value(["legal-ir-runtime-sample-v2", fields, wire], sample_path=frozenset())
+    return stable_digest(projection)
 
 
 def configuration_digest(configuration: Any) -> str:
@@ -137,7 +163,7 @@ def configuration_digest(configuration: Any) -> str:
     return stable_digest(configuration)
 
 
-def _json_value(value: Any) -> Any:
+def _json_value(value: Any, *, sample_path: Optional[frozenset[int]] = None) -> Any:
     """Convert supported values to a finite, deterministic JSON tree."""
 
     if value is None or isinstance(value, (str, bool, int)):
@@ -146,13 +172,21 @@ def _json_value(value: Any) -> Any:
         if not math.isfinite(value):
             raise InvalidEvaluationArtifactError("artifact contains a non-finite float")
         return value
+    if sample_path is not None:
+        # Use identity only to detect cycles along this path. Shared acyclic
+        # objects remain valid, and no address becomes part of a cache key.
+        if id(value) in sample_path or not isinstance(value, (Mapping, list, tuple)):
+            raise InvalidEvaluationArtifactError("opaque or cyclic runtime sample value")
+        sample_path = sample_path | {id(value)}
     if isinstance(value, Mapping):
+        if sample_path is not None and any(type(key) is not str for key in value):
+            raise InvalidEvaluationArtifactError("runtime sample keys must be strings")
         return {
-            str(key): _json_value(item)
+            str(key): _json_value(item, sample_path=sample_path)
             for key, item in sorted(value.items(), key=lambda item: str(item[0]))
         }
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        return [_json_value(item) for item in value]
+        return [_json_value(item, sample_path=sample_path) for item in value]
     if hasattr(value, "to_dict") and callable(value.to_dict):
         return _json_value(value.to_dict())
     if hasattr(value, "__dict__"):
@@ -546,6 +580,12 @@ class LegalIREvaluationResultCache:
                     self._entries.pop(lineage.digest, None)
             return None
         with self._lock:
+            # The factory runs outside this lock. A correction or eviction
+            # while it ran invalidates this selection, even for equal payloads.
+            if self._entries.get(lineage.digest) is not artifact:
+                self._stats["lineage_rejections"] += 1
+                self._stats["misses"] += 1
+                return None
             self._stats["hits"] += 1
             self._stats[f"role_hits:{normalized_role}"] += 1
             self._stats["saved_wall_time_milliseconds"] += int(

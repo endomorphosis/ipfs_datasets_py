@@ -58,6 +58,13 @@ against an explicit finite model. Each trace event binds an event frame
 and a time frame. The actor stays fixed. The successor's distinct Detail
 objects determine the verdict. Coverage by Member is recorded separately.
 
+The [pointwise witness](../legal_native_ast_preservation.py) checks the
+ordered argument labels against the counted or target request before
+comparing terms in Lean. A shared string encoder could otherwise swap
+actor and object, or event and time, on both sides of the comparison.
+The installed Lean controls also change the final rendering to check
+that a later swap fails independently.
+
 The [trace owner](../../software_verification/trace.py) supplies the
 successor. Strong NEXT is false at a complete finite endpoint, inconclusive
 at an incomplete endpoint and follows the declared loop on a lasso. The
@@ -697,6 +704,17 @@ metadata. Graph loading, cache writes and cold reads check the shared
 fields even if the outer checksum is valid. A corrupt disk
 entry counts as a miss and can be recomputed. Older artifacts without
 a graph retain their existing format.
+
+For older evaluation rows, alternate encodings of the same whole source
+CID belong to one split group. Grouping leaves the signed bytes intact.
+When a result names the wrong family, its slot stays in the evaluation as
+a failure. This prevents another family's score from inflating the mean.
+
+For runtime samples the evaluation cache also binds the stored edition,
+review and ordered context, even when a helper omits them from its wire
+format. A new fallback key keeps older, incomplete identities separate.
+After a result factory runs, the reader checks that the same artifact is
+still current. A concurrent replacement or eviction counts as a miss.
 
 ## Bind reuse to immutable evidence
 
@@ -2049,6 +2067,11 @@ available by CID, including after export. Without an index, the cache can
 recover unique pairs but requires explicit reselection for competing
 revisions. Readers recheck this state under the cache lock. Reuse still
 requires the full proof binding and expected verification context.
+
+When selecting a single theorem receipt, pass the exact obligation ID as
+plain text. The lookup refuses objects with custom equality, including
+string subclasses that can match a neighboring obligation. Omitting the
+selector keeps the existing behavior.
 
 For the original and both reviewed span consumers, a declared similarity
 threshold also requires the split owner's fingerprint replay. A changed
