@@ -560,14 +560,15 @@ def validate_sampling_review_bundle(
         "review bundle",
     )
     bounds = _limits(bundle["limits"])
-    offered = _copy(bundle, bounds["max_bundle_bytes"])
+    offered_bytes = _wire(bundle, bounds["max_bundle_bytes"])
+    offered = json.loads(offered_bytes)
     _need(
         type(offered["guides"]) is list
         and len(offered["guides"]) <= bounds["max_subjects"],
         "bounded complete guide population required",
     )
     _need(
-        _digest(offered, bounds["max_bundle_bytes"]) == expected_bundle_sha256,
+        hashlib.sha256(offered_bytes).hexdigest() == expected_bundle_sha256,
         "independent review bundle pin differs",
     )
     _need(
@@ -576,7 +577,7 @@ def validate_sampling_review_bundle(
     )
     expected = prepare_sampling_review_bundle(raw, limits=bounds, **replay_inputs)
     _need(
-        offered == expected,
+        offered_bytes == _wire(expected, bounds["max_bundle_bytes"]),
         "review bundle differs from exact complete sampler regeneration",
     )
     return expected
@@ -746,7 +747,10 @@ def record_sampling_review_response(
         bundle, raw, expected_bundle_sha256=expected_bundle_sha256, **replay_inputs
     )
     _, seal = _owners()
-    return _response(value, expected, expected_bundle_sha256, seal)
+    response = _response(value, expected, expected_bundle_sha256, seal)
+    # The seal and authority fields also count against the replay limit.
+    _wire(response, bounds["max_response_bytes"])
+    return response
 
 
 def _response_snapshot(response, expected_pin, bounds):
@@ -779,8 +783,9 @@ def _validate_response(response, bundle, bundle_sha, seal):
     )
     value = {k: response[k] for k in DECLARATION_FIELDS}
     expected = _response(value, bundle, bundle_sha, seal)
+    limit = bundle["limits"]["max_response_bytes"]
     _need(
-        response == expected,
+        _wire(response, limit) == _wire(expected, limit),
         "response differs from exact typed declaration regeneration",
     )
     return expected

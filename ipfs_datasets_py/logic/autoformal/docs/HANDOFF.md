@@ -106,6 +106,19 @@ local checks passed after the fixes. They include small Torch fixtures
 and authored compiler observations. No installed Lean result, legal
 review or model quality conclusion follows from this run.
 
+### Check source review record types before counting declarations
+
+[Sampling review replay](guides/legal_source_sampling_review.md#check-the-canonical-record-and-its-size)
+checks canonical JSON types and includes the seal in the response size
+limit. Eight altered test records previously validated and returned bytes
+with a different digest. Replay now rejects all eight. A complete 7,349-byte
+response also fails at recording time under a 7,112-byte limit.
+
+The retained 2024 Title 10 §101 source still reproduces its 1,681 sampler
+records and both copies of the 560-subject review guide. The 134 candidate
+units and 426 controls remain preparation material. No reviewer response,
+approved legal meaning, training label or Lean proof follows from replay.
+
 ### Preserve citation findings when a graph lacks usable sources
 
 Use the [entity intake guide](guides/legal_entity_index_intake_20261013.md#check-a-citation-source-before-replacing-definition-links)

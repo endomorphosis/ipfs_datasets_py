@@ -48,6 +48,26 @@ Their embedded `bundle_sha256` is null to avoid a circular hash reference. Fill
 it explicitly after computing the full bundle hash; the catalog reference is
 already fixed. The recorder checks both declarations against the current bundle.
 
+## Check the canonical record and its size
+
+The bundle and response pins identify canonical JSON bytes. Regeneration
+compares those bytes, including nested fields. For example, replacing the
+integer mask `0` with `false` or `-0.0` changes the record even though Python
+can compare those values as equal. Recomputing a digest over the changed
+record cannot make it match the original sampler. Object key order and
+formatting whitespace may vary.
+
+`max_response_bytes` covers the complete canonical response. Budget for the
+seal and authority fields in addition to the declaration. The recorder
+rejects an oversized response before returning it, so a caller cannot store
+a declaration that already exceeds the replay bound. Retain the original
+inputs and limits if this happens. Keep a blank field unanswered and record
+any missing material separately.
+
+Keep archived producer hashes with their original receipts. When a
+downstream definition binding pins the review module, regenerate its
+evidence on the new producer before claiming a fresh replay.
+
 ## Record and validate declarations
 
 `record_sampling_review_response(bundle, declaration, raw, *,

@@ -560,6 +560,95 @@ def test_rehashed_bundle_tamper_is_not_authorized_by_outer_pins(change):
         )
 
 
+@pytest.mark.parametrize(
+    ("path", "replacement"),
+    [
+        (("guides", 0, "training_mask"), False),
+        (("guides", 0, "evaluation_gold_mask"), -0.0),
+        (("guides", 0, "subject_ref", "index"), 0.0),
+        (("guides", 0, "authority", "meaning_admitted"), 0),
+        (("manifest", "authority", "meaning_admitted"), 0.0),
+        (("sampling_report", "records", 3, "candidate_input"), 0),
+    ],
+)
+def test_pinned_review_bundle_requires_exact_json_types(path, replacement):
+    raw, replay, bundle = prepared()
+    changed = deepcopy(bundle)
+    parent = changed
+    for key in path[:-1]:
+        parent = parent[key]
+    parent[path[-1]] = replacement
+    assert changed == bundle and digest(changed) != digest(bundle)
+    with pytest.raises(ValueError, match="regeneration"):
+        intake.validate_sampling_review_bundle(
+            changed, raw, expected_bundle_sha256=digest(changed), **replay
+        )
+
+
+@pytest.mark.parametrize(
+    ("path", "replacement"),
+    [
+        (("authority", "meaning_admitted"), 0),
+        (("training_mask",), 0.0),
+        (("evaluation_gold_mask",), False),
+        (("training_mask",), -0.0),
+    ],
+)
+def test_retyped_response_cannot_replay_or_count_twice(path, replacement):
+    raw, replay, bundle = prepared()
+    response = record(raw, replay, bundle, declaration(bundle, complete=True))
+    changed = deepcopy(response)
+    parent = changed
+    for key in path[:-1]:
+        parent = parent[key]
+    parent[path[-1]] = replacement
+    assert changed == response and digest(changed) != digest(response)
+    with pytest.raises(ValueError, match="regeneration"):
+        intake.validate_sampling_review_response(
+            changed,
+            bundle,
+            raw,
+            expected_response_sha256=digest(changed),
+            expected_bundle_sha256=digest(bundle),
+            **replay,
+        )
+    with pytest.raises(ValueError, match="regeneration"):
+        summary(raw, replay, bundle, [response, changed])
+
+
+def test_response_byte_limit_includes_the_complete_sealed_record():
+    raw, replay, bundle = prepared()
+    initial = record(raw, replay, bundle, declaration(bundle, complete=True))
+    # Leave room for the declaration but insufficient space for the complete seal.
+    limit = len(json.dumps(initial, ensure_ascii=False, separators=(",", ":")).encode()) - 1
+    reduced = intake.prepare_sampling_review_bundle(
+        raw, limits={"max_response_bytes": limit}, **replay
+    )
+    value = declaration(reduced, complete=True)
+    assert intake._declaration_snapshot(value, reduced["limits"]) == value
+    with pytest.raises(ValueError, match="byte bound"):
+        record(raw, replay, reduced, value)
+
+
+def test_review_wire_comparison_allows_key_reordering_under_lower_limits():
+    raw, replay, _ = prepared()
+    bundle = intake.prepare_sampling_review_bundle(
+        raw, limits={"max_response_bytes": 16384}, **replay
+    )
+    offered = dict(reversed(bundle.items()))
+    assert digest(offered) == digest(bundle)
+    response = record(raw, replay, offered, declaration(offered, complete=True))
+    checked = intake.validate_sampling_review_response(
+        dict(reversed(response.items())),
+        offered,
+        raw,
+        expected_response_sha256=digest(response),
+        expected_bundle_sha256=digest(offered),
+        **replay,
+    )
+    assert digest(checked) == digest(response)
+
+
 def test_wrong_bundle_source_or_response_pin_refuses():
     raw, replay, bundle = prepared()
     with pytest.raises(ValueError):
