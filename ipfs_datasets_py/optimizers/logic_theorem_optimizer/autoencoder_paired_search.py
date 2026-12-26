@@ -544,6 +544,79 @@ def infer_paired_copy_batch(loaded, sources, direction, *, max_new_tokens):
     return rows
 
 
+def infer_with_pair_readout(loaded, sources, *, prefix, choices, readout, max_new_tokens):
+    """Reorder two generator probabilities once, after a freely emitted prefix.
+
+    This CPU view is private to one call. It never edits the donor or installs
+    hooks on it. The scalar close-decision check replays the same rule from BOS.
+    No copy mass, other tokens, or reverse trajectories may be edited.
+    """
+    import torch
+
+    check, net = shared._require, loaded["model"]
+    vocab = loaded["config"]["vocabulary"]
+    check(loaded.get("cuda_inference") is None and not net.training
+          and all(t.device.type == "cpu" for t in net.state_dict().values()),
+          "expected a CPU evaluation model")
+    check(type(prefix) in (list, tuple) and 1 <= len(prefix) <= shared.MAX_TOKENS - 2
+          and type(choices) in (list, tuple) and len(choices) == 2
+          and all(type(t) is str and t in vocab and t not in shared.SPECIAL
+                  for t in (*prefix, *choices)) and choices[0] != choices[1],
+          "expected a bounded vocabulary prefix and two distinct generator tokens")
+    check(isinstance(readout, torch.Tensor) and readout.device.type == "cpu"
+          and readout.dtype == net.output.weight.dtype and readout.layout == torch.strided
+          and readout.shape == (2, net.output.in_features + 1), "invalid paired readout")
+    layer = readout.detach().clone()
+    check(bool(layer.isfinite().all()), "nonfinite paired readout")
+    required = (1, *(vocab.index(t) for t in prefix))
+    a, b = (vocab.index(t) for t in choices)
+
+    class View:
+        def eval(self):
+            return self
+
+        def encode(self, ids, lengths):
+            self.step = 0
+            self.matches = torch.ones(len(ids), dtype=torch.bool)
+            return net.encode(ids, lengths)
+
+        def decode(self, ids, hidden, encoded, mask, copied, width, **options):
+            outputs = net.decode(ids, hidden, encoded, mask, copied, width, **options)
+            if self.step >= len(required):
+                return outputs
+            self.matches &= ids[:, 0] == required[self.step]
+            self.step += 1
+            if self.step < len(required) or not bool(self.matches.any()):
+                return outputs
+            p, hidden, generated, copy, attention, gate = outputs
+            winner = p[:, 0].argmax(-1)
+            active = self.matches & ((winner == a) | (winner == b))
+            if not bool(active.any()):
+                return outputs
+            check(bool((copy[active, 0][:, [a, b]] == 0).all()), "paired readout would edit a copy")
+            # At one GRU step the last hidden state is the output used by the generator.
+            check(ids.shape[1] == hidden.shape[0] == 1, "expected a single-step paired decoder")
+            features = torch.cat((hidden[0], torch.bmm(attention, encoded)[:, 0]), dim=-1)
+            scores = torch.nn.functional.linear(features, layer[:, :-1], layer[:, -1])
+            check(bool(scores.isfinite().all()), "nonfinite paired decision")
+            left, right = scores.unbind(1)
+            swap = (active & (p[:, 0, a] != p[:, 0, b])
+                    & (((winner == a) & (right > left)) | ((winner == b) & (left > right))))
+            if not bool(swap.any()):
+                return outputs
+            new_p, new_gen = p.clone(), generated.clone()
+            for old, new in ((p, new_p), (generated, new_gen)):
+                new[swap, 0, a] = old[swap, 0, b]
+                new[swap, 0, b] = old[swap, 0, a]
+            check(torch.equal(new_p, new_gen + copy)
+                  and torch.equal(new_p[swap, 0].argmax(-1), a + b - winner[swap]),
+                  "ambiguous paired decision")
+            return new_p, hidden, new_gen, copy, attention, gate
+
+    return infer_paired_copy_batch(dict(loaded, model=View()), sources, "encode",
+                                   max_new_tokens=max_new_tokens)
+
+
 def _slot_features(value):
     """Lexical features of a delimited source slot in the fixed two-slot policy."""
     shared._require(type(value) is str and 2 <= len(value) <= 4096 and value.startswith("_")

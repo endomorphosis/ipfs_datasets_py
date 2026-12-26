@@ -1,5 +1,65 @@
 # Training and experiment history
 
+## Stopping clauses and the cost of a proof
+
+One failure survived perfect slot reconstruction. In “Such sums shall
+remain available until expended”, the decoder could omit the possible
+state of availability. Its inverse still reproduced the nine slots.
+We scored preservation of the ordered readings and their Lean inverse
+separately from recovery of the slots.
+
+We restored the 20,230-parameter [mapped CPU checkpoint](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/ce2fa7ffe60b0bb20783fca7ef98b017269fc7cf/releases/20261223-ipfslogic-stopping-model-438fcba5)
+at step 192 with its Adam state. Four 96-update continuations shared
+the TRAIN replay order in both directions. The replay control used
+cross-entropy alone. The focused arm added 24 positive TRAIN examples.
+For each of those cases the supported arm computed expected reward
+over three complete token paths including EOS. A scope error and a
+wrong permission earned zero. The priced arm also optimized a policy
+over four proof and clause presentations, separately for initial
+checking and reuse. It used the same proof target and inverse. The
+Lean checks charge verbose presentations and the work to obtain a
+premise on the first use. The cheapest checked presentation used
+an inline proof when cold and a reused premise when warm.
+
+None of the four continuations improved on the parent's 192/256
+complete matches on the first authored panel. A direct projection
+raised that to 232 but kept just 174/312 earlier conditionals. We
+therefore tried to narrow the effect of the weight edit before
+increasing capacity.
+
+The second experiment fitted the difference of two output rows,
+including bias, on 376 TRAIN decisions. It used a ridge coefficient
+of 0.01 and a penalty of 0.00001 on drift at 41,472 earlier TRAIN
+prefixes. We divided the change equally between the two rows and
+compared installing them everywhere with consulting them only
+at the matching forward decision. Only the 384 new cases, grouped
+as 192 pairs, were fresh for this experiment.
+
+| Complete ordered reading and inverse | Replay or priced parent | Replay or priced limited |
+| --- | ---: | ---: |
+| New authored examples | 368/384 | 384/384 |
+| First authored panel | 192/256 | 256/256 |
+| Earlier stopping examples | 396/432 | 432/432 |
+| Phrase variants | 36/36 | 36/36 |
+| Previously inspected USLM slots | 316/349 | 349/349 |
+| Earlier conditionals | 246/312 | 246/312 |
+
+Each restricted continuation corrected 149 rows without losing a
+previous match on these panels. The USLM rows include duplicate
+wordings. The frozen model with its own restricted readout reached
+380/384 on the new examples. The two continuation results tie.
+Proof pricing changed the choice of presentation, with no observed
+advantage over supervised replay on the new reading comparisons.
+
+The [checkpoint and optimizer archive](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/2357abc89e3a106efcbbe66b83f6077e7ba9cffd/releases/20261226-ipfslogic-stopping-feedback-52440992) and
+[Lean inputs, proof cache and scored outputs](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d34ed727209a45f77470e5a0b9bd099055f19f31/releases/20261226-ipfslogic-stopping-feedback-52440992) use the same
+release identifier. Offline replay from the downloaded files produced
+identical forward records, reverse inputs and reverse records for all
+16 combinations of panel and model. The reverse pass received the
+generated programs only. These grammar comparisons confer no legal
+approval. The 24 unsupported conditionals and 42 further failures
+remain in the denominator.
+
 ## Repairing conditional programs with proof feedback
 
 A model can return every slot in order and still encode the wrong duty.

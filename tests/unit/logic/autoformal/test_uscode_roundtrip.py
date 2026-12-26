@@ -1401,6 +1401,84 @@ def test_group_replay_retains_skips_and_refusals_in_order(monkeypatch):
             list(p.predict_published_groups(None,state,"list",strata=strata))
 
 
+def test_local_fit_does_not_certify_unobserved_holdout_exclusion(tmp_path, monkeypatch, capsys):
+    import json
+    pytest.importorskip("torch")
+
+    train = _hub_ground()
+    valid = _hub_ground(text="The Board may retain the minutes.", split="validation", name="y")
+    # A declaration is all a local row has, even if presented under a release-like filename.
+    root = tmp_path / "pairs"
+    root.mkdir()
+    train_file = root / "train.jsonl"
+    validation_file = root / "development.jsonl"
+    train_file.write_bytes(p.wire(train))
+    validation_file.write_bytes(p.wire(valid))
+    desc = pointer.train_paired_copy(
+        p._release_pair(train, "ground"), p._release_pair(valid, "ground"),
+        output_dir=tmp_path / "parent", epochs=1, embedding_dim=8, hidden_size=8, max_seconds=20,
+    )
+    monkeypatch.setattr(p, "load_paired_release", lambda root, profile: dict(pointer.load_paired_copy(desc), profile=profile))
+    output = tmp_path / "overlay.json"
+    opts = ["--model-dir", str(tmp_path), "--profile", "ground", "--device", "cpu", "fit",
+            "--train", str(train_file), "--validation", str(validation_file), "--output", str(output)]
+    assert p._paired_cli(opts) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["training"]["steps"] == 1 and report["overlay"]["sha256"] == p.file_sha(output)
+    assert report["holdout_read"] is None
+    assert report["split_evidence"] == {"train": "local_declaration", "validation": "local_declaration"}
+    assert report["validation_used_for_gradients"] is False and not report["model_promoted"]
+
+
+@pytest.mark.parametrize("local", [None, "train", "validation"])
+def test_paired_fit_reports_only_pinned_split_evidence(tmp_path, monkeypatch, local):
+    from ipfs_datasets_py.logic.formalization.autoencoder import checkpoint_hub as hub
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
+
+    files, sites, entries = {}, {}, {}
+    for role, text in (("train", "There may not be a hearing."), ("validation", "There shall be a review.")):
+        label = "train" if role == "train" else "development"
+        row = dict(id="usc01.xml:" + label, wording=text, normalized=text, term=p.finite_rule(text),
+                   site=dict(id=label), split="train", parents=[dict(result="unique_literal")], member="usc01.xml")
+        sites[label] = row
+        record = dict(row, cluster=label)
+        if role == local:
+            row = dict(profile="finite", split=role, id=row["id"], cluster=label, text=text, lean=row["term"],
+                       reconstruction=text, reading=None, source_member=row["member"],
+                       record_sha256=p.sha(p.wire(record)), cohort_sha256=hub._FINITE_PAIRS)
+            path = tmp_path / "unverified" / "pairs" / (label + ".jsonl")
+        else:
+            path = tmp_path / hub._FINITE_BASE / "pairs" / (label + ".jsonl")
+            row = record
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = p.wire(row)
+        path.write_bytes(raw)
+        files[role] = path
+        entries[label] = dict(sha256=p.sha(raw), rows=1, bytes=len(raw))
+    # Model only the published manifest, source resolver and numerical calls.
+    manifest = dict(cohort="fixture", training_only=True, meaning_selected=False, profile="finite", files=entries)
+    monkeypatch.setattr(hub, "_finite_manifest", lambda *a: manifest)
+    monkeypatch.setattr(hub, "_finite_index", lambda root: dict(cohort="fixture"))
+    monkeypatch.setattr(p, "_scope_pair_record", lambda site, finite: sites[site["id"]])
+    monkeypatch.setattr(p, "load_paired_release", lambda *a: {})
+    monkeypatch.setattr(p, "score_paired", lambda *a: {})
+    monkeypatch.setattr(adapter, "fit", lambda *a, **kw: {})
+    monkeypatch.setattr(adapter, "load", lambda *a, **kw: dict(training={}))
+    def fit():
+        return p.train_paired_release(tmp_path, "finite", train_file=files["train"],
+                                      validation_file=files["validation"], output=tmp_path / "child")
+    report = fit()
+    assert report["holdout_read"] is (False if local is None else None)
+    assert report["split_evidence"] == {
+        "train": "local_declaration" if local == "train" else "pinned_train",
+        "validation": "local_declaration" if local == "validation" else "pinned_train_development",
+    }
+    pinned = files["train" if local == "validation" else "validation"]
+    pinned.write_bytes(pinned.read_bytes() * 2)
+    with pytest.raises(ValueError):
+        fit()
+
+
 def test_paired_table_slices_and_partition_checks(tmp_path):
     a = _hub_ground()
     b = _hub_ground(text="The Board may retain the minutes.", name="y")
@@ -5792,6 +5870,205 @@ _STOP_TERM = ('stopping " rulerequired_conductrequired_stateavailable '
 
 def _stopping_options(path):
     return ["--model-dir", str(path), "--profile", "stopping", "--stopping-model", "mapped-192"]
+
+
+_STOP_BRANCHES = ("replay", "focused", "supported", "priced", "projection")
+_STOP_ARMS = (*_STOP_BRANCHES, *(a + "-" + b for a in ("frozen", "replay", "priced")
+                                for b in ("dense", "limited")))
+
+
+@pytest.mark.parametrize("name", _STOP_ARMS)
+def test_stopping_repair_lists_the_exact_ordered_inputs(tmp_path, capsys, monkeypatch, name):
+    monkeypatch.setattr(p.source, "_snapshot_read", lambda *a: pytest.fail("opened a checkpoint"))
+    args = _stopping_options(tmp_path) + ["--stopping-repair", name, "--repair-dir", "elsewhere", "files"]
+    assert p._paired_cli(args) == 0
+    base, _, edit = name.partition("-")
+    expected = ["stopping/mapped/192/model.json"]
+    if base != "frozen":
+        expected.append(f"stopping/repair/{base}/model.json")
+    if edit:
+        expected.append(f"stopping/repair/{base}/dense.json")
+    if edit == "limited":
+        expected.append(f"stopping/repair/{base}/limited.json")
+    assert capsys.readouterr().out.splitlines() == expected
+    assert set(_STOP_ARMS) == set(p._STOPPING_REPAIRS)
+    assert len({v["sha256"] for v in p._STOPPING_REPAIRS.values()}) == len(_STOP_ARMS)
+
+
+@pytest.mark.parametrize("bad", ["plain", "step", "cuda", "conditional", "other", "no-dir", "both",
+                                "selector", "attempts", "fit"])
+def test_stopping_repair_refuses_mixed_recipes_before_open(tmp_path, capsys, monkeypatch, bad):
+    monkeypatch.setattr(p.source, "_snapshot_read", lambda *a: pytest.fail("opened a checkpoint"))
+    args = _stopping_options(tmp_path)
+    if bad in ("plain", "step"):
+        args[-1] = "plain-192" if bad == "plain" else "mapped-96"
+    if bad == "conditional":
+        args[3:] = ["conditional", "--conditional-arm", "explicit"]
+    if bad == "other":
+        args[3:] = ["negative"]
+    args += ["--stopping-repair", "frozen-limited"]
+    if bad != "no-dir":
+        args += ["--repair-dir", str(tmp_path)]
+    args += {"both": ["--conditional-repair", "focused"], "cuda": ["--device", "cuda"],
+             "selector": ["--conditional-selector", "reward", "--selector-dir", str(tmp_path)],
+             "attempts": ["--conditional-attempts", "2"]}.get(bad, [])
+    with pytest.raises(SystemExit) as exc:
+        p._paired_cli(args + (["retrain", "--output", "unused"] if bad == "fit" else ["files"]))
+    assert exc.value.code == 2 and "unrecognized arguments" not in capsys.readouterr().err
+
+
+def _stopping_fixture(tmp_path, monkeypatch, name, fault=""):
+    from copy import deepcopy
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    settings = dict(initial_seed=1729, hidden_size=32, embedding_dim=32, copy_dropout=0.2,
+                    alignment_objective={"alignment_weight": 0.1, "coverage_weight": 0.05})
+    labels = ["rulerequired_conductrequired", "rulerequired_conductrequired_stateavailable"]
+    vocab = [*pointer.SPECIAL, '"', "_fixed", *labels, "stopping"]
+    donor = paired._from_vocabulary(torch, vocab, settings)
+    donor["model"].eval()
+    net = deepcopy(donor["model"])
+    initial = paired.fb._identity(net)
+    monkeypatch.setattr(p, "_STOPPING_DONOR_ID", initial)
+    base, _, edit = name.partition("-")
+    origin = p._STOPPING_CHECKPOINTS["mapped-192"]["sha256"]
+    rows = [vocab.index(x) for x in labels]
+
+    def store(key, leaf, state):
+        path = tmp_path / "stopping" / "repair" / base / leaf
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = p.wire(state)
+        path.write_bytes(raw)
+        monkeypatch.setitem(p._STOPPING_REPAIRS, key, dict(bytes=len(raw), sha256=p.sha(raw)))
+        return p.sha(raw)
+
+    def shift():
+        with torch.no_grad():
+            net.output.weight[rows, 0] += 1
+            net.output.bias[rows] -= 0.5
+            if fault == "other-row":
+                net.output.weight[-1, 1] += 1
+            if fault == "trunk":
+                net.encoder.weight_ih_l0[0, 1] += 0.25
+
+    def state():
+        return dict(model_config=donor["config"], identity=paired.fb._identity(net),
+                    weights=paired.fb._weights(net), split="TRAIN")
+
+    context = None
+    if base != "frozen":
+        transfer = base == "projection"
+        if transfer:
+            shift()
+        else:
+            context = [[0.0] * 4 for _ in range(2)]
+            if base == "priced":
+                context[0][0] = 1.0
+            with torch.no_grad():
+                net.embedding.weight[1, 0] += 1
+        branch = dict(state(), schema="conditional-stopping-repair-branch/v1", method=base, prior=origin,
+                      checked=p._STOPPING_PROOFS, rewards=p._STOPPING_PRICES, design=p._STOPPING_REPAIR_DESIGN,
+                      authority=False, optimizer_restore=not transfer, additional=0 if transfer else 96,
+                      step=192 if transfer else 288, context=context)
+        if fault == "policy":
+            branch["context"][0][1] = 1.0
+        branch.update({"parent": dict(prior="a" * 64), "arm": dict(method="supported"),
+                       "proofs": dict(checked="b" * 64), "prices": dict(rewards=None),
+                       "step": dict(step=192), "scope": dict(split="TEST"),
+                       "approval": dict(authority=0), "updates": dict(additional=False),
+                       "optimizer": dict(optimizer_restore=False)}.get(fault, {}))
+        origin = store(base, "model.json", branch)
+    parent = paired.fb._identity(net)
+    if not edit:
+        return donor, parent
+    shared = dict(parent=base, origin=origin, decision=labels, rows=rows, admitted=False, authority=False,
+                  design=p._STOPPING_PAIR_DESIGN, source=parent, optimizer_restore=False)
+    shift()
+    dense = dict(state(), **shared, schema="ipfslogic-stop-pair-projection/v1", context=context)
+    dense.update({"dense-parent": dict(origin="c" * 64), "dense-source": dict(source="d" * 64),
+                  "dense-rows": dict(rows=rows[::-1]), "dense-context": dict(context=None),
+                  "dense-design": dict(design="e" * 64), "dense-split": dict(split="development")}.get(fault, {}))
+    readout = store(base + "-dense", "dense.json", dense)
+    if edit == "dense":
+        return donor, paired.fb._identity(net)
+    output = net.output
+    layers = torch.cat((output.weight[rows], output.bias[rows, None]), dim=1).tolist()
+    limited = dict(shared, schema="ipfslogic-stop-pair-swap/v1", training=False, readout=readout, layers=layers)
+    if fault == "layer":
+        layers[1][0] += 0.5
+    limited.update({"pair": dict(decision=labels[::-1]), "train": dict(training=True),
+                    "readout": dict(readout="f" * 64), "admission": dict(admitted=True),
+                    "chain": dict(source=initial)}.get(fault, {}))
+    store(name, "limited.json", limited)
+    return donor, parent
+
+
+@pytest.mark.parametrize("name", _STOP_ARMS)
+def test_stopping_repair_restores_its_branch_without_editing_donor(tmp_path, monkeypatch, name):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    donor, expected = _stopping_fixture(tmp_path, monkeypatch, name)
+    original = paired.fb._identity(donor["model"])
+    loaded, info = p._load_stopping_repair(tmp_path, name, donor)
+    assert paired.fb._identity(donor["model"]) == original
+    assert paired.fb._identity(loaded["model"]) == info["model_sha256"] == expected
+    assert info["checkpoint"] == p._STOPPING_REPAIRS[name]
+    assert info["method"] == name and info["training_allowed"] is False
+    assert ("stopping_readout" in loaded) == name.endswith("-limited")
+    if name != "frozen-limited":
+        with pytest.raises(ValueError, match="donor"):
+            p._load_stopping_repair(tmp_path, name, loaded)
+    final = tmp_path / list(info["files"])[-1]
+    final.write_bytes(b" " + final.read_bytes()[1:])
+    with pytest.raises(ValueError, match="SHA256"):
+        p._load_stopping_repair(tmp_path, name, donor)
+
+
+@pytest.mark.parametrize("fault", ["parent", "arm", "proofs", "prices", "step", "scope", "approval",
+                                  "updates", "optimizer", "policy", "other-row", "trunk", "dense-parent",
+                                  "dense-source", "dense-rows", "dense-context", "dense-design", "dense-split",
+                                  "pair", "train", "readout", "admission", "chain", "layer"])
+def test_stopping_repair_refuses_resealed_branch_and_readout(tmp_path, monkeypatch, fault):
+    name = "replay-limited"
+    donor, _ = _stopping_fixture(tmp_path, monkeypatch, name, fault)
+    with pytest.raises(ValueError):
+        p._load_stopping_repair(tmp_path, name, donor)
+
+
+def test_stopping_repair_forward_only_receives_sources_and_reverse_only_receives_predictions(
+        tmp_path, monkeypatch, capsys):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    name = "priced-limited"
+    donor, expected = _stopping_fixture(tmp_path, monkeypatch, name)
+    monkeypatch.setattr(p, "_load_stopping", lambda *a: donor)
+    predicted = _STOP_TERM.replace("_stateavailable", "")
+    calls = []
+
+    def generated(text):
+        return [dict(tokens=text.split(), status="generated", ended=True, teacher_forcing=False, target_access=False)]
+
+    def edited(model, sources, *, prefix, choices, readout, max_new_tokens):
+        assert sources == [_STOP_INPUT] and prefix == ("stopping", '"') and max_new_tokens == 64
+        assert tuple(choices) == p._STOPPING_PAIR and readout.shape == (2, 65)
+        calls.append(("encode", model["model"]))
+        return generated(predicted)
+
+    def plain(model, sources, direction, *, max_new_tokens):
+        assert sources == [predicted] and direction == "decode" and max_new_tokens == 64
+        calls.append((direction, model["model"]))
+        return generated(_STOP_INPUT)
+
+    monkeypatch.setattr(search, "infer_with_pair_readout", edited)
+    monkeypatch.setattr(search, "infer_paired_copy_batch", plain)
+    args = _stopping_options(tmp_path) + ["--stopping-repair", name, "--repair-dir", str(tmp_path)]
+    assert p._paired_cli(args + ["roundtrip", "--input", _STOP_INPUT]) == 0
+    result = p.json.loads(capsys.readouterr().out)
+    assert result["slots_exact"] and result["value"] == predicted != _STOP_TERM
+    assert result["requires_lean_check"] and result["repair"]["model_sha256"] == expected
+    assert not result["proof_authority"] and not result["training_allowed"] and not result["meaning_selected"]
+    assert [d for d, _ in calls] == ["encode", "decode"] and calls[0][1] is calls[1][1]
 
 
 @pytest.mark.parametrize("arm", ["mapped", "plain"])

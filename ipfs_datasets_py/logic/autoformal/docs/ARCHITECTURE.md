@@ -1,5 +1,24 @@
 # Architecture and owner map
 
+## Inference from stopping-time repair checkpoints
+
+The [paired CLI](guides/uscode_source_coordinates.md#replay-the-stopping-repairs)
+in `uscode_roundtrip.py` authenticates the step-192 donor, continuation,
+proof and reward identifiers, and output-row edits. It verifies the
+limited readout against both rows of the complete projected model.
+The `priced` branch stores a separate presentation policy. Loading
+its decoder does not issue a proof or execute that policy.
+
+`autoencoder_paired_search.infer_with_pair_readout` is the CPU
+inference operation. It follows ordinary greedy decoding from BOS.
+After a matching generated prefix, the donor must itself choose
+one of the two configured tokens. A conflicting readout may exchange
+their generator probabilities only when neither carries copy mass.
+A tied score leaves the choice unchanged. The ordinary close-margin
+scalar replay restarts that same decision from BOS. This operation
+has no target input, model hooks or shared state changes. The reverse
+pass receives only the proposed program and uses the parent weights.
+
 ## Shared proof and training snapshots
 
 [USLM recovery](guides/uscode_source_coordinates.md#restoring-the-us-code-proof-and-model-snapshots)
