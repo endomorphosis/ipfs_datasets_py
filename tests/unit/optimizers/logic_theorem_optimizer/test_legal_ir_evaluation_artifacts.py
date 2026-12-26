@@ -708,15 +708,29 @@ def _producer_reviewed_case(monkeypatch, *, count=1, change=None, context_partit
     fake = SimpleNamespace(norm=admission.norm, assess_reviewed_norm_admission_v2=assess,
         norm_content_adjudication_sha256=admission.norm_content_adjudication_sha256)
     monkeypatch.setattr(_producer_consumer, "_reviewed_admission_owner", lambda: fake)
-    # The consumer reads the reviewed occurrence from preparation, alongside
-    # the returned assessment. Each fictional row covers its entire source.
-    declared_units = [{
-        "unit_id": row["unit_id"],
-        "source_version": {"source_id": "fixture:producer-source",
-            "record_cid": row["canonical_ir"]["source_binding"]["source_version_cid"]},
-        "occurrence": {"start_char": 0, "end_char": len(row["source_text"])},
-    } for row in rows]
-    replay = {"preparation": {"declaration": {"units": declared_units}}, "expected_preparation_sha256": "e" * 64,
+    # The split guard compares source ranges in the prepared declaration
+    # and in its original inputs. Use one fictional document with disjoint rows.
+    text = "\n".join(row["source_text"] for row in rows)
+    digest = _producer_text_digest(text)
+    declared_units = []
+    offset = 0
+    for row in rows:
+        binding = row["canonical_ir"]["source_binding"]
+        end = offset + len(row["source_text"])
+        declared_units.append({
+            "unit_id": row["unit_id"], "document_revision": binding["document_revision"],
+            "source_version": {"source_id": "fixture:producer-source",
+                "record_cid": binding["source_version_cid"], "release_id": "fixture:release",
+                "edition": "fixture:v1", "provision_id": "fixture:provision",
+                "raw_artifact": {"sha256": digest}, "extracted_view": {"sha256": digest}},
+            "occurrence": {"start_char": offset, "end_char": end},
+        })
+        offset = end + 1
+    declaration = {"units": declared_units}
+    source_inputs = {row["unit_id"]: {"raw_bytes": text.encode("utf-8"), "extracted_text": text}
+                     for row in rows}
+    replay = {"preparation": {"declaration": declaration}, "expected_preparation_sha256": "e" * 64,
+        "preparation_inputs": {"declaration": deepcopy(declaration), "source_inputs": source_inputs},
         "expected_registry_sha256": "b" * 64, "expected_policy_sha256": "c" * 64,
         "source_inputs": [{"raw_bytes": b"fictional exact UTF8 source\x00"}],
         "relational_inputs": [{"request_raw": b'{"complete":"typed"}'}],
@@ -6745,15 +6759,17 @@ def test_reviewed_v4_rich_candidate_replays_actual_signed_masks_before_any_ranki
         expected_candidate_sha256=structured.joint.checkpoint_digest(result),**options)==result
 
 
-def test_aggregate_v4_lexical_and_raw_rankings_reach_the_same_signed_heldout_evaluator():
-    """Compare real ranking routes with authored vectors and an abstaining producer."""
+def _reviewed_heldout_rankings(issued):
+    """Use one already-issued query review across both matching rank treatments."""
     from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
-    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_structured_retrieval as rich
+    from tests.unit.optimizers.logic_theorem_optimizer import (
+        test_legal_span_consumer_binding as ch, test_legal_structured_retrieval as rich,
+    )
 
     owner, query_owner = rich._load_rich_fixture_owners()
-    ch, options, populations, _, _ = _rich_v3_heldout_case()
-    reference_rows = populations["holdout"]
+    options = {**issued, "checkpoint_declarations": deepcopy(issued["checkpoint_declarations"])}
+    reference_rows = options["rows"]
 
     def component_with_definitions(**kwargs):
         return owner.fixtures.reviewed_pair_fixture_v3(include_definition=True, **kwargs)
@@ -6845,6 +6861,20 @@ def test_aggregate_v4_lexical_and_raw_rankings_reach_the_same_signed_heldout_eva
             heldout_evaluation=heldout, consumer=lambda value: value)
         retrieved = {row["id"]: [{"id": example["id"], "content": example} for example in row["examples"]]
                      for row in complete["rows"]}
+        evaluation = dict(options, reviewed_training_context=context, retrieved_examples=retrieved,
+                          reviewed_ranking_observation=observation,
+                          expected_reviewed_ranking_observation_sha256=observation_sha)
+        yield evaluation, queries, offered, exclusions
+
+
+def test_aggregate_v4_lexical_and_raw_rankings_reach_the_same_signed_heldout_evaluator():
+    """Compare real ranking routes with authored vectors and an abstaining producer."""
+    ch, query_options, populations, _, _ = _rich_v3_heldout_case()
+    reference_rows = populations["holdout"]
+    for options, queries, offered, exclusions in _reviewed_heldout_rankings(query_options):
+        retrieved = options["retrieved_examples"]
+        observation = options["reviewed_ranking_observation"]
+        observation_sha = options["expected_reviewed_ranking_observation_sha256"]
         seen = []
 
         def abstain(arguments):
@@ -6859,8 +6889,7 @@ def test_aggregate_v4_lexical_and_raw_rankings_reach_the_same_signed_heldout_eva
                            for example in examples)
             return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
 
-        artifact = _producer_evaluate(dict(options, reviewed_training_context=context, retrieved_examples=retrieved,
-            reviewed_ranking_observation=observation, expected_reviewed_ranking_observation_sha256=observation_sha), abstain)
+        artifact = _producer_evaluate(options, abstain)
         payload = _producer_payload(artifact)
         saved = payload["configuration"]["rich_training_context"]
         assert saved["ranking_observation"] == observation and saved["ranking_observation_sha256"] == observation_sha
@@ -7305,6 +7334,10 @@ def test_rich_policy_exit_keeps_malformed_return_failure_separate_from_producer_
 # they do not claim those controlled complete candidates came from a model.
 @pytest.fixture(scope="module")
 def reviewed_digest_omitted_retention_artifacts(tmp_path_factory):
+    return _digest_omitted_retention_pair(tmp_path_factory)
+
+
+def _digest_omitted_retention_pair(tmp_path_factory, *, context_budget_profile=None):
     import json
     from copy import deepcopy
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
@@ -7329,6 +7362,8 @@ def reviewed_digest_omitted_retention_artifacts(tmp_path_factory):
     policy.update(schema=models.worker.REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA,
         conditioning_profile=models.worker.REVIEWED_DIGEST_OMITTED_CHATML_PROFILE,
         target_codec=models.worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC)
+    if context_budget_profile is not None:
+        policy["context_budget_profile"] = context_budget_profile
     witnesses = []
 
     def declarations():
@@ -7573,6 +7608,18 @@ def test_reviewed_terminal_retention_refuses_resealed_policy_or_token_drift(
     changed = _recommit_profiled_retention(after, offered, prefix=prefix)
     with pytest.raises(ValueError, match=message):
         _compare_reviewed_retention(before, changed)
+
+
+def test_reviewed_digest_omitted_source_retains_expanded_qwen_policy(tmp_path_factory):
+    budget = "qwen2-full-context-16384/v1"
+    pair = _digest_omitted_retention_pair(tmp_path_factory, context_budget_profile=budget)
+    for case in ("normal", "errors"):
+        report = _compare_reviewed_retention(*pair[case])
+        assert report["producer_route"] == "normal_source_producer"
+        assert report["denominator"] == 3
+        for arm in ("before", "after"):
+            fixed = report[arm + "_source_generation"]["fixed_commitment"]
+            assert fixed["generation_policy"]["context_budget_profile"] == budget
 
 
 @pytest.mark.parametrize("case", ("normal", "errors"))
@@ -9112,14 +9159,21 @@ def test_reviewed_rich_field_layout_policy_retains_the_explicit_qwen_budget(obse
 
 @pytest.fixture(scope="module")
 def reviewed_Qwen2_context_comparison_panels(tmp_path_factory):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
+
+    fixture = models._reviewed_qwen2_complete_rich_producer_fixture(
+        tmp_path_factory.mktemp("qwen2-context-comparison"), "rich", max_sequence_tokens=32768)
+    # Both arms carry the same declaration. Only the rich arm receives TRAIN context.
+    encoder = {"id": "fixture:reviewed-TRAIN-retrieval-encoder", "sha256": "2" * 64}
+    return _observe_qwen_contexts(fixture, fixture.kwargs, encoder)
+
+
+def _observe_qwen_contexts(fixture, rich_options, encoder):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
         legal_ir_eval_splits as splits, legal_span_consumer_binding as consumer,
     )
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
 
-    fixture = models._reviewed_qwen2_complete_rich_producer_fixture(
-        tmp_path_factory.mktemp("qwen2-context-comparison"), "rich", max_sequence_tokens=32768)
-    rich_options = fixture.kwargs
     rich_manifest = splits.LegalIRSplitManifest.from_mapping(rich_options["split_manifest"])
     source_manifest = dataclasses.replace(
         rich_manifest,
@@ -9171,8 +9225,6 @@ def reviewed_Qwen2_context_comparison_panels(tmp_path_factory):
         assert len(forwards) >= 3
         return artifact, forwards
 
-    # Both arms carry the same declaration. Only the rich arm receives TRAIN context.
-    encoder = {"id": "fixture:reviewed-TRAIN-retrieval-encoder", "sha256": "2" * 64}
     source, source_forwards = observe(source_options, encoder)
     context_policy_receipts = []
 
@@ -9321,6 +9373,118 @@ def test_reviewed_Qwen2_compact_replay_refuses_a_resealed_projection_commitment(
 def _compare_context_triplet(compare, source, compact, full, split_manifests):
     return compare(source, full, compact_context=compact,
                    expected_compact_context_sha256=_producer_digest(compact.to_dict()), **split_manifests)
+
+
+def _pop_empty_joint_coverage(report):
+    coverage = report.pop("paired_complete_payload_coverage")
+    assert coverage["denominator"] == 3
+    assert coverage["counts"] == {"both": 0, "before_only": 0, "after_only": 0, "neither": 3}
+    assert coverage["joint_case_ids"] == []
+    assert coverage["full_nine_payload_exact_rates"] == {"before": None, "after": None}
+
+
+def test_reviewed_Qwen2_joint_coverage_for_source_layouts(reviewed_Qwen2_retention_artifacts):
+    standard = reviewed_Qwen2_retention_artifacts["normal"][0]
+    layouts = reviewed_Qwen2_retention_artifacts["field_layouts"][0]
+    expected = _compare_qwen_conditioning(standard, layouts)
+    kwargs = dict(expected_standard_sha256=_producer_digest(standard.to_dict()),
+                  expected_field_layouts_sha256=_producer_digest(layouts.to_dict()))
+    compare = _producer_owner.compare_reviewed_qwen_source_conditioning_profiles
+    report = compare(standard, layouts, **kwargs, include_paired_complete_payload_coverage=True)
+    _pop_empty_joint_coverage(report)
+    assert report == expected
+    with pytest.raises(ValueError, match="explicit boolean"):
+        compare(standard, layouts, **kwargs, include_paired_complete_payload_coverage=1)
+
+
+def test_reviewed_Qwen2_joint_coverage_for_each_context_pair(
+        reviewed_Qwen2_context_comparison_panels, reviewed_Qwen2_compact_context_panel):
+    panels = reviewed_Qwen2_context_comparison_panels
+    compact, _ = reviewed_Qwen2_compact_context_panel
+    arms = (panels.source, compact, panels.rich)
+    expected = _compare_context_triplet(_compare_qwen_context, *arms, panels.splits)
+    report = _compare_context_triplet(_compare_qwen_context, *arms, {
+        **panels.splits, "include_paired_complete_payload_coverage": True,
+    })
+    _pop_empty_joint_coverage(report)
+    for key in ("source_only_to_compact", "compact_to_full"):
+        _pop_empty_joint_coverage(report["compact_context"][key])
+    assert report == expected
+    with pytest.raises(ValueError, match="explicit boolean"):
+        _compare_qwen_context(panels.source, panels.rich, **panels.splits,
+                              include_paired_complete_payload_coverage="true")
+
+
+def test_reviewed_qwen_context_comparison_uses_both_signed_aggregate_rankings(tmp_path):
+    """Real lexical and fixed-vector rankings, one issued query and a tiny random Qwen2."""
+    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import REVIEWED_SOURCE_EXEMPLAR_PROJECTION
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
+
+    fixture = models._reviewed_qwen2_complete_rich_producer_fixture(
+        tmp_path, "aggregate", max_sequence_tokens=32768)
+    # Keep the policy identical across arms. The source-only transport still
+    # receives no examples. Three generated tokens cannot express a full norm.
+    policy = dict(fixture.kwargs["generation_policy"], max_generation_seconds=30.0,
+                  context_budget_profile=models.worker.REVIEWED_QWEN2_EXPANDED_CONTEXT_BUDGET_PROFILE)
+    ranked = {}
+    for options, _, _, _ in _reviewed_heldout_rankings(fixture.query):
+        context = options["reviewed_training_context"]
+        observation = options["reviewed_ranking_observation"]
+        digest = options["expected_reviewed_ranking_observation_sha256"]
+        context_sha = _producer_digest(models._aggregate_v4_context_commitment_fixture(context, fixture.profile))
+
+        def check_context(receipt, expected=context_sha):
+            assert receipt["context_profile"] == fixture.profile
+            assert receipt["operation"] == "heldout_evaluation"
+            assert receipt["training_requested"] is False and receipt["heldout_requested"] is True
+            assert receipt["context_inputs_sha256"] == expected
+            assert receipt["context_transport"] == "shared_json_v3"
+
+        def bind(artifact, ranking=observation, pin=digest):
+            return _producer_owner._bind_reviewed_aggregate_ranking_observation(
+                artifact, observation=ranking, expected_sha256=pin)
+
+        settings = dict(fixture.kwargs, binding=options["binding"], split_manifest=options["split_manifest"],
+                        generation_policy=policy, current_context_inputs_provider=lambda current=context: current,
+                        expected_context_inputs_sha256=context_sha, context_policy_guard=check_context)
+        panels = _observe_qwen_contexts(fixture, settings, options["checkpoint_declarations"]["encoder"])
+        full = bind(panels.rich)
+        ranked[observation["mode"]] = full, digest
+        if observation["mode"] == "lexical":
+            compact, _ = panels.observe_reviewed_context(context_projection=REVIEWED_SOURCE_EXEMPLAR_PROJECTION)
+            compact = bind(compact)
+            report = _compare_context_triplet(_compare_qwen_context, panels.source, compact, full, panels.splits)
+            assert report["denominator"] == report["compact_context"]["complete_norm_scores"]["denominator"] == 3
+            for arm in ("before", "after"):
+                assert report[arm + "_source_generation"]["fixed_commitment"]["generation_policy"] == policy
+                assert report[arm + "_outcome_counts"]["complete"] == 0
+            assert report["compact_context"]["artifact_sha256"] == _producer_digest(compact.to_dict())
+            for artifact in (compact, full):
+                saved = _producer_payload(artifact)["configuration"]["rich_training_context"]
+                assert saved["ranking_observation_sha256"] == digest
+                assert saved["ranking_observation"] == observation
+            for budget, error in (
+                ("qwen2-full-context-8192/v1", "matched source preparation"),
+                ("qwen2-full-context-32768/v1", "profiled generation policy differs"),
+            ):
+                offered = panels.source.to_dict()
+                commitment = offered["metadata"]["source_generation_observation"]["input_commitment"]
+                commitment["generation_policy"]["context_budget_profile"] = budget
+                changed = _recommit_mixed_retention(
+                    panels.source, offered, prefix="reviewed-decoder-qwen2-profiled-producer/v1:")
+                with pytest.raises(ValueError, match=error):
+                    _compare_qwen_context(changed, full, **panels.splits)
+
+    lexical, lexical_sha = ranked["lexical"]
+    raw, raw_sha = ranked["raw"]
+    manifest = panels.splits["reviewed_context_split_manifest"]
+    compared = _compare_ranked_fixture(lexical, raw, (lexical_sha, raw_sha), manifest)
+    assert compared["denominator"] == 3
+    changes = compared["context_selection_observations"]
+    assert changes["changed_ordered_primary_selection_count"] == changes["changed_prepared_context_count"] == 3
+    assert compared["proof_authority"] is compared["loaded_checkpoint_identity_verified"] is False
+    with pytest.raises(ValueError, match="independently selected ranking"):
+        _compare_ranked_fixture(lexical, raw, (raw_sha, lexical_sha), manifest)
 
 
 def test_reviewed_Qwen2_context_triplet_reports_paired_observations(
