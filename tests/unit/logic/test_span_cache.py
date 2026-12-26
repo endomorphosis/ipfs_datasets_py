@@ -1426,3 +1426,101 @@ def test_bad_duration_records_do_not_interrupt_batch_or_mint_a_cache_seal(tmp_pa
         assert cache.skip_compile("timed") is None and cache.skip_compile("s1") is not None
     finally:
         cache.close()
+
+
+
+@pytest.mark.parametrize("change", ["first", "truncated_json", "wrong_json", "duplicate_json", "component",
+                                    "invalid", "empty", "swapped", "missing_alias", "text_alias"])
+def test_rule_channel_disagreement_never_seals_a_census_row(tmp_path, change):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    source = "The officer shall retain records. The clerk shall keep the journal."
+    first, second = compile_span(AutoformalSession(), source, "s1")["rules"]
+    row = {**_agreed(), "text": source, "rule": first, "rules": [first, second],
+           "rule_json": json.dumps({"rules": [first, second]})}
+    if change == "first":
+        row["rule"] = second
+    elif change == "truncated_json":
+        row["rule_json"] = json.dumps(first)
+    elif change == "wrong_json":
+        row["rule_json"] = json.dumps({"rules": [second, first]})
+    elif change == "duplicate_json":
+        row["rule_json"] = '{"rules":[],' + row["rule_json"][1:]
+    elif change == "component":
+        row["compiler_result"] = {"rule": second}
+    elif change == "invalid":
+        row["rules"] = "missing"
+    elif change == "empty":
+        row["rules"] = []
+    elif change == "swapped":
+        row["rules"] = [second, first]
+    elif change == "missing_alias":
+        row["rule"] = {}
+    else:
+        row["source_text"] = "The clerk may keep the journal."
+    cache = SpanCache(tmp_path / "conflict.duckdb")
+    try:
+        assert cache.apply_census({"rows": [row]})["sealed"] == 0
+        assert cache.skip_compile("s1") is None
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("route", ["pending", "recensus"])
+def test_rule_channel_mismatch_is_a_compiler_gap_before_flattening(tmp_path, route):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    source = "The officer shall retain records. The clerk shall keep the journal."
+    span = {"text": source, "source_span_id": "s1", "legal_id": "example"}
+    result = compile_span(AutoformalSession(), source, "s1")
+    result["rule"] = result["rules"][1]
+    cache = SpanCache(tmp_path / "alias.duckdb")
+    try:
+        cache.enqueue([span])
+        if route == "pending":
+            receipt = cache.process_pending(lambda _: result)
+        else:
+            tick = recensus_open_todos({"population": {"tasks": [span]}}, lambda _: result, span_cache=cache)
+            receipt = cache.apply_census(tick["agreement"])
+        assert receipt["sealed"] == 0
+        assert cache.pending()[0]["reason"] == "invalid_compiler_rules"
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("raw", [
+    '{"actor":"clerk","actor":"officer"}', '{"actor":{"name":"A","name":"B"}}',
+    '{"actor":"clerk","charge":NaN}', '{"actor":"clerk","charge":1e400}',
+])
+def test_rule_channel_nonfinite_or_duplicate_object_is_not_a_cache_hit(tmp_path, raw):
+    cache = SpanCache(tmp_path / "invalid.duckdb")
+    try:
+        cache.apply_census({"rows": [_agreed()]})
+        cache._db.execute("UPDATE span_cache SET rule_json = ?", [raw])
+        assert cache.skip_compile("s1") is None
+        assert cache.pending()[0]["reason"] == "incomplete_compile_cache"
+    finally:
+        cache.close()
+
+
+def test_rule_channel_export_keeps_full_ordered_list_and_flags_conflicts():
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+    from ipfs_datasets_py.logic.autoformal.span_cache import group_span_rows, span_export_fields
+
+    source = "The officer shall retain records. The clerk shall keep the journal."
+    first, second = compile_span(AutoformalSession(), source, "s1")["rules"]
+    rules = [first, second, second]
+    row = {"text": source, "source_span_id": "s1", "legal_id": "example", "rules": rules}
+    for channels in ({}, {"rule": first}, {"rule": {"rules": rules}}):
+        saved = span_export_fields({**row, **channels})
+        assert json.loads(saved["rule_json"]) == {"rules": rules}
+        for data in (saved, {**row, **channels}):
+            assert group_span_rows([data])["statutes"]["example"][0]["rule"] == {"rules": rules}
+    for channels in ({"rule": second}, {"rule_json": json.dumps(first)}, {"rules": "dropped"}):
+        with pytest.raises(SpanCacheError, match="rule"):
+            span_export_fields({**row, **channels})
+        with pytest.raises(SpanCacheError, match="rule"):
+            group_span_rows([{**row, **channels}])
+    singleton = span_export_fields({**row, "rules": [first]})
+    assert json.loads(singleton["rule_json"]) == first
+    assert group_span_rows([singleton])["terms"]

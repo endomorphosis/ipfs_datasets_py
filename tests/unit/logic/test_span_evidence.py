@@ -740,3 +740,31 @@ def test_multi_rule_evidence_rejects_conflicting_aliases():
     )
     with pytest.raises(SpanEvidenceError):
         compiled_rows_from_evidence([{**row, "compiler_result": {"rules": []}}])
+
+
+@pytest.mark.parametrize("change", ["row", "rules", "compiler", "repair", "wire", "singleton"])
+def test_rule_channel_exchange_never_discards_conflicting_observations(change):
+    from ipfs_datasets_py.logic.autoformal.span_cache_exchange import compiled_rows_from_evidence
+
+    text = "The officer shall retain records."
+    if change != "singleton":
+        text += " The clerk shall keep the journal."
+    row, = generate_span_evidence(
+        [{"id": "sample", "text": text}], capture=lambda text: _scored(text, []),
+        lake_limit=0, lake_successes=0, code_identity="authored",
+    )
+    changed = {"modality": "permission"}
+    if change == "row":
+        row["rule"] = changed
+    elif change == "rules":
+        row["rules"] = [changed]
+    elif change == "compiler":
+        row["compiler_result"] = {"rule": changed}
+    elif change == "wire":
+        row["rule_json"] = "{}"
+    else:
+        saved = json.loads(row["repair_json"])
+        saved["compiler"]["rule"] = changed
+        row["repair_json"] = json.dumps(saved, sort_keys=True, separators=(",", ":"))
+    with pytest.raises(SpanEvidenceError, match="rule"):
+        compiled_rows_from_evidence([row])
