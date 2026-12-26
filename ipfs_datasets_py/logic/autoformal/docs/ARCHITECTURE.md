@@ -1,5 +1,22 @@
 # Architecture and owner map
 
+## Incremental evidence and formula decoder inputs
+
+For strict incremental builds the cache and receipt form a required
+pair. Keep the compiler project, compiled bytes and diagnostics together
+with them. The writer holds both output files open through final
+readback and compares the paths to the original files before success.
+A cooperative cancellation check can execute caller code, so the last
+readback of compiler evidence follows that check. A realization instead
+closes its caller inputs with the final policy check. The legacy shared
+profile keeps its own publication sequence.
+
+The local formula trainer snapshots the training and tuning rows before
+tokenization. Resume compares those same manifests against a detached
+parent. Inference and save also derive weights and identity from the
+same checkpoint copy. Dataset identity does not establish a correct
+interpretation of the text.
+
 ## Evidence for a rejected proof
 
 The runner retains the output sizes after confirmed cleanup. Before

@@ -1,5 +1,24 @@
 # Current handoff
 
+### Finish incremental publication and preserve formula training identities
+
+A recovered incremental build could leave a cache and receipt after
+the final deadline. The strict parent profiles now check both records,
+the retained project, module bytes and diagnostic evidence through the
+last permissible cancellation poll. A failed build removes only its
+own final records. A replacement that belongs to another writer remains
+untouched. Realization still makes no caller callback after its policy
+check. Preserve the original producer with previously saved evidence.
+
+The formula decoder now validates and uses the same detached examples
+and checkpoint for manifests, weights, inference and serialization.
+The initial focused tests exposed seven failures. Two further tests
+exposed cancellation and replacement during publication. Three more
+substituted compiler evidence during the last poll. All 107 selected
+local checks passed after the fixes. They include small Torch fixtures
+and authored compiler observations. No installed Lean result, legal
+review or model quality conclusion follows from this run.
+
 ### Rank checked proofs with one budget
 
 Call `validate_ranked_leanstral_proposals` with one task, a fixed list

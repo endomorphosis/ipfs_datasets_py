@@ -195,3 +195,97 @@ def test_unrepresentable_tuning_target_does_not_claim_complete_measurement():
     result = learning.train_decoder(_examples(), [tuning], epochs=1, **SETTINGS)
     assert not result["report"]["tuning"]["complete"]
     assert result["report"]["tuning"]["rejected_rows"]
+
+
+@pytest.mark.parametrize("metric_call", [1, 2])
+def test_manifest_identifies_the_examples_used_even_if_caller_swaps_labels(monkeypatch, metric_call):
+    pristine_training = _examples()
+    pristine_tuning = [_row("tuning", "Only the agency shall disclose records.")]
+    training, tuning = copy.deepcopy((pristine_training, pristine_tuning))
+    expected = learning.train_decoder(pristine_training, pristine_tuning, epochs=1, **SETTINGS)
+    original_metrics = learning._teacher_metrics
+    calls = 0
+
+    def swap_labels(*args):
+        nonlocal calls
+        calls += 1
+        if calls == metric_call:
+            first, second = (row["canonical_ir"]["rules"][0] for row in training)
+            first["modality"], second["modality"] = second["modality"], first["modality"]
+            tuning[0]["canonical_ir"]["rules"][0]["modality"] = "F"
+        return original_metrics(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(learning, "_teacher_metrics", swap_labels)
+        result = learning.train_decoder(training, tuning, epochs=1, **SETTINGS)
+
+    assert training != pristine_training and tuning != pristine_tuning
+    assert result["checkpoint"]["model_state"] == expected["checkpoint"]["model_state"]
+    assert result["checkpoint"]["optimizer_state"] == expected["checkpoint"]["optimizer_state"]
+    assert result["checkpoint"]["training_manifest_sha256"] == expected["checkpoint"]["training_manifest_sha256"]
+    assert result["checkpoint"]["tuning_manifest_sha256"] == expected["checkpoint"]["tuning_manifest_sha256"]
+    assert result["report"]["tuning"] == expected["report"]["tuning"]
+    with pytest.raises(ValueError, match="manifests differ"):
+        learning.train_decoder(training, tuning, epochs=1, checkpoint=result["checkpoint"], **SETTINGS)
+    resumed = learning.train_decoder(pristine_training, pristine_tuning, epochs=1,
+                                     checkpoint=result["checkpoint"], **SETTINGS)
+    assert resumed["report"]["optimizer_steps"] == 1
+
+
+def test_resume_binds_parent_digest_to_the_restored_weights(monkeypatch):
+    training = _examples()
+    pristine = learning.train_decoder(training, [], epochs=1, **SETTINGS)["checkpoint"]
+    caller_checkpoint = copy.deepcopy(pristine)
+    expected = learning.train_decoder(training, [], epochs=1, checkpoint=pristine, **SETTINGS)
+    restore = learning._restore
+
+    def mutate_caller_before_restoring(checked_checkpoint):
+        caller_checkpoint["model_state"]["output.bias"][0] += 1.0
+        return restore(checked_checkpoint)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(learning, "_restore", mutate_caller_before_restoring)
+        result = learning.train_decoder(training, [], epochs=1, checkpoint=caller_checkpoint, **SETTINGS)
+
+    assert caller_checkpoint != pristine
+    assert result["checkpoint"]["parent_checkpoint_sha256"] == learning.checkpoint_digest(pristine)
+    assert result["checkpoint"] == expected["checkpoint"]
+
+
+def test_inference_checkpoint_identity_and_loaded_weights_use_same_snapshot(trained, monkeypatch):
+    pristine = trained["checkpoint"]
+    caller_checkpoint = copy.deepcopy(pristine)
+    restore = learning._restore
+
+    def mutate_caller_after_restoring(checked_checkpoint):
+        restored = restore(checked_checkpoint)
+        caller_checkpoint["model_state"]["output.bias"][0] += 1.0
+        return restored
+
+    with monkeypatch.context() as patch:
+        patch.setattr(learning, "_restore", mutate_caller_after_restoring)
+        decoder = learning.LearnedLegalFormulaDecoder(caller_checkpoint)
+
+    assert caller_checkpoint != pristine
+    assert decoder.model.output.bias[0].item() == pristine["model_state"]["output.bias"][0]
+    assert decoder.checkpoint_sha256 == learning.checkpoint_digest(pristine)
+    assert decoder.checkpoint == pristine
+
+
+def test_save_serializes_the_checkpoint_that_passed_validation(trained, monkeypatch, tmp_path):
+    pristine = trained["checkpoint"]
+    caller_checkpoint = copy.deepcopy(pristine)
+    validate = learning.validate_checkpoint
+
+    def mutate_caller_after_validation(checked_checkpoint):
+        validate(checked_checkpoint)
+        caller_checkpoint["qualified"] = True
+
+    path = tmp_path / "snapshot.json"
+    with monkeypatch.context() as patch:
+        patch.setattr(learning, "validate_checkpoint", mutate_caller_after_validation)
+        descriptor = learning.save_checkpoint(caller_checkpoint, path)
+
+    assert caller_checkpoint["qualified"] is True
+    assert descriptor["sha256"] == learning.checkpoint_digest(pristine)
+    assert learning.load_checkpoint(path, expected_sha256=descriptor["sha256"]) == pristine

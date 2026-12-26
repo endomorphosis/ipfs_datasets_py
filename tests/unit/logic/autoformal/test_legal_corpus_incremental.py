@@ -3550,8 +3550,8 @@ def test_realization_incremental_final_receipt_cannot_return_after_operation_dea
             build_reviewed_incremental_realization_v1(
                 runtime, control, name, operation_timeout_seconds=60)
         assert reached == [boundary]
-        if boundary == "final-policy-fence":
-            assert not receipt_path.exists()
+        assert not receipt_path.exists()
+        assert not (receipt_path.parent / "cache.json").exists()
     assert runtime["compiler"].calls
 
 
@@ -3971,3 +3971,53 @@ def test_incremental_compiler_requires_consistent_terminal_result(
         with pytest.raises(ValueError, match="independently pinned qualified technical cache required"):
             compile_corpus("terminal-warm-refused", previous=cold)
     assert len(compiler.calls) == calls
+
+
+@pytest.mark.parametrize("boundary", ["cancel", "replace", "preserve", "compiled", "evidence", "project"])
+def test_authored_parent_final_publication_rechecks_cancellation_and_owned_files(
+    authored_parent_incremental_runtime, monkeypatch, boundary,
+):
+    control = authored_parent_incremental_runtime
+    inputs, preparation, _ = authored_parent_incremental_preparation()
+    name = "parent-publish-" + boundary
+    root = control["directory"] / name
+    receipt = root / "build-receipt.json"
+    cache = root / "cache.json"
+    checked = []
+    original = Path.read_bytes
+
+    def after_receipt(path):
+        data = original(path)
+        if path == receipt and not checked:
+            checked.append(data)
+            if boundary == "replace":
+                other = root / "external-file"
+                other.write_bytes(b"external publication")
+                other.replace(cache)
+        return data
+
+    def cancelled():
+        if checked:
+            if boundary in ("compiled", "project"):
+                victim = next(p for p in (root / boundary).rglob("*") if p.is_file())
+                victim.write_bytes(b"substituted after receipt readback")
+            elif boundary == "evidence":
+                (root / "module-executions.jsonl").write_bytes(b"{}\n")
+        return bool(checked) and boundary == "cancel"
+
+    monkeypatch.setattr(Path, "read_bytes", after_receipt)
+    if boundary == "preserve":
+        result, _ = build_authored_parent_incremental(
+            control, inputs, preparation, name, cancellation=cancelled)
+        assert result["build_passed"] and checked == [original(receipt)]
+        assert cache.is_file()
+        return
+    reason = {"cancel": "admission cancelled", "replace": "publication differs"}.get(
+        boundary, "differs? on final readback")
+    with pytest.raises(ValueError, match=reason):
+        build_authored_parent_incremental(control, inputs, preparation, name, cancellation=cancelled)
+    assert checked and not receipt.exists()
+    if boundary == "replace":
+        assert original(cache) == b"external publication"
+    else:
+        assert not cache.exists()
