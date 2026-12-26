@@ -565,6 +565,8 @@ def emit_projection(row):
         return horn_chc_document(payload)
     if family=='hyperproperty' and isinstance(payload,dict):
         return hyperproperty_document(payload)
+    if family=='separation_logic' and isinstance(payload,dict):
+        return separation_logic_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -3101,6 +3103,198 @@ def hyperproperty_document(payload):
         'assumptions': ['Trace binders quantify over the Entity carrier; indexed propositions record their trace as an atom argument.',
             'Temporal operators map to the shared discrete-trace combinators; relational field equality records both traces plus the field.',
             'The noninterference template is refused; no expansion is invented and no model checking is performed here.']}
+
+
+_SEP_CLASSICAL_PROFILE = 'sep_classical'
+_SEP_ADMITTED_SORTS = frozenset({'heaploc', 'heapvalue', 'value', 'int'})
+
+
+def _sep_permission_label(value):
+    get = getattr(value, 'get', None)
+    require(callable(get), 'sep_permission_required')
+    label = value.get('label')
+    if type(label) is str and label.strip():
+        return label.strip()
+    numerator, denominator = value.get('numerator'), value.get('denominator')
+    require(type(numerator) is int and type(denominator) is int and denominator != 0,
+            'sep_permission_shape_required')
+    return str(numerator) + '/' + str(denominator)
+
+
+class _SepRenderer:
+    def __init__(self):
+        self.nodes = 0
+        self.counter = 0
+        self.signatures = {}
+        self.operators = []
+        self.permissions = []
+
+    def step(self, depth):
+        self.nodes += 1
+        require(self.nodes <= 4096 and depth <= 64, 'bounded_sep_AST_required')
+
+    def check_sort(self, sort, field):
+        require(sort is not None and sort.name.casefold() in _SEP_ADMITTED_SORTS, field)
+
+    def signature(self, name, arity):
+        require(name not in self.signatures or self.signatures[name] == arity, 'inconsistent_sep_symbol_arity')
+        self.signatures[name] = arity
+
+    def term(self, node, environment, depth=0):
+        self.step(depth)
+        kind = node.kind.value if hasattr(node.kind, 'value') else node.kind
+        if kind == 'variable':
+            self.check_sort(node.sort, 'sep_term_sort_requires_carrier')
+            require(node.symbol in environment, 'free_sep_variable_requires_explicit_binding')
+            return environment[node.symbol]
+        if kind == 'constant':
+            self.check_sort(node.sort, 'sep_term_sort_requires_carrier')
+            get = getattr(node.metadata, 'get', None)
+            spelling = get('term') if callable(get) else None
+            require(type(spelling) is str and spelling.strip(), 'sep_numeric_term_required')
+            return '(i.constant ' + string(spelling.strip()) + ')'
+        raise UnsupportedNativeLean('unsupported_sep_term:' + str(kind))
+
+    def name(self, value, environment):
+        require(type(value) is str and value.strip(), 'sep_payload_name_required')
+        return environment.get(value.strip(), '(i.constant ' + string(value.strip()) + ')')
+
+    def formula(self, node, environment=None, depth=0):
+        self.step(depth)
+        environment = {} if environment is None else environment
+        kind = node.kind.value if hasattr(node.kind, 'value') else node.kind
+        self.operators.append(kind)
+        if kind == 'extension':
+            ext = node.extension
+            require(ext is not None, 'sep_atom_required')
+            schema = ext.payload_schema
+            body = _ec_payload(ext.payload)
+            name = body.get('kind')
+            if schema == 'resource.points_to/v1':
+                require(name == 'points_to', 'sep_points_to_kind_required')
+                require(len(ext.children) == 2, 'sep_points_to_arity')
+                loc = self.term(ext.children[0], environment, depth + 1)
+                val = self.term(ext.children[1], environment, depth + 1)
+                label = _sep_permission_label(body.get('permission'))
+                self.permissions.append(label)
+                self.signature('predicate:points_to', 3)
+                self.operators.append('sep:points_to')
+                return ('(fun t => i.atom ' + string('points_to') + ' [' + loc + ', ' + val
+                        + ', (i.constant ' + string(label) + ')] t)')
+            if schema == 'resource.owns/v1':
+                require(name == 'owns', 'sep_owns_kind_required')
+                label = _sep_permission_label(body.get('permission'))
+                self.permissions.append(label)
+                self.signature('predicate:owns', 3)
+                self.operators.append('sep:owns')
+                return ('(fun t => i.atom ' + string('owns') + ' [' + self.name(body.get('principal'), environment)
+                        + ', ' + self.name(body.get('location'), environment)
+                        + ', (i.constant ' + string(label) + ')] t)')
+            if schema == 'resource.emp/v1':
+                require(name == 'emp', 'sep_emp_kind_required')
+                self.signature('predicate:emp', 0)
+                self.operators.append('sep:emp')
+                return '(fun t => i.atom ' + string('emp') + ' [] t)'
+            if schema == 'resource.atom/v1':
+                require(name == 'atom', 'sep_atom_kind_required')
+                atom = body.get('name')
+                require(type(atom) is str and atom.strip(), 'sep_atom_name_required')
+                self.signature('predicate:' + atom, 0)
+                self.operators.append('sep:atom')
+                return '(fun t => i.atom ' + string(atom) + ' [] t)'
+            if schema == 'resource.sep_conj/v1':
+                require(name == 'sep_conj', 'sep_conj_kind_required')
+                require(len(ext.children) == 2, 'sep_conj_arity')
+                self.operators.append('sep:star')
+                left = self.formula(ext.children[0], environment, depth + 1)
+                right = self.formula(ext.children[1], environment, depth + 1)
+                return '(sepOp ' + left + ' ' + right + ')'
+            if schema == 'resource.wand/v1':
+                require(name == 'wand', 'sep_wand_kind_required')
+                require(len(ext.children) == 2, 'sep_wand_arity')
+                self.operators.append('sep:wand')
+                left = self.formula(ext.children[0], environment, depth + 1)
+                right = self.formula(ext.children[1], environment, depth + 1)
+                return '(wandOp ' + left + ' ' + right + ')'
+            if schema == 'resource.pure/v1':
+                require(name == 'pure', 'sep_pure_kind_required')
+                require(len(ext.children) == 1, 'sep_pure_arity')
+                self.operators.append('sep:pure')
+                child = self.formula(ext.children[0], environment, depth + 1)
+                return '(pureOp ' + child + ')'
+            raise UnsupportedNativeLean('unsupported_sep_extension:' + str(schema))
+        if kind == 'true':
+            return '(fun t => True)'
+        if kind == 'false':
+            return '(fun t => False)'
+        if kind == 'not':
+            require(len(node.arguments) == 1, 'sep_negation_arity')
+            return '(fun t => ¬ (' + self.formula(node.arguments[0], environment, depth + 1) + ' t))'
+        if kind in ('and', 'or', 'implies', 'iff'):
+            symbol = {'and': '∧', 'or': '∨', 'implies': '→', 'iff': '↔'}[kind]
+            require(len(node.arguments) >= 2 and (symbol in ('∧', '∨') or len(node.arguments) == 2),
+                    'unsupported_sep_connective_arity')
+            values = [self.formula(child, environment, depth + 1) + ' t' for child in node.arguments]
+            return '(fun t => ' + (' ' + symbol + ' ').join('(' + value + ')' for value in values) + ')'
+        if kind in ('forall', 'exists'):
+            require(len(node.arguments) == 1, 'sep_quantifier_body_arity')
+            require(node.binders, 'sep_quantifier_binder_required')
+            quant = '∀' if kind == 'forall' else '∃'
+            names = []
+            for binder in node.binders:
+                self.check_sort(binder.sort, 'sep_quantified_sort_requires_carrier')
+                fresh = 'v' + str(self.counter)
+                self.counter += 1
+                environment = {**environment, binder.name: fresh}
+                names.append(fresh)
+            wrapped = self.formula(node.arguments[0], environment, depth + 1) + ' t'
+            for fresh in reversed(names):
+                wrapped = quant + ' ' + fresh + ' : Entity, ' + wrapped
+            return '(fun t => ' + wrapped + ')'
+        raise UnsupportedNativeLean('unsupported_sep_formula:' + str(kind))
+
+
+def separation_logic_document(payload):
+    """Lower classical separation logic to a recorded declaration.
+
+    Heap sorts share the Entity carrier after sort checking; points-to
+    and ownership record location, value and permission spelling, and
+    the separating conjunction, wand and pure marker stay structural
+    through uninterpreted combinator parameters, asserting no heap
+    semantics. Parse/print/parse must be alpha-equivalent and re-render
+    identically. No heap reasoning is performed here.
+    """
+    from ...parsers import resource as textbox
+    from ...syntax_core.algebra import alpha_equivalent
+    from ...syntax_core.contracts import ParseLimits
+    require(type(payload) is dict, 'sep_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_sep_formula_required')
+    require(payload.get('profile_id', _SEP_CLASSICAL_PROFILE) == _SEP_CLASSICAL_PROFILE,
+            'sep_named_profile_required')
+    syntax = textbox.ResourceLogicSyntax(textbox.profile_separation())
+    limits = ParseLimits(max_input_bytes=16384, max_tokens=2048, max_depth=64,
+        max_diagnostics=8, max_ambiguities=8, max_time_ms=1000, max_memory_bytes=8388608)
+    first = syntax.parse_text(formula, document_id='doc:sep:first', expression_id='expr:sep:first', limits=limits)
+    require(first.ok and first.root is not None and not first.diagnostics, 'strict_sep_parse_failed')
+    printed = textbox.print_resource(first.root)
+    second = syntax.parse_text(printed, document_id='doc:sep:second', expression_id='expr:sep:second', limits=limits)
+    require(second.ok and second.root is not None and not second.diagnostics, 'sep_reparse_failed')
+    require(textbox.print_resource(second.root) == printed, 'sep_print_not_stable')
+    require(alpha_equivalent(first.root, second.root), 'sep_reparse_not_alpha_equivalent')
+    renderer = _SepRenderer()
+    body = renderer.formula(first.root)
+    replay = _SepRenderer()
+    require(replay.formula(second.root) == body, 'sep_reparse_changed_tree')
+    line = ('def sep_formula_0 {Entity Agent : Type} (i : Interpretation Entity Agent) '
+            '(sepOp wandOp : (Nat → Prop) → (Nat → Prop) → Nat → Prop) (pureOp : (Nat → Prop) → Nat → Prop) : Nat → Prop := ' + body)
+    return line, {'validator': 'sep_parse_print_parse_classical_identity_replay',
+        'operators': renderer.operators,
+        'permissions': renderer.permissions,
+        'assumptions': ['Heap sorts share the Entity carrier after sort checking; permissions are recorded by spelling.',
+            'Separating conjunction, wand and pure stay structural through uninterpreted combinator parameters, asserting no heap semantics.',
+            'Free variables are refused; ownership payload names resolve to bound variables or ground constants.']}
 
 
 _EC_CLASSICAL_PROFILE = 'ec_classical'
