@@ -1208,9 +1208,9 @@ def _resolve_reference(
 ) -> LegalIRSymbolResolution:
     external_tables = tuple(_symbol_table(item) for item in external_symbol_tables)
     normalized = reference.normalized_name or normalize_legal_symbol_name(reference.name)
-    scope_path = _scope_path(
-        table, reference.scope_id, explicit_scope_id=reference.explicit_scope_id
-    )
+    explicit_scope = reference.explicit_scope_id
+    target_document = reference.explicit_target_document_id
+    scope_path = (explicit_scope,) if explicit_scope else _scope_path(table, reference.scope_id)
     candidates: list[tuple[LegalIRSymbolDefinition, tuple[str, ...]]] = []
     diagnostics: list[LegalIRSymbolDiagnostic] = []
 
@@ -1220,14 +1220,15 @@ def _resolve_reference(
             normalized,
             reference.symbol_kind,
             scope_id,
-            reference.explicit_target_document_id,
+            target_document,
         )
         alias_candidates, alias_diagnostics = _alias_candidates(
             table,
             normalized,
             reference.symbol_kind,
             scope_id,
-            reference.explicit_target_document_id,
+            target_document,
+            target_scope_id=explicit_scope,
             external_tables=external_tables,
         )
         diagnostics.extend(alias_diagnostics)
@@ -1236,17 +1237,18 @@ def _resolve_reference(
             candidates.extend(alias_candidates)
             break
 
-    if not candidates and reference.explicit_target_document_id:
-        candidates.extend(
-            (definition, ())
-            for definition in table.definitions
-            if _matches_definition(
-                definition,
-                normalized,
-                reference.symbol_kind,
-                document_id=reference.explicit_target_document_id,
+    if target_document and (explicit_scope or not candidates):
+        # Exact document/scope queries must include every supplied partition of
+        # that document, even when the local partition supplies a match.
+        if not explicit_scope:
+            candidates.extend(
+                (definition, ())
+                for definition in table.definitions
+                if _matches_definition(
+                    definition, normalized, reference.symbol_kind, document_id=target_document
+                )
             )
-        )
+        alias_targets = (table, *external_tables) if explicit_scope else external_tables
         for external in external_tables:
             candidates.extend(
                 (definition, ())
@@ -1255,16 +1257,18 @@ def _resolve_reference(
                     definition,
                     normalized,
                     reference.symbol_kind,
-                    document_id=reference.explicit_target_document_id,
+                    document_id=target_document,
+                    scope_id=explicit_scope,
                 )
             )
             alias_candidates, alias_diagnostics = _alias_candidates(
                 external,
                 normalized,
                 reference.symbol_kind,
-                reference.explicit_scope_id or f"document:{reference.explicit_target_document_id}",
-                reference.explicit_target_document_id,
-                external_tables=external_tables,
+                explicit_scope or f"document:{target_document}",
+                target_document,
+                target_scope_id=explicit_scope,
+                external_tables=alias_targets,
             )
             candidates.extend(alias_candidates)
             diagnostics.extend(alias_diagnostics)
@@ -1369,6 +1373,7 @@ def _matches_definition(
     kind: LegalIRSymbolKind,
     *,
     document_id: str = "",
+    scope_id: str = "",
 ) -> bool:
     if kind is not LegalIRSymbolKind.UNKNOWN and definition.symbol_kind not in {
         kind,
@@ -1376,6 +1381,8 @@ def _matches_definition(
     }:
         return False
     if document_id and definition.document_id != document_id:
+        return False
+    if scope_id and definition.scope_id != scope_id:
         return False
     return normalized_name in {
         definition.normalized_name or normalize_legal_symbol_name(definition.name),
@@ -1390,6 +1397,7 @@ def _alias_candidates(
     scope_id: str,
     document_id: str = "",
     *,
+    target_scope_id: str = "",
     external_tables: Sequence[LegalIRSymbolTable] = (),
 ) -> tuple[tuple[LegalIRSymbolDefinition, tuple[str, ...]], tuple[LegalIRSymbolDiagnostic, ...]]:
     candidates: list[tuple[LegalIRSymbolDefinition, tuple[str, ...]]] = []
@@ -1410,7 +1418,14 @@ def _alias_candidates(
             table, alias, kind, external_tables=external_tables
         )
         diagnostics.extend(alias_diagnostics)
-        candidates.extend((definition, alias_path) for definition, alias_path in resolved)
+        candidates.extend(
+            (definition, alias_path)
+            for definition, alias_path in resolved
+            if not target_scope_id or (
+                definition.scope_id == target_scope_id
+                and (not document_id or definition.document_id == document_id)
+            )
+        )
     return tuple(candidates), tuple(_dedupe_diagnostics(diagnostics))
 
 
