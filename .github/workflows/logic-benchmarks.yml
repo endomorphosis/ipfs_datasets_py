@@ -55,8 +55,10 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -e ".[test,nlp]"
-        python -m spacy download en_core_web_sm
+        # No `nlp` extra exists; the benchmarks need only stdlib+pytest and the
+        # FOL converter falls back to regex when spaCy is absent, so no spaCy
+        # install or model download is required here.
+        pip install -e ".[test]"
     
     - name: Run FOL benchmarks
       run: |
