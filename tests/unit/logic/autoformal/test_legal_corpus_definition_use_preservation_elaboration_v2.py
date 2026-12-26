@@ -976,7 +976,8 @@ def _retained_modal_type_case(label="one", *, plan_transform=None, capture_types
         "request_dispatched": False, "proof_receipt_issued": False, "proof_authority": False,
         "training_mask": 0, "evaluation_gold_mask": 0,
     })
-    scope = {"artifact_cid": old["declared_eligibility_evidence"]["artifact_cid"],
+    graph_cid = seal({"schema": "fictional-v7-reviewed-graph/v1", "graph_sha256": pins["graph_sha256"]})["record_cid"]
+    scope = {"artifact_cid": graph_cid,
              "profile": "reviewed-source-bound-physical-conditional-component/v1"}
     dimensions = {name: {"status": status, "evidence_cids": [record["record_cid"]]}
                   for name, status, record in (
@@ -1686,7 +1687,8 @@ def test_managed_physical_modal_capture_uses_original_observer_and_exact_retaine
     context = authored["request"].to_dict()["payload"]["context"]
     argv = ["retained-type-eligibility", "--profile", "source-bound-physical-modal-v7",
             "--preparation-sha256", observation["probe_preparation_sha256"],
-            "--graph-sha256", context["graph_sha256"], "--unit-id", context["unit"]["unit_id"]]
+            "--graph-sha256", context["graph_sha256"], "--unit-id", context["unit"]["unit_id"],
+            "--graph-cid", authored["modal_report"]["declared_qualification"]["artifact_cid"]]
     for flag, path in (("checked-report", "observer-report.json"), ("probe-input", "probe-input.json"),
                        ("stdout", "stdout.txt"), ("stderr", "stderr.txt")):
         argv.extend(("--" + flag, str(f.output / path), "--" + flag + "-sha256", evidence[path]["sha256"]))
@@ -1869,7 +1871,8 @@ def _managed_modal_replay_args(fixture):
     context = fixture.case["request"].to_dict()["payload"]["context"]
     args = ["retained-type-eligibility", "--profile", "source-bound-physical-modal-v7",
             "--preparation-sha256", receipt["probe_preparation_sha256"],
-            "--graph-sha256", context["graph_sha256"], "--unit-id", context["unit"]["unit_id"]]
+            "--graph-sha256", context["graph_sha256"], "--unit-id", context["unit"]["unit_id"],
+            "--graph-cid", fixture.case["modal_report"]["declared_qualification"]["artifact_cid"]]
     for flag, name in (("checked-report", "observer-report.json"), ("probe-input", "probe-input.json"),
                        ("stdout", "stdout.txt"), ("stderr", "stderr.txt")):
         path = inputs / name
