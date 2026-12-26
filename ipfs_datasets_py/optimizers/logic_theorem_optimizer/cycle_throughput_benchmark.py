@@ -12,6 +12,8 @@ The reducer has three important properties:
 * every frozen document is canonical JSON with a digest over its complete body;
 * incomplete resource, lane, I/O, or per-family guardrail evidence fails closed
   by default rather than silently turning "not measured" into a zero.
+  Explicitly omitted or dropped span history also remains incomplete; an
+  observed diagnostic tail does not establish complete phase-cost coverage.
 
 The accepted input is intentionally tolerant of the stable aliases emitted by
 older daemon versions.  The output, however, has one versioned schema and is
@@ -912,8 +914,35 @@ def _completeness(
     io: Mapping[str, Any],
     lanes: Mapping[str, Any],
     families: Mapping[str, Any],
+    summaries: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     missing: list[str] = []
+    for index, summary in enumerate(summaries):
+        history = _runtime_block(summary)
+        prefix = f"cycle_phases.summary[{index}]"
+        counters: dict[str, int] = {}
+        for key in ("span_count", "retained_span_count", "omitted_span_count", "dropped_span_count"):
+            if key in history:
+                value = history[key]
+                if type(value) is not int or value < 0:
+                    missing.append(f"{prefix}.{key}")
+                else:
+                    counters[key] = value
+        # Dropped history is unscoped: global phase totals cannot establish
+        # which selected-cycle observations survived. Keep diagnostic tails,
+        # but require complete evidence before labelling their cost complete.
+        for key in ("omitted_span_count", "dropped_span_count"):
+            if counters.get(key, 0):
+                missing.append(f"{prefix}.{key}")
+        spans = history.get("spans", ())
+        if isinstance(spans, Sequence) and not isinstance(spans, (str, bytes, bytearray)):
+            retained = len(spans)
+            if "retained_span_count" in counters and counters["retained_span_count"] != retained:
+                missing.append(f"{prefix}.retained_span_count")
+            if "span_count" in counters and counters["span_count"] != retained + counters.get("omitted_span_count", 0):
+                missing.append(f"{prefix}.span_count")
+        elif counters:
+            missing.append(f"{prefix}.spans")
     if not any(
         bool(value.get("observed")) for value in phases.values() if isinstance(value, Mapping)
     ):
@@ -1116,6 +1145,7 @@ def build_cycle_throughput_baseline(
         io=io,
         lanes=lanes,
         families=families,
+        summaries=summaries,
     )
     if strict and not completeness["complete"]:
         raise BaselineEvidenceError(

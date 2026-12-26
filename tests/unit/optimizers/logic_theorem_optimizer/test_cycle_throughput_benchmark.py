@@ -312,3 +312,86 @@ def test_matched_cycle_constructor_refuses_different_embedded_child():
 
     with pytest.raises(BaselineEvidenceError, match="cold child evidence differs"):
         MatchedCycleThroughputBaseline(baseline.cold, baseline.warm, offered)
+
+
+@pytest.mark.parametrize("history", ["diagnostic-tail", "ring-loss", "complete-trace"])
+def test_cycle_cost_completeness_respects_real_collector_span_coverage(history):
+    import itertools
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.runtime_telemetry import (
+        ResourceSnapshot, RuntimeTelemetry, attach_runtime_telemetry)
+
+    summary = _summary("cold")
+    declared_resources = summary["runtime_telemetry"]["resources"]["latest"]
+    telemetry = RuntimeTelemetry("fictional-span-cost", max_spans=64 if history == "ring-loss" else 4096,
+        clock=itertools.count().__next__, resource_sample_interval_seconds=0,
+        resource_sampler=lambda **_: ResourceSnapshot(**declared_resources))
+    for _ in range(70):
+        span = telemetry.start_span("projection_training", cycle=1, unit_count=1)
+        telemetry.finish_span(span)
+    attach_runtime_telemetry(summary, telemetry, cycle=1)
+    if history == "complete-trace":
+        # Request the existing full selected-cycle view, preserving the normal
+        # daemon's bounded diagnostic attachment policy.
+        summary["runtime_telemetry"] = telemetry.to_dict(latest_cycle=1)
+        result = build_cycle_throughput_baseline([summary], cache_state="cold")
+        assert result.complete is True
+        assert result.to_dict()["measurements"]["phases"]["projection_training"]["duration_seconds"] == 70
+    else:
+        block = summary["runtime_telemetry"]
+        assert len(block["spans"]) == 64
+        assert block["omitted_span_count" if history == "diagnostic-tail" else "dropped_span_count"] == 6
+        with pytest.raises(BaselineEvidenceError, match="span"):
+            build_cycle_throughput_baseline([summary], cache_state="cold")
+        diagnostic = build_cycle_throughput_baseline([summary], cache_state="cold", strict=False).to_dict()
+        assert diagnostic["completeness"]["complete"] is False
+        assert diagnostic["measurements"]["phases"]["projection_training"]["duration_seconds"] == 64
+        assert diagnostic["completeness"]["missing_measurements"]
+
+
+@pytest.mark.parametrize("runtime_key", ["runtime_telemetry", "latest_runtime_phase_telemetry"])
+@pytest.mark.parametrize("damage", [
+    "omitted", "dropped", "invalid-string", "invalid-bool", "invalid-negative",
+    "invalid-total", "invalid-retained", "retained-mismatch", "total-mismatch",
+    "second-summary", "fallback-timings", "explicit-complete",
+])
+def test_cycle_cost_span_coverage_checks_every_declared_summary(runtime_key, damage):
+    from copy import deepcopy
+
+    summary = _summary("cold")
+    block = summary.pop("runtime_telemetry")
+    summary[runtime_key] = block
+    length = len(block["spans"])
+    block.update(span_count=length, retained_span_count=length, omitted_span_count=0, dropped_span_count=0)
+    if damage in ("omitted", "second-summary", "fallback-timings"):
+        block["span_count"] += 1
+        block["omitted_span_count"] = 1
+    elif damage == "dropped":
+        block["dropped_span_count"] = 1
+    elif damage == "invalid-string":
+        block["omitted_span_count"] = "0"
+    elif damage == "invalid-bool":
+        block["omitted_span_count"] = False
+    elif damage == "invalid-negative":
+        block["dropped_span_count"] = -1
+    elif damage == "invalid-total":
+        block["span_count"] = None
+    elif damage == "invalid-retained":
+        block["retained_span_count"] = float(length)
+    elif damage == "retained-mismatch":
+        block["retained_span_count"] -= 1
+    elif damage == "total-mismatch":
+        block["span_count"] += 1
+    if damage == "fallback-timings":
+        summary["latest_cycle_phase_timings"] = {"projection_training": 100.0}
+    summaries = [_summary("cold"), summary] if damage == "second-summary" else [summary]
+    original = deepcopy(summaries)
+    if damage == "explicit-complete":
+        result = build_cycle_throughput_baseline(summaries, cache_state="cold")
+        assert result.complete is True
+    else:
+        with pytest.raises(BaselineEvidenceError, match="span"):
+            build_cycle_throughput_baseline(summaries, cache_state="cold")
+        diagnostic = build_cycle_throughput_baseline(summaries, cache_state="cold", strict=False)
+        assert diagnostic.complete is False
+        assert diagnostic.to_dict()["completeness"]["missing_measurements"]
+    assert summaries == original
