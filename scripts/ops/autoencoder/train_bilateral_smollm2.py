@@ -15,7 +15,7 @@ import random
 import time
 
 import torch
-from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
+from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
 
 # NOTE: text<->reconstruction dropped: 99.9% of rows have text == reconstruction
 # (measured 85024/85149 on pairs/*/train), so those directions are copy tasks.
@@ -160,6 +160,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1729)
     ap.add_argument("--eval-every", type=int, default=500)
     ap.add_argument("--max-len", type=int, default=2048)
+    ap.add_argument("--chunk", type=int, default=2048)
     args = ap.parse_args()
 
     if args.init_hf:
@@ -183,13 +184,27 @@ def main():
     random.Random(args.seed).shuffle(train_ex)
     print(f"train examples: {len(train_ex)} (skipped {train_skip}) | val: {len(val_ex)} (skipped {val_skip})", flush=True)
 
-    tok = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer, bos_token="<|im_start|>",
-                                  eos_token="<|im_end|>", pad_token="<|im_end|>")
-    cfg = LlamaConfig.from_json_file(args.config)
+    if os.path.isdir(args.tokenizer):
+        tok = AutoTokenizer.from_pretrained(args.tokenizer, trust_remote_code=False)
+        if tok.pad_token_id is None:
+            tok.pad_token = tok.eos_token
+    else:
+        tok = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer, bos_token="<|im_start|>",
+                                      eos_token="<|im_end|>", pad_token="<|im_end|>")
+    raw_cfg = json.load(open(args.config))
+    is_llama = raw_cfg.get("model_type", "llama") == "llama"
+    if is_llama:
+        cfg = LlamaConfig.from_json_file(args.config)
+    else:
+        cfg = AutoConfig.from_pretrained(os.path.dirname(args.config), trust_remote_code=False)
     cfg.attn_implementation = "sdpa"
     if args.init_hf:
-        from transformers import LlamaForCausalLM as _Llama
-        model = _Llama.from_pretrained(args.init_hf, config=cfg, dtype=torch.bfloat16).to("cuda")
+        if is_llama:
+            from transformers import LlamaForCausalLM as _Llama
+            model = _Llama.from_pretrained(args.init_hf, config=cfg, dtype=torch.bfloat16).to("cuda")
+        else:
+            model = AutoModelForCausalLM.from_pretrained(args.init_hf, config=cfg, dtype=torch.bfloat16,
+                                                          trust_remote_code=False).to("cuda")
     else:
         model = LlamaForCausalLM(cfg).to("cuda", torch.bfloat16)
         ckpt = torch.load(args.init_weights, map_location="cpu", weights_only=True)
@@ -235,7 +250,7 @@ def main():
         batch = [train_tok[(cursor + i) % len(train_tok)] for i in range(args.batch_size)]
         cursor += args.batch_size
         input_ids, labels, mask = (t.cuda() for t in collate(tok, batch))
-        loss = chunked_ce_loss(model, input_ids, mask, labels)
+        loss = chunked_ce_loss(model, input_ids, mask, labels, chunk=args.chunk)
         opt.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -251,7 +266,7 @@ def main():
                 for i in range(0, min(len(val_tok), 256), args.batch_size):
                     b = val_tok[i:i + args.batch_size]
                     ii, ll, mm = (t.cuda() for t in collate(tok, b))
-                    vl.append(float(chunked_ce_loss(model, ii, mm, ll)))
+                    vl.append(float(chunked_ce_loss(model, ii, mm, ll, chunk=args.chunk)))
             stats = probe_generations(model, tok, probes)
             by_dir = {d: {"exact": s["exact"] / s["total"],
                            "len_ratio": sum(s["ratios"]) / len(s["ratios"])}
