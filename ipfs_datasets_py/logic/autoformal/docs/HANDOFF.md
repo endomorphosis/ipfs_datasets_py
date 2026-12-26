@@ -32,6 +32,32 @@ verified 1,491 physical records. Only 1,217 TRAIN parents contributed
 split isolation, authority over current law and legal meaning remain
 separate checks. No checkpoint was promoted.
 
+### Compare Qwen2 with the same context budget in every arm
+
+Use `compare_reviewed_qwen_context_profiles` on source alone, compact
+source examples and full reviewed TRAIN examples. Keep the same checkpoint,
+ordered queries and generation budget. The source arm takes zero examples
+even when the policy allows 16,384 context tokens. Previously the producer
+accepted that policy and retention rejected the source arm.
+
+To see how many rows support a paired comparison, pass
+`include_paired_complete_payload_coverage=True`. The three-query fictional
+fixture had no jointly complete outputs with its deliberately short
+three-token generation cap. Both exact rates on that intersection remain
+undefined. Changing lexical to fixed-vector ranking changed example order
+and prepared input for all three queries. This exercises conditioning on a
+tiny random Qwen2. It gives no estimate of pretrained decoder quality.
+
+Local evaluator checks covered 1,243 distinct cases. All four new cases
+failed before the correction. Fourteen existing fixture cases also needed
+their original source ranges and preparation inputs restored for the split
+guard. Earlier interrupted groups remain separate from the completed runs.
+
+A separate [masked retrieval checkpoint and report](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/606748bb3b5350593744ea9782db4dc0d207357b/experiments/20261226-gte-masked-projection-55bf95fbd165)
+records three GB10 updates using saved GTE vectors. The joint and lexical
+orders agreed on one query that overlaps training data. Evaluate on
+independent queries before drawing conclusions about ranking quality.
+
 ### 2026-12-26 — Check the requested roles and keep evaluation evidence separate
 
 A comparison could accept two equally mistranslated role lists. The

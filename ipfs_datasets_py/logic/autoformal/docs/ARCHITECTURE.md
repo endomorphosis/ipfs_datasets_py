@@ -2884,6 +2884,21 @@ The closed actual-tokenizer capacity operation covers 18 complete rows: six sour
 
 ## Replay source-only inputs before accepting saved outputs
 
+Qwen2 retention checks the recorded policy even when retrieval is absent.
+The source-only arm can carry either supported context budget, 8,192 or
+16,384 tokens, with no retrieved examples. This also applies when the
+source digest is omitted from the prompt. The context allowance does not
+enlarge the output limit. Keep both arms on the same generation policy.
+
+`compare_reviewed_qwen_source_conditioning_profiles` and
+`compare_reviewed_qwen_context_profiles` accept the optional boolean
+`include_paired_complete_payload_coverage`. When enabled, the report keeps
+all query IDs in the denominator and partitions them by whether both arms,
+one arm or neither provided a supported complete payload. In a three-arm
+comparison each pair has its own intersection. Compute the nine-field
+exact rates on that intersection only. An empty intersection gives two
+null rates. Omitting the flag preserves the original report shape.
+
 The V11 and V12 parent reconstructs each input from the original row ID,
 source text, empty example lists and the separately pinned selection
 context. The tokenizer runs on those inputs without access to the reference

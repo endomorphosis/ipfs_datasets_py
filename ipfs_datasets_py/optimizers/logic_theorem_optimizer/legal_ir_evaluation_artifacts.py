@@ -2972,16 +2972,19 @@ def compare_reviewed_llama_typed_record_envelope_profiles(
 
 
 def compare_reviewed_qwen_source_conditioning_profiles(
-        standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256):
+        standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256,
+        include_paired_complete_payload_coverage=False):
     """Compare saved Qwen source-only observations that vary only the public prompt layout.
 
     Both panels require the same declared checkpoint pair, frozen review and
     cohort, observed input preparation, generation profile, and token and time
     limits. The observed scores and emitted tokens are paired by reviewed row.
     This replays saved evidence without opening a checkpoint or running a model.
+    Opt in to also report exactness on rows with two supported complete outputs.
     """
     return _compare_reviewed_source_conditioning(
         standard, field_layouts, expected_standard_sha256, expected_field_layouts_sha256, family="Qwen",
+        include_paired_complete_payload_coverage=include_paired_complete_payload_coverage,
     )
 
 
@@ -3055,7 +3058,7 @@ def _compare_reviewed_source_conditioning(standard, field_layouts, standard_sha2
 def compare_reviewed_qwen_context_profiles(
         source_only, reviewed_context, *, expected_source_only_sha256, expected_reviewed_context_sha256,
         source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
-        compact_context=None, expected_compact_context_sha256=None):
+        compact_context=None, expected_compact_context_sha256=None, include_paired_complete_payload_coverage=False):
     """Compare source-only and reviewed TRAIN context on one saved Qwen population.
 
     Supply the original split manifests pinned by each artifact. The source-only
@@ -3065,12 +3068,15 @@ def compare_reviewed_qwen_context_profiles(
     exact retrieved records with the independent context-policy receipt digest.
     To compare all three treatments, supply the independently pinned
     compact source-exemplar artifact and use full context as reviewed_context.
+    Optional joint coverage reports each pair separately and leaves rates
+    undefined when no row has two supported complete outputs.
     """
     return _compare_reviewed_context_profiles(
         source_only, reviewed_context, expected_source_only_sha256, expected_reviewed_context_sha256,
         source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
         producer="qwen", compact_context=compact_context,
         expected_compact_context_sha256=expected_compact_context_sha256,
+        include_paired_complete_payload_coverage=include_paired_complete_payload_coverage,
     )
 
 
@@ -4103,9 +4109,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     and (not qwen2_generation or type(commitment["runtime_profile"]) is str
                          and commitment["runtime_profile"] == "builtin-qwen2-bfloat16/v1"
                          and type(generation["context_budget_profile"]) is str
+                         # The producer pins the same budget for the source-only
+                         # arm, even though it supplies no retrieved tokens.
                          and generation["context_budget_profile"] in (
-                             ("qwen2-full-context-8192/v1", "qwen2-full-context-16384/v1") if rich or terminal_generation
-                             else ("qwen2-full-context-8192/v1",))),
+                             "qwen2-full-context-8192/v1", "qwen2-full-context-16384/v1")),
                     "normal retention profiled generation policy differs")
             seconds = generation["max_generation_seconds"]
             try:
