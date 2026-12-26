@@ -1399,3 +1399,13 @@ def test_missing_compiler_mode_or_unbound_input_cannot_seal(tmp_path, mode):
         assert cache.skip_compile("s1") is None
     finally:
         cache.close()
+
+
+def test_grouping_rejects_conflicting_term_identity_instead_of_using_first_record():
+    from ipfs_datasets_py.logic.autoformal.span_cache import SpanCacheError, group_span_rows
+
+    rows = [{"source_span_id": f"fixture-{i}", "legal_id": f"usc:us:1:{i}", "status": "sealed",
+             "rule": {"actor": actor}, "term_rows": [{"kind": "actor", "term_id": "same", "value": actor}]}
+            for i, actor in enumerate(("officer", "clerk"), 1)]
+    with pytest.raises(SpanCacheError, match="conflicting term"):
+        group_span_rows(rows)

@@ -1098,3 +1098,21 @@ def test_multi_rule_package_distinguishes_duplicate_norms_under_one_span(law):
     assert len(set(names)) == 4
     assert all(f"clause_span_theft_rule_{ordinal}" in names for ordinal in (1, 2, 3))
     assert "stitch:span-theft:actor" not in section
+
+
+def test_multi_rule_package_keeps_unsupported_rule_gap_in_generated_section(law):
+    table = pq.read_table(law["spans"])
+    rows = table.to_pylist()
+    first = json.loads(rows[0]["rule_json"])
+    missing = {**first, "modality": "unsupported"}
+    rows[0]["rule_json"] = json.dumps({"rules": [first, missing, missing]})
+    _write(law["spans"], rows, table.schema)
+    package = assemble_law_package(law["stitch"], law["spans"])
+    section = _joined(package["files"], "Law/Title/T1/S1")
+    assert "def clause_span_theft_rule_1 " in section
+    for ordinal in (2, 3):
+        label = f"span-theft#rule-{ordinal}"
+        assert any(row["record_kind"] == "gap" and row["reason"] == "unsupported_rule"
+                   and json.loads(row["term_id"]) == [label] for row in package["manifest"])
+        assert f'def gap_span_theft_rule_{ordinal} : String := "{label}"' in section
+        assert f"def clause_span_theft_rule_{ordinal} " not in section

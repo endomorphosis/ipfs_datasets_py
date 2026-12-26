@@ -785,3 +785,55 @@ def test_stitch_keeps_multiple_occurrences_of_one_sealed_span(
     issues = pq.read_table(output / "inconsistencies.parquet").to_pylist()
     assert [label for row in issues if row["kind"] == "lean_unit_overflow"
             for label in json.loads(row["overflow_ids"])] == expected
+
+
+@pytest.mark.parametrize("case", ["two-ready", "pending", "over-cap"])
+def test_stitch_shared_term_membership_retains_every_section_and_limit(
+    ingest, cache_type, tmp_path, monkeypatch, case,
+):
+    from ipfs_datasets_py.huggingface.autoformal_span_cache import build_span_cache_package
+    from ipfs_datasets_py.logic.autoformal.lean_units import statute_fingerprint
+    from ipfs_datasets_py.logic.autoformal.span_cache import terms_from_rule
+
+    entities, relationships = _files(tmp_path)
+    rule = {"modality": "O", "actor": "officer", "action": "retain", "object": "records"}
+    directory = tmp_path / "span-pkg"
+    memberships = ["usc:us:1:1", "usc:us:2:2"]
+    if case == "over-cap":
+        memberships.extend(f"usc:us:1:{index}" for index in range(10, 25))
+    spans = [{"legal_id": section, "source_span_id": f"span-{index}", "rule": rule,
+              "source_sha256": "a" * 64, "source_text": "The officer shall retain records.",
+              "status": "sealed", "term_rows": terms_from_rule(rule)}
+             for index, section in enumerate(memberships)]
+    if case == "pending":
+        spans.append({"legal_id": memberships[1], "source_span_id": "span-pending",
+                      "source_text": "Still pending.", "status": "pending"})
+    build_span_cache_package(spans, directory)
+    logic = _logic_index(tmp_path / "kg-logic-index.parquet")
+    if case == "over-cap":
+        rows = pq.read_table(logic).to_pylist()
+        rows.extend({**rows[2], "src": memberships[0], "dst": target} for target in memberships[2:])
+        pq.write_table(pa.Table.from_pylist(rows), logic)
+    destination = tmp_path / "stitch"
+    monkeypatch.setattr(ingest, "_cache_type", lambda: cache_type)
+    assert ingest.main([
+        "--parquet", str(entities), "--relationships", str(relationships),
+        "--cache", str(tmp_path / "stitch.duckdb"), "--batch", "2",
+        "--stitch", "--spans", str(directory / "sealed-spans.parquet"),
+        "--logic-index", str(logic), "--stitch-dir", str(destination),
+    ]) == 0
+    output = destination / "autoformal" / "uscode"
+    terms = pq.read_table(output / "term-index.parquet").to_pylist()
+    actor, = [row for row in terms if row["kind"] == "actor"]
+    assert json.loads(actor["statute_ids"]) == sorted(memberships)
+    units = pq.read_table(output / "lean-units.parquet").to_pylist()
+    term, = [row for row in units if row["unit_id"] == actor["term_id"]]
+    retained = sorted(memberships)[:16] if case != "pending" else memberships[:1]
+    assert term["count"] == len(retained)
+    for index, section in enumerate(retained):
+        assert f"def usedStatute{index} : Nat := {statute_fingerprint(section)}" in term["lean_source"]
+    assert json.loads(term["overflow_ids"]) == sorted(memberships)[16:]
+    assert json.loads(term["unresolved_statute_ids"]) == (memberships[1:] if case == "pending" else [])
+    assert term["lake_error"] == {"two-ready": "lake_not_run", "pending": "unresolved_statute",
+                                  "over-cap": "lean_unit_overflow"}[case]
+    assert term["lake_ok"] is term["formalized"] is term["admitted"] is False
