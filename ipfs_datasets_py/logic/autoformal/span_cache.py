@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .span_agreement import checked_census_row, compilation_gap_reason
+from .span_agreement import checked_census_row, compilation_gap_reason, compiler_rule_payload, rule_members
 from .supervisor_queue import EDIT_SCOPES, canonical_bytes
 
 SCHEMA = "uscode-autoformal-span-cache/v1"
@@ -466,13 +466,13 @@ def terms_from_rule(rule: Mapping[str, Any] | None, *, decompiled: str = "") -> 
     """Name the IR atoms a compiled span used. Empty when there is no rule."""
 
     found: list[dict[str, str]] = []
-    if isinstance(rule, Mapping):
+    for member in rule_members(rule) if isinstance(rule, Mapping) else []:
         for kind in ("modality", "actor", "action", "object"):
-            value = str(rule.get(kind) or "").strip()
+            value = str(member.get(kind) or "").strip()
             if value:
                 found.append({"kind": kind, "value": value, "term_id": _sha(kind + "\n" + value)})
         for kind in ("conditions", "exceptions", "temporal", "qualifiers"):
-            for item in rule.get(kind) or []:
+            for item in member.get(kind) or []:
                 value = str(item or "").strip()
                 if value:
                     found.append({"kind": kind, "value": value, "term_id": _sha(kind + "\n" + value)})
@@ -504,6 +504,16 @@ SPAN_EXPORT_COLUMNS = (
     "rule_json",
     "term_rows_json",
 )
+
+
+def _validate_cached_rule(rule: Mapping[str, Any]) -> None:
+    if "rules" in rule:
+        # Validate the canonical envelope without reserializing the contract's
+        # sorted representation. The original order and repeats are evidence.
+        from ..legal_ir.canonical_contracts import CanonicalRoundTripIR
+
+        rule_members(rule)
+        CanonicalRoundTripIR.from_dict(rule)
 
 
 def _load_rule(raw: Any) -> dict[str, Any]:
@@ -571,7 +581,8 @@ def _term_rows_from_export(row: Mapping[str, Any], rule: Mapping[str, Any]) -> l
             loaded = []
     elif isinstance(row.get("term_rows"), list):
         loaded = row.get("term_rows")
-    if not isinstance(loaded, list):
+    if not isinstance(loaded, list) or "rules" in rule:
+        # An older term index may cover only the first rule.
         loaded = terms_from_rule(rule, decompiled=str(row.get("decompiled") or ""))
     rows: list[dict[str, str]] = []
     for item in loaded:
@@ -1784,7 +1795,9 @@ class SpanCache:
             return None
         try:
             rule = json.loads(row[9]) if row[9] else None
-        except (TypeError, json.JSONDecodeError):
+            if isinstance(rule, dict):
+                _validate_cached_rule(rule)
+        except (TypeError, ValueError, RecursionError):
             rule = None
         if not isinstance(rule, dict):
             # Old status-only resume imports may have sealed an enqueue row
@@ -1803,6 +1816,7 @@ class SpanCache:
             "legal_id": str(row[2] or ""),
             "reason": "",
             "rule": rule,
+            **({"rules": rule["rules"]} if "rules" in rule else {}),
             "sealed": True,
             "skipped_compile": True,
             "source_span_id": str(row[0]),
@@ -1993,7 +2007,8 @@ class SpanCache:
         span_id = str(row.get("source_span_id") or row.get("id") or "")
         text = str(row.get("text") or row.get("source_text") or "")
         decompiled = str(row.get("decompiled") or "")
-        rule = dict(row.get("rule") or {}) if isinstance(row.get("rule"), Mapping) else {}
+        rule = compiler_rule_payload(row)
+        _validate_cached_rule(rule)
         # DuckDB 1.4.3 can omit secondary-index columns from OR REPLACE.
         # Update the indexed status together with the payload and seal.
         self._db.execute(
@@ -2023,7 +2038,9 @@ class SpanCache:
             ],
         )
         self._db.execute("DELETE FROM span_terms WHERE source_span_id = ?", [span_id])
-        for term in terms_from_rule(rule, decompiled=decompiled):
+        # The term index is a set. The stored AST still retains every occurrence.
+        terms = terms_from_rule(rule, decompiled=decompiled)
+        for term in {term["term_id"]: term for term in terms}.values():
             self._db.execute(
                 """
                 INSERT OR REPLACE INTO sealed_terms (term_id, kind, value, value_sha256)
@@ -2226,7 +2243,7 @@ class SpanCache:
                     "id": span["source_span_id"],
                     "legal_id": span["legal_id"],
                     "reason": reason,
-                    "rule": dict(result["rule"]) if isinstance(result.get("rule"), Mapping) else {},
+                    "rule": compiler_rule_payload(result),
                     "skipped": False,
                     "source_span_id": span["source_span_id"],
                     "text": span["text"],
@@ -2434,6 +2451,8 @@ class SpanCache:
         def observe(unit, previous, *, enabled):
             if unit["overflow_ids"]:
                 return False, "lean_unit_overflow", False
+            if unit.get("unsupported_rule_ids"):
+                return False, "unsupported_rule", False
             saved = None
             if previous:
                 saved = dict(source_sha256=previous[0], lake_ok=previous[1], lake_error=previous[2])
@@ -2464,6 +2483,9 @@ class SpanCache:
                 {
                     "admitted": False,
                     "clause_count": unit["count"],
+                    "span_count": unit["span_count"],
+                    "rendered_rule_count": unit["rendered_rule_count"],
+                    "unsupported_rule_ids": unit["unsupported_rule_ids"],
                     "formalized": False,
                     "lake_error": lake_error,
                     "lake_ok": lake_ok,

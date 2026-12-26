@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
-from copy import deepcopy
 import json
 from pathlib import Path
 import re

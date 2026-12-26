@@ -13,7 +13,7 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping, Sequence
 
-from .span_agreement import checked_census_row, compilation_gap_reason
+from .span_agreement import checked_census_row, compilation_gap_reason, compiler_rule_payload, rule_members
 from .supervisor_todo import (
     GOAL_PREFIX,
     agreement_from_spans,
@@ -1449,9 +1449,10 @@ def _emit_census_stage(
             board_path=board_path,
         )
     rules = [
-        dict(row["rule"])
+        dict(rule)
         for row in _census_rows(agreement)
-        if row.get("agrees") is True and isinstance(row.get("rule"), Mapping) and row.get("rule")
+        if row.get("agrees") is True and isinstance(row.get("rule"), Mapping)
+        for rule in rule_members(row["rule"])
     ]
     lake: dict[str, Any] = {
         "admitted": False,
@@ -2971,7 +2972,7 @@ def recensus_open_todos(
                 "id": str(task.get("id") or span_id),
                 "legal_id": legal_id,
                 "reason": reason,
-                "rule": dict(result["rule"]) if isinstance(result.get("rule"), Mapping) else {},
+                "rule": compiler_rule_payload(result),
                 "skipped": False,
                 "source_span_id": span_id,
                 "text": text,
