@@ -1932,8 +1932,15 @@ including on fallback routes and cached reuse. The edge position is
 one-based. Hashless legacy inputs retain their limited scope. A
 deterministic edge check alone cannot supply kernel feedback.
 
-Profile `strict-proof-boolean-authority-v9` requires a fresh execution
-after older profiles. Keep the original records. The cache preserves
+Before reusing a returned proof, the current adapter checks that each
+selected premise came from the submitted population by name, statement
+and metadata. A translation can use only selected premises and the
+reconstruction can name only members of that selection. The router may
+still choose a subset or prove the goal without any premises.
+
+Profile `strict-proof-boolean-authority-v10` requires a fresh execution
+after v9 and older profiles. Earlier cache entries cannot establish the
+returned selection. Keep the original records. The cache preserves
 explicit refusals and checks the complete stored shape. Attached routes
 require matching receipt IDs and premise families before storage. An
 independent trusted executor still supplies the proof evidence. The

@@ -1,5 +1,23 @@
 # Current handoff
 
+### Check the source before signing a review and the premises before reusing a proof
+
+For LIR-06, run the [typed response recorder](guides/corpus_source_review_responses.md)
+against the independently pinned request and subject. Matching their new hashes
+alone cannot move an official question set to another occurrence. All 356
+response tests passed, including 34 new cases. The original four Title 10
+templates and two §101 supplements still reach the missing reviewer ID check.
+All 54 active answers remain blank in those templates and 42 questions stay
+deferred. The next input is an independent review of the original source spans.
+
+For LIR-22, [replay historical Hammer obligations](ARCHITECTURE.md#historical-hammer-replay)
+under the current v10 policy. A route for the same goal can select an
+assumption that was valid in a different run. The adapter now checks the
+returned selection, translations and reconstruction before caching or emitting
+feedback. Keep v9 records as history. All 282 replay tests passed, including
+12 new cases using fictional verifier results. No new kernel run or training
+took place in this check.
+
 ### Match proof bodies to the declaration Lean checks
 
 Use verifier v14 and aggregate coverage v18 for new checks. Lean 4.34.1

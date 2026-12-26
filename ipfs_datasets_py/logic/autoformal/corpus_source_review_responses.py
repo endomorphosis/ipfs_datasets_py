@@ -116,6 +116,50 @@ def _refs(values):
     return values
 
 
+def _check_review_scope(request, subject, *, official):
+    """Check the source identities in the supplied pair before any reviewer signs."""
+    version_cid = request['source_version_cid']
+    if official:
+        from . import corpus_source
+
+        version = corpus_source._version_shape(request['source_version'])
+        occurrence = request['source_occurrence']
+        if type(occurrence) is not dict or request['source_occurrence_cid'] != occurrence.get('record_cid'):
+            _fail("official source binding differs from its declared occurrence")
+        context = corpus_source.validate_context_declaration(
+            request['context_declaration'], source_occurrence=occurrence,
+            expected_occurrence_cid=request['source_occurrence_cid'])
+        if (version_cid != version['record_cid'] or occurrence['source_version_cid'] != version_cid
+                or request['context_cid'] != context['record_cid']):
+            _fail("official source binding differs from the supplied version, occurrence or context")
+        binding = _digest({'source_version': version, 'source_occurrence': occurrence,
+                           'context_declaration': context})
+        scope = 'official-source-review-scope:sha256:' + _digest({
+            'profile': source.OFFICIAL_PROFILE, 'source_version_cid': version_cid,
+            'source_binding_sha256': binding})
+        # The official request contains the entire retained input. Its question
+        # roster cannot be moved intact to a different span of the same document.
+        retained = {'source_occurrence': occurrence, 'context': context,
+                    'retained_unit_label': request['retained_unit_label'],
+                    'unanswered_question_ids': request['unanswered_question_ids']}
+        unit_id = _digest({'profile': source.OFFICIAL_PROFILE, 'source_binding_sha256': binding,
+                           'retained_input': retained, 'input_bindings': request['input_bindings']})
+        if request['review_unit_id'] != unit_id:
+            _fail("official review unit differs from its retained source occurrence")
+    else:
+        # Paired requests point to an external queue unit. Its full contents
+        # are independently replayed at assessment, not supplied for authoring.
+        binding = _digest({key: request[key] for key in (
+            'parent_record_cid', 'related_source_records', 'source_occurrence_cid', 'context_cid')})
+        scope = 'source-review-scope:sha256:' + _digest({
+            'profile': source.PROFILE, 'parent_record_cid': request['parent_record_cid'],
+            'source_version_cid': version_cid})
+    if request['source_binding_sha256'] != binding:
+        _fail("typed response source binding differs from the original request inputs")
+    if request['review_scope_id'] != scope or subject['scope_id'] != scope:
+        _fail("typed response review scope differs from the original source request")
+
+
 def _inputs(request, subject, response, expected_request_sha256, expected_subject_sha256,
             expected_preparation_manifest_sha256, bounds):
     contracts.require_sha256(expected_request_sha256, "independent request FULL SHA256")
@@ -129,8 +173,9 @@ def _inputs(request, subject, response, expected_request_sha256, expected_subjec
     subject_schema = source.OFFICIAL_SUBJECT_SCHEMA if official else source.SUBJECT_SCHEMA
     request = contracts.validate_record(request, schema=request_schema, fields=request_fields)
     subject = contracts.validate_record(subject, schema=subject_schema, fields=source.SUBJECT_FIELDS)
-    if official and (request['profile'] != source.OFFICIAL_PROFILE or subject['profile'] != source.OFFICIAL_PROFILE):
-        _fail("official typed response requires the exact official request and subject profile")
+    profile = source.OFFICIAL_PROFILE if official else source.PROFILE
+    if request['profile'] != profile or subject['profile'] != profile:
+        _fail("typed response requires the exact source request and subject profile")
     if _digest(request) != expected_request_sha256 or _digest(subject) != expected_subject_sha256:
         _fail("independently pinned typed response source differs")
     if (subject['review_request_cid'] != request['record_cid'] or subject['graph_id'] != request['record_cid']
@@ -139,6 +184,7 @@ def _inputs(request, subject, response, expected_request_sha256, expected_subjec
             or subject['context_slot_ids'] != request['context_slot_ids']
             or subject['deferred_review_slot_ids'] != request['deferred_review_slot_ids']):
         _fail("exact typed source request and subject binding differs")
+    _check_review_scope(request, subject, official=official)
     questions = source._questions(request['review_unit_id'])
     active = [row for row in questions if row['assessment_scope'] == 'source_context_evidence_declaration']
     if (request['review_questions'] != questions or _digest(questions) != request['questions_sha256']

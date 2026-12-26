@@ -2681,3 +2681,112 @@ def test_official_file_assessment_opt_in_reports_source_response_readiness(
     assert summary["counts"] == report["manifest"]["counts"]
     assert summary["counts"]["accepted_adjudications"] == summary["counts"]["applied_source_decisions"] == 0
     assert_no_authority(owner, report)
+
+
+_REVIEW_SCOPE_CASES = (
+    "exact", "subject-scope", "request-scope", "shared-foreign-scope", "shared-null-scope",
+    "subject-profile", "request-profile", "shared-foreign-profile",
+    "joint-foreign-binding", "retarget-occurrence",
+)
+
+
+@pytest.mark.parametrize("change", _REVIEW_SCOPE_CASES)
+def test_paired_response_author_keeps_review_scope_and_profile(owner, baseline_data, change):
+    _check_response_author_review_scope(owner, baseline_data, change)
+
+
+@pytest.mark.parametrize("change", _REVIEW_SCOPE_CASES)
+def test_official_response_author_keeps_review_scope_and_profile(
+    owner, official_v2_signed_typed_data, change,
+):
+    _check_response_author_review_scope(owner, official_v2_signed_typed_data, change)
+
+
+def _check_response_author_review_scope(owner, data, change):
+    """Check the actual pair before signing, even after both records are resealed."""
+    original = data["preparation"]["requests"][0]
+    original_subject = data["preparation"]["subjects"][0]
+    response = data["response_inputs"][0][0]
+    scope = original["review_scope_id"]
+    assert scope == original_subject["scope_id"]
+    other_scope = scope.rsplit(":", 1)[0] + ":" + sha(b"other fictional source review scope")
+    other_profile = (source_owner.PROFILE if original["profile"] == source_owner.OFFICIAL_PROFILE
+                     else source_owner.OFFICIAL_PROFILE)
+    assert other_scope != scope and other_profile != original["profile"]
+    altered = dict(original)
+    subject = dict(original_subject)
+    if change in {"request-scope", "shared-foreign-scope"}:
+        altered["review_scope_id"] = other_scope
+    if change in {"subject-scope", "shared-foreign-scope"}:
+        subject["scope_id"] = other_scope
+    if change == "shared-null-scope":
+        altered["review_scope_id"] = subject["scope_id"] = None
+    if change in {"request-profile", "shared-foreign-profile"}:
+        altered["profile"] = other_profile
+    if change in {"subject-profile", "shared-foreign-profile"}:
+        subject["profile"] = other_profile
+    if change == "joint-foreign-binding":
+        # Recompute the official scope too. Both records agree with each
+        # other, but the digest does not cover the source in the request.
+        foreign = sha(b"different fictional binding")
+        altered["source_binding_sha256"] = subject["source_binding_sha256"] = foreign
+        if original["schema"] == source_owner.OFFICIAL_REQUEST_SCHEMA:
+            altered["review_scope_id"] = subject["scope_id"] = "official-source-review-scope:sha256:" + sha(
+                canonical_dag_json_bytes({
+                    "profile": original["profile"],
+                    "source_version_cid": original["source_version_cid"],
+                    "source_binding_sha256": foreign,
+                })
+            )
+    if change == "retarget-occurrence":
+        sibling = next(item for item in data["preparation"]["requests"]
+                       if item["source_occurrence_cid"] != original["source_occurrence_cid"])
+        altered["source_occurrence_cid"] = sibling["source_occurrence_cid"]
+    altered = reseal(altered)
+    subject = reseal({
+        **subject, "review_request_cid": altered["record_cid"], "graph_id": altered["record_cid"],
+        "graph_sha256": ref(altered)["sha256"],
+    })
+    pins = dict(author_pins(data), expected_request_sha256=ref(altered)["sha256"],
+                expected_subject_sha256=ref(subject)["sha256"])
+    if change == "exact":
+        issued = owner.record_source_review_response(altered, subject, response, **pins)
+        assert issued == author(owner, data, response)
+        assert issued["status"] == "declared_unauthenticated_source_response"
+        assert owner.validate_source_review_response(issued, altered, subject, response, **pins) == issued
+    else:
+        with pytest.raises(ValueError, match="scope|profile|source binding"):
+            owner.record_source_review_response(altered, subject, response, **pins)
+
+
+@pytest.mark.parametrize("index", [1, 2], ids=["other-span", "other-document"])
+def test_official_response_author_cannot_move_questions_to_another_occurrence(
+    owner, official_v2_signed_typed_data, index,
+):
+    data = official_v2_signed_typed_data
+    first = data["preparation"]["requests"][0]
+    sibling = data["preparation"]["requests"][index]
+    assert sibling["source_occurrence_cid"] != first["source_occurrence_cid"]
+    assert (sibling["source_version_cid"] == first["source_version_cid"]) == (index == 1)
+    # Retain the sibling's real source, scope and binding, but move the
+    # original review unit and its complete ordered question set together.
+    altered = reseal({
+        **sibling,
+        **{key: first[key] for key in (
+            "review_unit_id", "review_questions", "questions_sha256",
+            "context_slot_ids", "deferred_review_slot_ids",
+        )},
+    })
+    subject = reseal({
+        **data["preparation"]["subjects"][index],
+        "review_request_cid": altered["record_cid"], "graph_id": altered["record_cid"],
+        "graph_sha256": ref(altered)["sha256"], "ast_sha256": first["questions_sha256"],
+        "context_slot_ids": first["context_slot_ids"],
+        "deferred_review_slot_ids": first["deferred_review_slot_ids"],
+    })
+    assert subject["scope_id"] == altered["review_scope_id"]
+    assert subject["source_binding_sha256"] == altered["source_binding_sha256"]
+    pins = dict(author_pins(data), expected_request_sha256=ref(altered)["sha256"],
+                expected_subject_sha256=ref(subject)["sha256"])
+    with pytest.raises(ValueError, match="review unit"):
+        owner.record_source_review_response(altered, subject, data["response_inputs"][0][0], **pins)
