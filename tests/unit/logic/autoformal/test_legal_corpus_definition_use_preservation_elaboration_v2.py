@@ -1674,6 +1674,7 @@ def test_managed_physical_modal_capture_uses_original_observer_and_exact_retaine
     f = physical_modal_managed_fixture
     observation = f.build()
     assert observation["capture_passed"] is True, observation["refusal"]
+    assert "runner_elapsed_seconds" not in observation
     assert f.calls == {"observer": 2, "runner": 1, "damage": None}
     assert not f.parent.released and len(f.scheduler.active_leases()) == 1
     assert observation["proof_receipt_issued"] is False
@@ -1909,7 +1910,7 @@ def test_managed_physical_modal_kernel_replay_retains_exact_fresh_observation(ph
     replay = f.select_kernel_replay()
     preparation_pin = owner.preparation_sha256(replay.preparation)
     receipt = f.build(kernel_replay=replay.selection, expected_preparation_sha256=preparation_pin)
-    assert receipt["schema"] == "legal-corpus-source-bound-physical-modal-native-kernel-replay/v1"
+    assert receipt["schema"] == "legal-corpus-source-bound-physical-modal-native-kernel-replay/v2"
     assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is True, receipt["refusal"]
     assert receipt["kernel_request_sha256"] == replay.request.digest
     assert receipt["probe_preparation_sha256"] == preparation_pin
@@ -2008,6 +2009,8 @@ def test_managed_physical_modal_kernel_replay_refuses_before_dispatch(physical_m
     ("foreign-kernel-marker", "replay observation"),
     ("boolean-exit", "successful bounded Lake exit"),
     ("cleanup", "process custody"),
+    ("wall-budget-exceeded", "elapsed time exceeds the selected wall limit"),
+    ("wall-observation-nonfinite", "elapsed time is invalid"),
 ])
 def test_managed_physical_modal_kernel_replay_retains_refusal(physical_modal_managed_fixture, damage, reason):
     f = physical_modal_managed_fixture
@@ -2016,6 +2019,7 @@ def test_managed_physical_modal_kernel_replay_retains_refusal(physical_modal_man
     receipt = f.build(kernel_replay=replay.selection,
                       expected_preparation_sha256=owner.preparation_sha256(replay.preparation))
     assert receipt["schema"] == "legal-corpus-source-bound-physical-modal-native-kernel-replay/v1"
+    assert "runner_elapsed_seconds" not in receipt
     assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is False
     assert reason in receipt["refusal"]
     assert receipt["kernel_replay_observation_sha256"] is None
@@ -2297,6 +2301,74 @@ def _managed_modal_kernel_packet_inputs(fixture):
         "kernel_replay": replay.selection,
         "expected_replay_preparation_sha256": preparation_pin,
     }, receipt
+
+
+def test_managed_modal_body_receipt_retains_the_exact_runner_elapsed_seconds(
+        physical_modal_managed_fixture, monkeypatch):
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    run = ResourceAdmittedToolRunner.run
+    observed_elapsed = []
+
+    def observe_elapsed(*args, **kwargs):
+        result = run(*args, **kwargs)
+        observed_elapsed.append(result.elapsed_seconds)
+        return result
+
+    monkeypatch.setattr(ResourceAdmittedToolRunner, "run", observe_elapsed)
+    args, options, receipt = _managed_modal_kernel_packet_inputs(physical_modal_managed_fixture)
+    requested_wall = receipt["resource_observation"]["admission"]["requested_limits"]["wall_seconds"]
+    assert len(observed_elapsed) == 1 and 0 < observed_elapsed[0] <= requested_wall
+    saved = json.loads((args[0] / "build-receipt.json").read_bytes())
+    assert saved["runner_elapsed_seconds"] == receipt["runner_elapsed_seconds"] == observed_elapsed[0]
+    replayed = elaboration_native.validate_retained_managed_modal_type_capture_v2(*args, **options)
+    assert replayed["runner_elapsed_seconds"] == observed_elapsed[0]
+    assert replayed["fresh_native_execution_performed"] is replayed["live_admission_revalidated"] is False
+    assert len(observed_elapsed) == 1
+
+
+@pytest.mark.parametrize(("case", "error"), [
+    ("requested-cap", None),
+    ("legacy", None),
+    ("legacy-extra-field", "fields required"),
+    ("missing", "fields required"),
+    ("boolean", "elapsed time is invalid"),
+    ("negative", "elapsed time is invalid"),
+    ("null", "elapsed time is invalid"),
+    ("above-cap", "elapsed time exceeds the selected wall limit"),
+])
+def test_retained_managed_modal_body_receipt_validates_wall_observation(
+        physical_modal_managed_fixture, case, error):
+    args, options, receipt = _managed_modal_kernel_packet_inputs(physical_modal_managed_fixture)
+    packet = args[0]
+    validate = elaboration_native.validate_retained_managed_modal_type_capture_v2
+    selected = validate(*args, **options)
+    wall = receipt["resource_observation"]["admission"]["requested_limits"]["wall_seconds"]
+    assert receipt["resource_observation"]["effective_limits"]["wall_seconds"] < wall
+    if case in ("legacy", "legacy-extra-field"):
+        receipt["schema"] = "legal-corpus-source-bound-physical-modal-native-kernel-replay/v1"
+    if case in ("legacy", "missing"):
+        del receipt["runner_elapsed_seconds"]
+    elif case != "legacy-extra-field":
+        receipt["runner_elapsed_seconds"] = {
+            "requested-cap": wall, "boolean": True, "negative": -0.25, "null": None, "above-cap": wall + 0.25,
+        }[case]
+
+    resealed = seal(receipt)
+    raw = canonical(resealed)
+    (packet / "build-receipt.json").write_bytes(raw)
+    options["expected_managed_receipt_sha256"] = sha(raw)
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            validate(*args, **options)
+        return
+
+    selected.update(receipt_sha256=sha(raw), receipt_cid=resealed["record_cid"])
+    if case == "legacy":
+        del selected["runner_elapsed_seconds"]
+    else:
+        selected["runner_elapsed_seconds"] = wall
+    assert validate(*args, **options) == selected
 
 
 def test_retained_managed_modal_kernel_packet_replays_the_fresh_observation(physical_modal_managed_fixture):
