@@ -1581,6 +1581,10 @@ def physical_modal_managed_fixture(tmp_path, monkeypatch):
                        f"MODAL_KERNEL_REPLAY:{request_pin}:123:223\n")
         stdout += "Build completed successfully (2 jobs).\n"
         stderr = "info: fixture: no previous manifest, creating one from scratch\n"
+        padding = calls.get("replay_output_padding")
+        if padding is not None:
+            assert replay is not None and padding >= 0
+            outputs[".lake/build/lib/lean/PhysicalWholeNormElaboration.olean"] += b"x" * padding
         fields = {}
         match calls["damage"]:
             case "missing-compiled":
@@ -1810,6 +1814,45 @@ def test_managed_physical_modal_kernel_replay_retains_exact_fresh_observation(ph
     assert augmented.startswith(dict(f.case["prepared"].files)[probe].encode())
     assert (f.output / "project" / probe).read_bytes() == (f.output / "executed-inputs" / probe).read_bytes() == augmented
     assert json.loads((f.output / "build-receipt.json").read_bytes()) == receipt
+
+
+@pytest.mark.parametrize("over_limit", [0, 1], ids=["exact-limit", "one-byte-over"])
+def test_managed_modal_kernel_replay_counts_fresh_sidecars_in_output_budget(
+        physical_modal_managed_fixture, over_limit):
+    f = physical_modal_managed_fixture
+    replay = f.select_kernel_replay()
+    selection = dict(kernel_replay=replay.selection,
+                     expected_preparation_sha256=owner.preparation_sha256(replay.preparation))
+    baseline = f.build(**selection)
+    assert baseline["capture_passed"] is baseline["kernel_replay_passed"] is True, baseline["refusal"]
+    limit = baseline["resource_observation"]["admission"]["requested_limits"]["output_bytes"]
+    sidecars = ("type-checks.json", "kernel-replay-observation.json")
+
+    def returned_bytes(directory):
+        return sum((directory / name).stat().st_size for name in ("stdout.txt", "stderr.txt")) + sum(
+            path.stat().st_size for group in ("compiled", "executed-inputs")
+            for path in (directory / group).rglob("*") if path.is_file()
+        )
+
+    sidecar_bytes = sum((f.output / name).stat().st_size for name in sidecars)
+    assert sidecar_bytes > over_limit
+    padding = limit - returned_bytes(f.output) - sidecar_bytes + over_limit
+    assert padding > 0
+    f.calls["replay_output_padding"] = padding
+    destination = f.output.with_name("budget-boundary")
+    receipt = f.build(output_directory=destination, **selection)
+    assert returned_bytes(destination) + sidecar_bytes == limit + over_limit
+    assert receipt["capture_passed"] is receipt["kernel_replay_passed"] is (over_limit == 0)
+    assert not receipt["proof_receipt_issued"] and not any(receipt["authority"].values())
+    assert receipt["native_lifecycle"]["cleanup_confirmed"] is True
+    assert not f.parent.released and len(f.scheduler.active_leases()) == 1
+    if over_limit:
+        assert "retained output byte ceiling" in receipt["refusal"]
+        assert receipt["kernel_replay_observation_sha256"] is None
+        assert all(not (destination / name).exists() for name in sidecars)
+    else:
+        assert all((destination / name).read_bytes() == (f.output / name).read_bytes()
+                   for name in sidecars)
 
 
 @pytest.mark.parametrize("damage", [

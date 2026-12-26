@@ -1212,6 +1212,7 @@ def _physical_modal_probe_lake(binaries, native):
 
 
 def _physical_modal_probe_result(run, invocation, native, process, bounds):
+    """Validate the admitted runner result and count its exact returned bytes."""
     from ..backends.kernel.lean import _lean_error_diagnostics
 
     _need(run.interface_version == process.BOUNDED_TOOL_RUNNER_VERSION
@@ -1241,6 +1242,7 @@ def _physical_modal_probe_result(run, invocation, native, process, bounds):
     _check_managed_modal_resources(resources.to_dict(), bounds, returned_bytes, len(outputs))
     _need(not _lean_error_diagnostics(run.stdout, run.stderr),
           "Lean error or malformed diagnostic in the augmented modal probe")
+    return returned_bytes
 
 
 def _managed_modal_run_limits(process, bounds, wall, memory, output_files):
@@ -1415,15 +1417,14 @@ def build_source_bound_physical_modal_type_capture_native_v2(
     def file_pins(contents):
         return {name: {"bytes": len(raw), "sha256": _sha(raw)} for name, raw in contents.items()}
 
-    def persist(run=None, capture=None, replay_observation=None, *, refusal):
+    def persist(run=None, capture=None, replay_observation_raw=None, *, refusal):
         logs = {"observer-report.json": report_raw, "probe-input.json": probe_input_raw}
         schema, replay_receipt = _MANAGED_MODAL_CAPTURE_SCHEMA, {}
         if replay_args:
             schema = _MANAGED_MODAL_KERNEL_REPLAY_SCHEMA
-            observation_raw = _wire(replay_observation) if replay_observation is not None else None
-            if observation_raw is not None:
-                logs["kernel-replay-observation.json"] = observation_raw
-            replay_receipt = _managed_modal_replay_receipt_fields(state, replay_inputs, observation_raw)
+            if replay_observation_raw is not None:
+                logs["kernel-replay-observation.json"] = replay_observation_raw
+            replay_receipt = _managed_modal_replay_receipt_fields(state, replay_inputs, replay_observation_raw)
         artifacts, executed, omitted = {}, {}, {}
         if run is not None:
             logs.update({"stdout.txt": run.stdout.encode("utf-8"), "stderr.txt": run.stderr.encode("utf-8"),
@@ -1479,9 +1480,9 @@ def build_source_bound_physical_modal_type_capture_native_v2(
         raise
 
     _need(type(run) is process.ToolRunResult, "exact admitted bounded Lake result required")
-    capture, replay_observation, refusal = None, None, None
+    capture, replay_observation_raw, refusal = None, None, None
     try:
-        _physical_modal_probe_result(run, invocation, native, process, bounds)
+        returned_bytes = _physical_modal_probe_result(run, invocation, native, process, bounds)
         _need(native._binary_recheck(binaries), "physical modal compiler pair changed during build")
         check_parent()
         _need(_wire(observe()) == report_raw, "original signed component changed during the modal probe")
@@ -1502,15 +1503,20 @@ def build_source_bound_physical_modal_type_capture_native_v2(
             expected_retained_packet_sha256=whole["retained_packet_sha256"],
             expected_preparation_sha256=capture_preparation_sha256,
             expected_stdout_sha256=stdout_pin, expected_stderr_sha256=stderr_pin)
+        captured_type = captured["type_capture"]
+        observed_raw = _wire(observed) if observed is not None else None
+        if observed_raw is not None:
+            _need(returned_bytes + len(captured_type) + len(observed_raw) <= invocation.limits.max_output_bytes,
+                  "managed modal kernel replay exceeds its selected aggregate retained output byte ceiling")
         check_parent()
         _need(not process._is_cancelled(cancellation) and native._binary_recheck(binaries)
               and _sha(Path(__file__).read_bytes()) == _SELF_PIN,
               "physical modal source, cancellation or compiler custody changed before retention")
-        capture = captured["type_capture"]
-        replay_observation = observed
+        capture = captured_type
+        replay_observation_raw = observed_raw
     except (KeyError, OSError, TypeError, ValueError, ResourceSchedulerError) as error:
         refusal = str(error)[:2048]
-    return persist(run, capture, replay_observation, refusal=refusal)
+    return persist(run, capture, replay_observation_raw, refusal=refusal)
 
 
 __all__ += ["build_source_bound_physical_modal_type_capture_native_v2"]
