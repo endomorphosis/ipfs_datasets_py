@@ -1568,3 +1568,423 @@ def test_counted_relation_next_native_checks_both_coverage_and_the_ordered_frame
                                          proof="exact ⟨rfl, rfl, rfl, rfl⟩")
     assert outcome.receipt.accepted and outcome.receipt.expected_proposition_checked
     assert outcome.receipt.axiom_report.axioms == ()
+
+
+@pytest.fixture(scope="module")
+def counted_trace_compiled_readback_tools(tmp_path_factory):
+    """Select the same versioned installed-tool contract as the owning suite."""
+    import os
+    from time import monotonic
+
+    from ipfs_datasets_py.logic.autoformal import legal_counted_relation_trace_readback_v1 as readback
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    if os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1":
+        pytest.skip("set IPFS_DATASETS_RUN_NATIVE_LEAN=1 for actual compiled counted readback")
+    spelling = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    assert spelling, "explicit installed Lake ELF path required"
+    lake = Path(spelling)
+    assert lake.is_absolute() and lake.resolve(strict=True) == lake
+    lean = lake.with_name("lean")
+    assert lean.resolve(strict=True) == lean
+    expected_binaries = {}
+    for binary in (lake, lean):
+        assert binary.is_file() and not binary.is_symlink() and os.access(binary, os.X_OK)
+        body = binary.read_bytes()
+        assert body[:4] == b"\x7fELF"
+        expected_binaries[str(binary)] = sha(body)
+    toolchain = "leanprover/lean4:v4.34.1"
+    runner = ResourceAdmittedToolRunner(
+        cpu_slots=1,
+        child_process_slots=1,
+        workspace_root=tmp_path_factory.mktemp("counted-trace-artifact-build"),
+    )
+    snapshots, probes = readback._probe(lake, toolchain, expected_binaries, monotonic() + 30, runner)
+    assert Path(snapshots[0][0]) == lake
+    assert {path: digest for path, digest, _, _ in snapshots} == expected_binaries
+    assert set(probes) == {"lake", "lean"}
+    assert all(probe["returncode"] == 0 and probe["lifecycle"]["cleanup_confirmed"]
+               for probe in probes.values())
+    return lake, lean, toolchain, expected_binaries, runner
+
+
+def _compile_counted_trace_module(source, tools, output):
+    """Return only binary bytes from a fresh, closed managed source workspace."""
+    from ipfs_datasets_py.logic.backends import process
+
+    _, lean, _, binaries, runner = tools
+    assert all(sha(Path(path).read_bytes()) == digest for path, digest in binaries.items())
+    result = runner.run(process.ToolRunRequest(
+        argv=(str(lean), "-o", "CountedTrace.olean", "CountedTrace.lean"),
+        input_files={"CountedTrace.lean": source},
+        output_paths=("CountedTrace.olean", "CountedTrace.lean"),
+        environment={"LEAN_PATH": ".", "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(
+            timeout_seconds=30,
+            cpu_seconds=30,
+            resident_memory_bytes=512 * 1024**2,
+            max_input_bytes=2 * 1024**2,
+            max_output_bytes=8 * 1024**2,
+            max_workspace_bytes=64 * 1024**2,
+            max_output_files=2,
+        ),
+        owned_process_observation=True,
+    ))
+    assert result.runtime is process.ToolRuntime.NATIVE
+    assert result.returncode == 0 and result.ok, (result.error, result.stdout, result.stderr)
+    assert not result.output_truncated and not result.workspace_limit_exceeded
+    assert result.workspace_cleaned
+    assert result.native_lifecycle is not None
+    assert result.native_lifecycle.leader_reaped and result.native_lifecycle.cleanup_confirmed
+    assert set(result.output_files) == {"CountedTrace.olean", "CountedTrace.lean"}
+    assert result.output_files["CountedTrace.lean"] == source.encode("utf-8")
+    assert all(sha(Path(path).read_bytes()) == digest for path, digest in binaries.items())
+    artifact = result.output_files["CountedTrace.olean"]
+    assert artifact
+    (output / "CountedTrace.olean").write_bytes(artifact)
+    build = result.to_dict()
+    build["output_files"] = {path: sha(raw) for path, raw in result.output_files.items()}
+    (output / "build.json").write_bytes(wire(build))
+    return artifact
+
+
+def _counted_trace_artifact_readback(artifact, tools):
+    from ipfs_datasets_py.logic.autoformal.legal_counted_relation_trace_readback_v1 import (
+        readback_compiled_counted_trace,
+    )
+
+    lake, _, toolchain, binary_pins, _ = tools
+    return readback_compiled_counted_trace(
+        artifact,
+        expected_artifact_sha256=sha(artifact),
+        expected_binary_sha256=binary_pins,
+        lake_executable=str(lake),
+        toolchain=toolchain,
+    )
+
+
+@pytest.mark.parametrize(("kind", "origin", "loop_start", "last_count", "next_value"), [
+    pytest.param("finite", 0, None, 4, (1, "true"), id="successor-at-cap"),
+    pytest.param("finite", 1, None, 4, (2, "false"), id="successor-over-cap"),
+    pytest.param("finite", 2, None, 3, (None, "false"), id="strong-finite-end"),
+    pytest.param("finite_prefix", 2, None, 3, (None, "inconclusive"), id="prefix-end"),
+    pytest.param("infinite", 2, 1, 4, (1, "true"), id="lasso-wrap"),
+])
+def test_compiled_counted_trace_readback_recovers_model_without_source(
+        counted_trace_compiled_readback_tools, relation_binding_request,
+        kind, origin, loop_start, last_count, next_value, tmp_path):
+    request = _counted_trace_request(
+        relation_binding_request, counts=(4, 3, last_count), kind=kind,
+        position=origin, loop_start=loop_start,
+    )
+    prepared = _counted_trace_prepare(request)
+    artifact = _compile_counted_trace_module(prepared["lean_body"], counted_trace_compiled_readback_tools, tmp_path)
+    del prepared
+    # The managed compilation workspace has closed. The inverse receives only
+    # the imported artifact and independent identities, never its source or model.
+    recovered = _counted_trace_artifact_readback(artifact, counted_trace_compiled_readback_tools)
+    (tmp_path / "readback.json").write_bytes(wire(recovered))
+    assert recovered["status"] == "passed"
+    assert recovered["source_text_staged"] is recovered["proof_authority"] is False
+    assert isinstance(recovered["controlled_prose"], str) and recovered["controlled_prose"].strip()
+    model = recovered["typed_model"]
+    assert recovered["compiled_provenance"] == {
+        "request_sha256": sha(wire(request)), "trace_id": request["trace"]["trace_id"],
+    }
+    assert recovered["source_semantics_verified"] is recovered["admitted"] is False
+    assert model["maximum"] == 3
+    assert model["origin"] == origin
+    assert model["loop_start"] == loop_start
+    assert model["incomplete"] is (kind == "finite_prefix")
+    for field in ("object_ids", "event_frame_ids", "time_frame_ids", "actor", "frames"):
+        assert model[field] == request[field], field
+    for field in ("member_rows", "detail_rows"):
+        assert model[field] == request[field], field
+    position, verdict = next_value
+    assert recovered["next"] == {"position": position, "verdict": verdict}
+    for phase in ("observation", "equivalence"):
+        operation = recovered["execution"][phase]
+        assert operation["returncode"] == 0
+        assert operation["lifecycle"]["leader_reaped"]
+        assert operation["lifecycle"]["cleanup_confirmed"]
+
+
+def test_compiled_counted_trace_readback_refuses_executable_role_swap(
+        counted_trace_compiled_readback_tools, relation_binding_request, monkeypatch, tmp_path):
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    request = _counted_trace_request(relation_binding_request, counts=(3, 3))
+    prepared = _counted_trace_prepare(request)
+    assert prepared["next"] == {"position": 1, "verdict": "true"}
+    # Reversing the executable lookup reduces three Detail objects to one
+    # while keeping the literal table and the successor's true verdict.
+    original = "detailRows.contains (fixedActor, obj, frame.1, frame.2)"
+    changed = "detailRows.contains (obj, fixedActor, frame.1, frame.2)"
+    source = prepared["lean_body"]
+    assert source.count(original) == 1 and changed not in source
+    mutated = source.replace(original, changed, 1)
+    assert mutated.replace(changed, original, 1) == source
+    mutated += ("\ntheorem changedLookupStillAtMostThree : "
+                "LegalCountedTrace.nextDetailWithinCap = some true := rfl\n")
+    artifact = _compile_counted_trace_module(mutated, counted_trace_compiled_readback_tools, tmp_path)
+    del prepared, source, mutated
+
+    stages = []
+    run = ResourceAdmittedToolRunner.run
+
+    def observe_real_import(self, invocation, *args, **kwargs):
+        result = run(self, invocation, *args, **kwargs)
+        if any(path.endswith(".olean") for path in invocation.input_files):
+            imports = {path: body for path, body in invocation.input_files.items() if path.endswith(".olean")}
+            assert imports == {"CountedTrace.olean": artifact}
+            probes = set(invocation.input_files) - set(imports)
+            probe, = probes
+            assert probe.endswith(".lean") and probe != "CountedTrace.lean"
+            stages.append((invocation.input_files[probe], result))
+        return result
+
+    monkeypatch.setattr(ResourceAdmittedToolRunner, "run", observe_real_import)
+    with pytest.raises((RuntimeError, ValueError)):
+        _counted_trace_artifact_readback(artifact, counted_trace_compiled_readback_tools)
+
+    # A schema, hash, import or infrastructure refusal is not the RED. The
+    # observed literal model must import first, then fail the real comparison.
+    observation, equivalence = stages
+    assert observation[1].ok and observation[1].returncode == 0
+    checker, failure = equivalence
+    assert "#print axioms" in checker
+    assert failure.returncode == 1 and not failure.ok
+    assert not (failure.unavailable or failure.timed_out or failure.cancelled
+                or failure.resource_exhausted or failure.output_truncated)
+    (tmp_path / "rejected-equivalence.json").write_bytes(wire(failure.to_dict()))
+    diagnostic = (failure.stdout + "\n" + failure.stderr).casefold()
+    assert ("type mismatch" in diagnostic
+            or ("rfl" in diagnostic and "not definitionally equal" in diagnostic)
+            or ("decide" in diagnostic and "is false" in diagnostic))
+    for _, operation in stages:
+        assert operation.native_lifecycle is not None
+        assert operation.native_lifecycle.leader_reaped and operation.native_lifecycle.cleanup_confirmed
+
+
+def test_compiled_counted_trace_readback_rejects_wrong_artifact_pin_before_tools(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_pilot_lake as pilot
+    from ipfs_datasets_py.logic.autoformal.legal_counted_relation_trace_readback_v1 import (
+        readback_compiled_counted_trace,
+    )
+
+    def unexpected_toolchain(*_args, **_kwargs):
+        pytest.fail("unbound counted trace artifact reached installed tool selection")
+
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    monkeypatch.setattr(ResourceAdmittedToolRunner, "run", unexpected_toolchain)
+    monkeypatch.setattr(pilot, "_installed_toolchain", unexpected_toolchain)
+    with pytest.raises(ValueError, match=r"(?i)sha.?256|digest|hash"):
+        readback_compiled_counted_trace(
+            b"unbound compiled artifact",
+            expected_artifact_sha256=sha(b"original compiled artifact"),
+            expected_binary_sha256={"/unused/lake": "a" * 64, "/unused/lean": "b" * 64},
+            lake_executable="/unused/lake",
+            toolchain="leanprover/lean4:v4.34.1",
+        )
+
+
+def test_compiled_counted_trace_readback_withholds_clock_and_original_labels(
+        counted_trace_compiled_readback_tools, relation_binding_request, tmp_path):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.software_verification.trace import TraceIR
+
+    original = _counted_trace_request(relation_binding_request, counts=(4, 3))
+    changed = deepcopy(original)
+    changed["trace"] = TraceIR.from_state_sequence([
+        SimpleNamespace(time=93, valuations={"irrelevant": True}),
+        SimpleNamespace(time=101, valuations={"irrelevant": False}),
+    ]).to_dict()
+    assert original["trace"]["trace_id"] != changed["trace"]["trace_id"]
+    results = []
+    for name, request in (("initial", original), ("different-clock-and-labels", changed)):
+        output = tmp_path / name
+        output.mkdir()
+        body = _counted_trace_prepare(request)["lean_body"]
+        artifact = _compile_counted_trace_module(body, counted_trace_compiled_readback_tools, output)
+        result = _counted_trace_artifact_readback(artifact, counted_trace_compiled_readback_tools)
+        (output / "readback.json").write_bytes(wire(result))
+        results.append(result)
+
+    initial, reobserved = results
+    assert initial["artifact_sha256"] != reobserved["artifact_sha256"]
+    assert initial["compiled_provenance"] != reobserved["compiled_provenance"]
+    assert initial["typed_model"] == reobserved["typed_model"]
+    assert initial["controlled_prose"] == reobserved["controlled_prose"]
+    assert "irrelevant" not in reobserved["controlled_prose"]
+    assert initial["next"] == reobserved["next"] == {"position": 1, "verdict": "true"}
+
+
+def test_compiled_counted_trace_readback_requires_more_than_a_compiled_verdict(
+        counted_trace_compiled_readback_tools, tmp_path):
+    # Declaring the expected name and a true verdict cannot supply typed role
+    # assignments or the executable operation that derives the verdict.
+    source = ("namespace LegalCountedTrace\n"
+              "def nextDetailWithinCap : Option Bool := some true\n"
+              "end LegalCountedTrace\n")
+    artifact = _compile_counted_trace_module(source, counted_trace_compiled_readback_tools, tmp_path)
+    with pytest.raises(RuntimeError, match=r"ReadCountedTrace\.lean"):
+        _counted_trace_artifact_readback(artifact, counted_trace_compiled_readback_tools)
+
+
+def test_compiled_counted_trace_readback_rejects_mismatched_binary_selection_before_probe(
+        tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_pilot_lake as pilot
+    from ipfs_datasets_py.logic.autoformal.legal_counted_relation_trace_readback_v1 import (
+        readback_compiled_counted_trace,
+    )
+
+    def unexpected_toolchain(*_args, **_kwargs):
+        pytest.fail("unselected executable reached the toolchain probe")
+
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    monkeypatch.setattr(ResourceAdmittedToolRunner, "run", unexpected_toolchain)
+    monkeypatch.setattr(pilot, "_installed_toolchain", unexpected_toolchain)
+    binaries = {}
+    for name in ("lake", "lean"):
+        path = tmp_path / name
+        path.write_bytes(b"not the selected binary")
+        binaries[str(path)] = sha(b"independently selected binary")
+    artifact = b"exact artifact bytes"
+    with pytest.raises(ValueError, match="independently pinned build binaries"):
+        readback_compiled_counted_trace(
+            artifact, expected_artifact_sha256=sha(artifact), expected_binary_sha256=binaries,
+            lake_executable=tmp_path / "lake", toolchain="leanprover/lean4:v4.34.1")
+
+
+@pytest.mark.parametrize(("mutation", "phase"), [
+    ("unused-constructor-field", "ReadCountedTrace.lean"),
+    ("broken-object-equality", "CheckCountedTrace.lean"),
+    ("broken-tuple-equality", "CheckCountedTrace.lean"),
+    ("constant-next", "CheckCountedTrace.lean"),
+    ("constant-successor", "CheckCountedTrace.lean"),
+    ("constant-coverage", "CheckCountedTrace.lean"),
+])
+def test_compiled_counted_trace_readback_rejects_hidden_semantic_changes(
+        counted_trace_compiled_readback_tools, relation_binding_request, mutation, phase, tmp_path):
+    request = _counted_trace_request(relation_binding_request, counts=(4, 3))
+    request["time_frame_ids"].append("unused")
+    source = _counted_trace_prepare(request)["lean_body"]
+    if mutation == "unused-constructor-field":
+        target = "inductive TimeFrame where\n  | v0\n  | v1\n  | v2\n"
+        assert source.count(target) == 1
+        source = source.replace(target, target.replace("| v2\n", "| v2 (ignored : Nat)\n"), 1)
+    elif mutation == "broken-object-equality":
+        target = "  deriving BEq\n\ndef objectNames"
+        assert source.count(target) == 1
+        source = source.replace(target,
+            "\ninstance : BEq Object where\n  beq _ _ := false\n\ndef objectNames", 1)
+        source += ("\ntheorem wrongEqualityErasesDetails : "
+                   "(LegalCountedTrace.detailsAt (LegalCountedTrace.EventFrame.v0, "
+                   "LegalCountedTrace.TimeFrame.v0)).length = 0 := rfl\n")
+    elif mutation == "broken-tuple-equality":
+        target = "def detailsAt"
+        assert source.count(target) == 1
+        source = source.replace(target, "instance (priority := 2000) : "
+            "BEq (Object × Object × EventFrame × TimeFrame) where\n"
+            "  beq _ _ := false\n" + target, 1)
+        source += ("\ntheorem tupleEqualityErasesDetails : "
+                   "(LegalCountedTrace.detailsAt (LegalCountedTrace.EventFrame.v0, "
+                   "LegalCountedTrace.TimeFrame.v0)).length = 0 := rfl\n")
+    elif mutation == "constant-successor":
+        # This trace really does visit index 1. A correct result here cannot establish
+        # the strong NEXT operation at a finite endpoint or on a lasso.
+        start = source.index("def successor :")
+        end = source.index("def nextDetailWithinCap")
+        source = source[:start] + "def successor : Option Nat := some 1\n" + source[end:]
+    elif mutation == "constant-coverage":
+        original = "(detailsAt frame).all fun obj => (membersAt frame).contains obj"
+        assert source.count(original) == 1
+        source = source.replace(original, "true")
+    else:
+        start = source.index("def nextDetailWithinCap")
+        end = source.index("\nend LegalCountedTrace", start)
+        source = source[:start] + "def nextDetailWithinCap : Option Bool := some true\n" + source[end:]
+    source += ("\ntheorem sameClosedVerdict : "
+               "LegalCountedTrace.nextDetailWithinCap = some true := rfl\n")
+    artifact = _compile_counted_trace_module(source, counted_trace_compiled_readback_tools, tmp_path)
+    with pytest.raises(RuntimeError, match=phase):
+        _counted_trace_artifact_readback(artifact, counted_trace_compiled_readback_tools)
+
+
+def test_compiled_counted_trace_readback_accepts_maximum_bounded_carriers(
+        counted_trace_compiled_readback_tools, relation_binding_request, tmp_path):
+    request = _counted_trace_request(relation_binding_request, counts=(4, 3))
+    for field, limit in (("object_ids", 64), ("event_frame_ids", 128), ("time_frame_ids", 128)):
+        request[field].extend(f"unused-{field}-{i}" for i in range(len(request[field]), limit))
+    body = _counted_trace_prepare(request)["lean_body"]
+    artifact = _compile_counted_trace_module(body, counted_trace_compiled_readback_tools, tmp_path)
+    result = _counted_trace_artifact_readback(artifact, counted_trace_compiled_readback_tools)
+    assert result["next"] == {"position": 1, "verdict": "true"}
+    for field in ("object_ids", "event_frame_ids", "time_frame_ids"):
+        assert result["typed_model"][field] == request[field]
+    (tmp_path / "readback.json").write_bytes(wire(result))
+
+
+@pytest.mark.parametrize("raw", [
+    pytest.param(b'{"memberRows":[],"memberRows":[]}', id="duplicate-relation"),
+    pytest.param(b'{"origin":NaN}', id="non-finite-index"),
+    pytest.param(b'{"maximum":1e400}', id="overflowed-maximum"),
+])
+def test_compiled_counted_trace_rejects_ambiguous_observations(raw):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_relation_trace_readback_v1 as readback
+
+    with pytest.raises(ValueError, match="duplicate-free finite"):
+        readback._decode_observation(raw)
+
+
+def test_compiled_counted_trace_rejects_noncanonical_trace_identifier(
+        counted_trace_compiled_readback_tools, relation_binding_request, tmp_path):
+    request = _counted_trace_request(relation_binding_request, counts=(4, 3))
+    body = _counted_trace_prepare(request)["lean_body"]
+    trace_id = request["trace"]["trace_id"]
+    assert body.count(trace_id) == 1
+    body = body.replace(trace_id, "plausible-but-not-a-cid")
+    artifact = _compile_counted_trace_module(body, counted_trace_compiled_readback_tools, tmp_path)
+    with pytest.raises(ValueError, match="trace.*CID"):
+        _counted_trace_artifact_readback(artifact, counted_trace_compiled_readback_tools)
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    pytest.param("| true => some (origin + 1)", "| true => some 1", id="fixed-successor-in-branch"),
+    pytest.param("| false => some false", "| false => some true", id="wrong-unused-finite-end"),
+])
+def test_compiled_counted_trace_checks_whole_operation_despite_matching_value(
+        counted_trace_compiled_readback_tools, relation_binding_request, tmp_path, monkeypatch, before, after):
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    request = _counted_trace_request(relation_binding_request, counts=(4, 3))
+    prepared = _counted_trace_prepare(request)
+    assert prepared["next"] == {"position": 1, "verdict": "true"}
+    source = prepared["lean_body"]
+    assert source.count(before) == 1
+    # Both matchers remain present. The submitted trace still has exactly
+    # the expected successor and verdict despite the changed operation.
+    source = source.replace(before, after) + (
+        "\ntheorem sameSuccessor : LegalCountedTrace.successor = some 1 := rfl\n"
+        "theorem sameVerdict : LegalCountedTrace.nextDetailWithinCap = some true := rfl\n")
+    tools = counted_trace_compiled_readback_tools
+    artifact = _compile_counted_trace_module(source, tools, tmp_path)
+    runs = []
+    run = ResourceAdmittedToolRunner.run
+
+    def observe(self, invocation, *args, **kwargs):
+        result = run(self, invocation, *args, **kwargs)
+        if "CountedTrace.olean" in invocation.input_files:
+            runs.append(result)
+        return result
+
+    monkeypatch.setattr(ResourceAdmittedToolRunner, "run", observe)
+    with pytest.raises(RuntimeError, match=r"CheckCountedTrace\.lean"):
+        _counted_trace_artifact_readback(artifact, tools)
+    opening, closing = runs
+    assert opening.ok and closing.returncode == 1
+    assert "counted NEXT definition differs from the canonical operation" in closing.stdout
+    assert "unknownIdentifier" not in closing.stdout + closing.stderr
+    assert all(result.native_lifecycle.cleanup_confirmed for result in runs)
