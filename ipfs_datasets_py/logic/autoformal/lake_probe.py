@@ -337,6 +337,10 @@ def _check_lake_evidence(evidence, files, modules, *, target: str) -> None:
         raise LakeProbeError("lake_failed")
 
 
+def _compiler_errors(output: str) -> str:
+    return "\n".join(line for line in output.splitlines() if "error:" in line)[:2000]
+
+
 def _run_lake_project(lake: str, files: Mapping[str, str], modules: Sequence[str], *,
                       target: str, timeout: int) -> dict[str, Any]:
     """Compile a fresh copy. Only expected source inputs and objects can earn credit."""
@@ -385,7 +389,7 @@ def _run_lake_project(lake: str, files: Mapping[str, str], modules: Sequence[str
     if (not passed or "error:" in log or pins != _binary_pins(binary)
             or any(result.output_files.get(k) != v.encode() for k, v in inputs.items())
             or any(not result.output_files[k].startswith(b"olean") for k in paths.values())):
-        response["error"] = "\n".join(line for line in log.splitlines() if "error:" in line)[:2000] or "lake_failed"
+        response["error"] = _compiler_errors(log) or "lake_failed"
         return response
     evidence = {
         "schema": "lake-compiled-modules/v1", "lake": lake, "binaries": pins, "probes": probes,

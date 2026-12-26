@@ -226,7 +226,8 @@ def test_logic_batch_does_not_drop_an_unknown_modality() -> None:
     def check(_source: str) -> dict:
         raise AssertionError("must not probe a subset")
 
-    receipt = lake_build_projection(projection, check=check)
+    assert lake_build_projection(projection, check=check)["error"] == "incomplete_compilation"
+    receipt = lake_build_projection({**projection, "compilation_complete": True}, check=check)
     assert receipt["error"] == "unrenderable_rule"
     assert receipt["lake_ok"] is False
     assert receipt["theorem_count"] == 0
@@ -377,7 +378,9 @@ def test_probe_needs_a_consistent_success_observation(route, report):
 
 
 def _fixture_response(output):
-    error = next((line for line in output.splitlines() if "error:" in line), "")
+    from ipfs_datasets_py.logic.autoformal.lake_probe import _compiler_errors
+
+    error = _compiler_errors(output)
     result = {"returncode": 0, "log": output[-8000:], "error": error}
     if not error:
         result["evidence"] = {"build": {"stdout": output, "stderr": ""},
@@ -403,3 +406,17 @@ def test_probe_uses_complete_output_before_bounding_the_log(monkeypatch, tmp_pat
     assert len(result["log"]) <= 8000
     if first.startswith("error:"):
         assert first in result["error"]
+
+
+def test_native_lookup_ignores_elan_multiplexer_and_does_not_change_path(monkeypatch, tmp_path):
+    import os
+    from ipfs_datasets_py.logic.autoformal import lake_probe
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    lake = tmp_path / "lake"
+    lake.write_bytes(b"\x7fELFfixture")
+    lake.chmod(0o700)
+    os.link(lake, tmp_path / "lean")
+    assert lake_probe.lake_executable() is None
+    assert os.environ["PATH"] == str(tmp_path)

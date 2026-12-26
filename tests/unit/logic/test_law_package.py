@@ -651,7 +651,9 @@ def _fixture_lake(monkeypatch, *, before=None, during=None, stdout="", returncod
             for path in request.output_paths:
                 if path.endswith(".olean"):
                     outputs[path] = b"olean\x02" + path.encode()
-            out = stdout
+            out = stdout + "\n" + "".join(
+                f"Built {path[:-5].replace('/', '.')}\n"
+                for path in request.input_files if path.startswith("Law/"))
         else:
             assert cmd[0] in binaries and cmd[1:] == ("--version",)
             out = ("Lean (version 4.26.0)" if cmd[0].endswith("/lean")
@@ -1200,3 +1202,121 @@ def test_native_law_compiles_repeated_clauses_and_preserves_gap(law, tmp_path):
     section = _joined(package["files"], "Law/Title/T1/S1")
     assert all(f"clause_span_theft_rule_{ordinal}" in section for ordinal in (1, 2, 3))
     assert "clause_span_theft_rule_4" not in section
+
+
+@pytest.mark.parametrize("change", [
+    "one-missing", "empty", "wrong-header", "other-source", "unobserved", "no-capture",
+    "short-capture", "wrong-command", "wrong-pid", "cleanup", "truncated", "rc-bool",
+    "unadmitted", "unknown-trigger", "wrong-version", "bad-probe", "warning", "unlisted-module",
+])
+def test_law_refuses_incomplete_native_observations(tmp_path, monkeypatch, change):
+    duty = _standalone_law(tmp_path, "def kept : Nat := 0")
+    duty.with_name("Event.lean").write_text("def event : Nat := 1")
+
+    def change_result(result, building, replace):
+        if not building:
+            if change == "bad-probe":
+                return replace(result, pid=None)
+            if change == "wrong-version":
+                return replace(result, stdout=result.stdout.replace("4.26.0", "4.25.0"))
+            return result
+        artifacts = dict(result.output_files)
+        path = ".lake/build/lib/lean/Law/Duty.olean"
+        if change == "one-missing":
+            del artifacts[path]
+        elif change == "empty":
+            artifacts[path] = b""
+        elif change == "wrong-header":
+            artifacts[path] = b"wrong" + artifacts[path][5:]
+        elif change == "other-source":
+            artifacts["Law/Duty.lean"] = b"def kept : Nat := 1"
+        elif change == "unobserved":
+            return replace(result, native_lifecycle=None)
+        elif change == "no-capture":
+            return replace(result, native_output_observation=None)
+        elif change == "short-capture":
+            return replace(result, native_output_observation=replace(
+                result.native_output_observation, output_file_bytes=1))
+        elif change == "wrong-command":
+            return replace(result, command=("/fixture/lake", "build", "Other"))
+        elif change == "wrong-pid":
+            return replace(result, pid=2)
+        elif change == "cleanup":
+            return replace(result, workspace_cleaned=False)
+        elif change == "truncated":
+            return replace(result, output_truncated=True)
+        elif change == "rc-bool":
+            return replace(result, returncode=False)
+        elif change == "unadmitted":
+            return replace(result, resource_observation=replace(
+                result.resource_observation, admission_requested_limits=()))
+        elif change == "unknown-trigger":
+            return replace(result, resource_observation=replace(
+                result.resource_observation, observed_trigger="unknown_signal"))
+        elif change == "warning":
+            return replace(result, stdout=result.stdout.replace("Built", "sorry"))
+        elif change == "unlisted-module":
+            return replace(result, stdout=result.stdout.replace("Law.Duty", "Law.Fake"))
+        else:
+            pytest.fail("unexpected build")
+        return replace(result, output_files=artifacts)
+
+    events = _fixture_lake(monkeypatch, mutation=change_result)
+    receipt = lake_build_law(tmp_path)
+    assert not receipt["lake_ok"] and not receipt["built"] and receipt["lake_error"]
+    assert events == (["probe"] if change in ("bad-probe", "wrong-version") else ["probe", "build"])
+
+
+@pytest.mark.parametrize("change", [
+    "object", "missing-probe", "byte-count", "altered-declaration", "rebound-manifest",
+    "missing-observation", "command", "digest", "cleanup", "rc-bool", "version", "excluded",
+    "unadmitted", "negative-time", "stale-run", "missing-limit", "contradictory-signal",
+])
+def test_law_rechecks_observation_before_manifest_credit(law, tmp_path, monkeypatch, change):
+    from ipfs_datasets_py.logic.autoformal import law_package
+
+    project, manifest, receipt = _law_receipt(law, tmp_path, monkeypatch)
+    evidence = receipt["evidence"]
+    build = evidence["build"]
+    if change == "object":
+        evidence["objects"].popitem()
+    elif change == "missing-probe":
+        evidence["probes"].pop("lake")
+    elif change == "byte-count":
+        next(iter(evidence["objects"].values()))["bytes"] = 10
+    elif change == "altered-declaration":
+        evidence["sources"]["Law/Kernel.lean"]["sha256"] = "0" * 64
+    elif change == "rebound-manifest":
+        receipt["manifest_sha256"] = "1" * 64
+    elif change == "missing-observation":
+        del evidence["build"]
+    elif change == "command":
+        build["command"].pop()
+    elif change == "digest":
+        receipt["evidence_sha256"] = "a" * 64
+    elif change == "cleanup":
+        build["native_lifecycle"]["workspace"]["removed"] = False
+    elif change == "rc-bool":
+        build["returncode"] = False
+    elif change == "version":
+        probe = evidence["probes"]["lean"]
+        probe["stdout"] = probe["stdout"].replace("4.26.0", "4.25.0")
+    elif change == "excluded":
+        build["stdout"] = build["stdout"].replace("Built", "sorry")
+    elif change == "unadmitted":
+        build["resource_observation"]["admission"] = {}
+    elif change == "negative-time":
+        build["elapsed_seconds"] = -1
+    elif change == "stale-run":
+        build["stdout"] = build["stdout"].replace("Law.Kernel", "Law.Unseen")
+    elif change == "missing-limit":
+        del build["resource_observation"]["effective_limits"]["resident_memory_bytes"]
+    else:
+        build["resource_observation"]["signal_number"] = 9
+    if change not in {"digest", "rebound-manifest"}:
+        # A self-consistent checksum does not excuse an internally inconsistent observation.
+        receipt["evidence_sha256"] = law_package._law_evidence_digest(receipt)
+    before = manifest.read_bytes()
+    with pytest.raises(LawPackageError):
+        law_package.apply_lake_result(project, receipt)
+    assert manifest.read_bytes() == before
