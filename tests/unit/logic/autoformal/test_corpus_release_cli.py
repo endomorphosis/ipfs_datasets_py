@@ -13634,3 +13634,76 @@ def test_numbered_fictional_second_use_refuses_substituted_governing_occurrence(
         preparation["unit_bindings"])
     with pytest.raises(ValueError, match="official context resolution differs from signed declaration"):
         sources.prepare_bound_norm_component_v2(**preparation)
+
+
+@pytest.mark.parametrize("profile", ["plain", "modal", "grouped", "multi-parent"])
+def test_retained_checked_corpus_reads_only_closed_observations(retained_grouped_corpus_projection, profile):
+    """Check both linked envelopes before any compiler bytes are consumed."""
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_shared_lake as shared,
+        legal_release_coordinator_v1 as release,
+    )
+    from ipfs_datasets_py.utils.cid_utils import cid_for_bytes
+
+    _, _, (occurrences, historical, project, _, (manifest, receipt)) = retained_grouped_corpus_projection
+
+    def body(record):
+        return {key: value for key, value in record.items() if key not in {"record_cid", "cid_scope"}}
+
+    # Fill out the grouped projection's envelope only. The empty packet must
+    # still fail, and none of these synthetic profiles is compiler evidence.
+    commitments = dict(physical_context_sha256="3" * 64, realization_sha256="4" * 64)
+    review = dict(body(historical), preservation_sha256=project["preservation_sha256"], **commitments)
+    checked = dict(body(project), **commitments, compiled_modules=manifest["expected_modules"],
+                   executed_source_sha256=receipt["executed_project_sha256"], compiler_binary_sha256={},
+                   native_execution_authenticated=True, original_admitted_parent_custody_authenticated=False,
+                   proof_receipt_issued=False, live_result_cid=cid("distinct conditional result"))
+    if profile in {"plain", "modal"}:
+        for field in ("definition_application_profile", "definition_applications_sha256", "definition_use_record_cids",
+                      "checked_definition_applications", "definition_application_compiled_artifact", "fixture_only"):
+            del checked[field]
+        if profile == "modal":
+            checked.update(definition_application_profile=shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE,
+                           source_definition_premise_all_times=True, pointwise_modal_congruence_premise_required=True)
+        else:
+            del review["current_source_binding_trust"]
+    elif profile == "multi-parent":
+        checked["definition_application_profile"] = shared.REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE
+
+    def replay(candidate=checked, assessment=review):
+        original = seal_record(assessment)
+        observed = seal_record({**candidate, "current_review_observation_cid": original["record_cid"]})
+        raw = release._canonical(seal_record({
+            **body(occurrences), "current_review_observation_cid": original["record_cid"],
+            "checked_whole_project_observation_cid": observed["record_cid"],
+        }))
+        return release._read_retained_checked_corpus_occurrences({
+            "occurrences_raw": raw, "expected_occurrences_sha256": hashlib.sha256(raw).hexdigest(),
+            "review_raw": release._canonical(original), "checked_project_raw": release._canonical(observed),
+            "packet_files": [],
+        })
+
+    with pytest.raises(ValueError, match="bounded complete reviewed-native byte packet"):
+        replay()
+    with pytest.raises(ValueError, match="closed .*checked-whole-project-observation"):
+        replay({k: v for k, v in checked.items() if k != "live_result_cid"})
+    for link in (None, "wrong", cid_for_bytes(b"raw"), seal_record(review)["record_cid"], occurrences["graph_cid"]):
+        with pytest.raises(ValueError, match="live_result_cid"):
+            replay({**checked, "live_result_cid": link})
+    with pytest.raises(ValueError, match="closed .*checked-whole-project-observation"):
+        replay({**checked, "admitted": True})
+    with pytest.raises(ValueError, match="closed .*current-review-observation"):
+        replay(assessment={**review, "proof_authority": True})
+    with pytest.raises(ValueError, match="review.*commitment"):
+        replay(assessment={**review, "physical_context_sha256": "2" * 64})
+    with pytest.raises(ValueError, match="review.*authentication"):
+        replay(assessment={**review, "registry_freshness_authenticated": 0})
+    if profile != "plain":
+        trust = review["current_source_binding_trust"]
+        for changed in ({**trust, "admitted": True}, {**trust, "registry_freshness_authenticated": 0},
+                        {**trust, "evaluation_time_utc": "2000-01-01T00:00:00Z"}):
+            with pytest.raises(ValueError, match="source binding trust"):
+                replay(assessment={**review, "current_source_binding_trust": changed})
+    if profile == "modal":
+        with pytest.raises(ValueError, match="modal.*premise"):
+            replay({**checked, "pointwise_modal_congruence_premise_required": 1})

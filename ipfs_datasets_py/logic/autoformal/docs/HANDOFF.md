@@ -1,5 +1,43 @@
 # Current handoff
 
+### Independent evidence for reviewed retrieval
+
+LIR-17 and LIR-20. Eight local controls reproduced reuse of the review's
+own observations as evidence for a relation. The handoff now rejects the
+replayed map and its recognized exports, including the v4 inputs before
+trust augmentation. Keep independently cited evidence for each required
+relation. A required relation with insufficient support blocks the handoff.
+Unknown pairs stay outside the loss.
+
+Updating the handoff also invalidated two reader checks. The joint loader
+now checks the historical retriever, objective and handoff as a set. It
+refuses mismatched generations. All 55 distinct fixture checkpoints
+loaded with their original bytes, including the 17 in the first historical
+panel. This check preserves identities without authorizing new training.
+
+Local CI on a0a07986 with the four proposed source and test changes passed
+906 distinct cases across seven groups. These cover 83 contrastive tests,
+395 joint retrieval tests, 337 relation handoff tests and 91 declaration
+tests. One whole-file invocation stopped before collection and the revised
+invocation ran all its cases. These results cover software behavior on
+authored fixtures. They establish no legal approval or real model gain.
+
+### Reopen a checked corpus against the original archive digest
+
+The V4 reader now checks the review and compiler records against the
+fields each producer writes. Keep the original archive digest independent
+of the copy under review. In a separate 13-case replay the unchanged
+six-use fixture still opened. All 12 invalid cases failed as intended,
+including a missing live result reference and an invented approval field.
+Previously the reader accepted seven altered archives and allowed five
+invalid headers to reach the packet reader.
+
+The local release and CLI checks passed 75 distinct cases, including
+eight regressions across both review orders. Earlier runs stopped on
+an omitted test helper, a fixture timeout and an omitted CLI script.
+Those attempts remain separate. The cases use fictional inputs. They
+do not authenticate the live parent job or approve a statute.
+
 ### Keep the requested roles and the actual decoding context through replay
 
 On 2026-12-26 the combined local suites passed **2,657 distinct tests**.

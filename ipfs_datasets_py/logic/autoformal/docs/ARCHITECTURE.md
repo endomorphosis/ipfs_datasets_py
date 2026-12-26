@@ -1105,6 +1105,15 @@ outside the loss. The reduction scales large finite gaps before averaging
 when their sum would overflow. Previous weights retain their original
 producer pins. A successful historical read grants no permission to fit.
 
+The [relation handoff](../../formalization/autoencoder/alignment_relation_mask_handoff.py)
+counts the current endpoint observations among the inputs that produced a
+review. A copy of those inputs cannot supply independent evidence for a
+relation. This includes the full map, its recognized JSON encodings and,
+when trust is attached, the separate trust and dependency maps and earlier
+reports. A separate witness still needs its own verifiable citation. These
+checks detect known aliases. They cannot establish the independence or
+truth of an arbitrary external document.
+
 [Mixed span replay](../../../optimizers/logic_theorem_optimizer/legal_span_mixed_replay.py)
 compares what the decoder actually receives. With the latent input
 disabled, identical token byte sequences, including token boundaries,
@@ -2217,6 +2226,15 @@ The live grouped checked corpus observer requires the original same-thread
 V7 handle before it opens the physical files. Internal V4 replay checks
 the independently selected graph and current source-bound review, then
 joins each compiled declaration to its reviewed occurrence.
+
+A record CID identifies bytes even if their author omitted a required
+field. Before opening the compiler packet, the retained reader checks
+both observation schemas, compares their shared commitments and requires
+a distinct DAG-JSON reference to the live result. Plain, modal and grouped
+definition applications each have a specific field set. The modal premise
+flags must agree with the saved build receipt and manifest. A live result
+reference alone cannot establish what ran. The archive omits that result
+body and carries no authority to issue proofs.
 
 The V4 checked-occurrence archive can reopen retained evidence after
 the live handle has closed. It validates the saved compiler packet and its
