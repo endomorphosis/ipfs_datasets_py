@@ -350,39 +350,44 @@ def occurrences_for_span(span: Mapping[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(span, Mapping):
         return []
     from .span_cache import terms_from_rule
+    from .span_agreement import span_rule_occurrences
 
-    logic = _clause_logic(span)
     rule = _rule_of(span)
     span_id = str(span.get("source_span_id") or span.get("id") or "")
     legal_id = str(span.get("legal_id") or "")
     text = str(span.get("source_text") or span.get("text") or "")
     rows: list[dict[str, Any]] = []
     role_keys: set[str] = set()
-    for term in terms_from_rule(rule):
-        kind = str(term.get("kind") or "")
-        if kind not in _ROLE_KINDS:
-            continue
-        value = str(term.get("value") or "")
-        normalized = normalize_lookup(value)
-        role_keys.add(normalized)
-        rows.append(
-            _occurrence(
-                act=logic["act"],
-                category=_category_for(kind, value),
-                formula=logic["formula"],
-                hit_kind="role",
-                kind=kind,
-                legal_id=legal_id,
-                modality=logic["modality"],
-                normalized=normalized,
-                object=logic["object"],
-                participant=logic["participant"],
-                span_id=span_id,
-                state=logic["state"],
-                surface=value,
-                term_id=str(term.get("term_id") or ""),
+    for item in span_rule_occurrences({**span, "rule": rule}):
+        logic = _clause_logic(item)
+        for term in terms_from_rule(item["rule"]):
+            kind = str(term.get("kind") or "")
+            if kind not in _ROLE_KINDS:
+                continue
+            value = str(term.get("value") or "")
+            normalized = normalize_lookup(value)
+            role_keys.add(normalized)
+            rows.append(
+                _occurrence(
+                    act=logic["act"],
+                    category=_category_for(kind, value),
+                    formula=logic["formula"],
+                    hit_kind="role",
+                    **({"rule_ordinal": item["rule_ordinal"]} if "rule_ordinal" in item else {}),
+                    kind=kind,
+                    legal_id=legal_id,
+                    modality=logic["modality"],
+                    normalized=normalized,
+                    object=logic["object"],
+                    participant=logic["participant"],
+                    span_id=span_id,
+                    state=logic["state"],
+                    surface=value,
+                    term_id=str(term.get("term_id") or ""),
+                )
             )
-        )
+    # A mention in an unsegmented passage has no unique rule binding.
+    logic = _clause_logic(span)
     for lemma, category in _find_terms(text):
         normalized = normalize_lookup(lemma)
         if normalized in role_keys:

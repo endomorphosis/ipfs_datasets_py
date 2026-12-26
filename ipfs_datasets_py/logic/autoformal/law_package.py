@@ -21,6 +21,7 @@ from typing import Any, Iterator, Mapping, NamedTuple, Sequence
 
 from .lake_probe import MAX_SOURCE, pattern_from_rule, render_norm, source_refusal
 from .lean_units import KIND_CODE, statute_fingerprint, term_fingerprint
+from .span_agreement import rule_members, rule_occurrence_label, span_rule_occurrences
 from .meta_ontology import contains_lookup_phrase, normalize_lookup
 
 
@@ -812,7 +813,7 @@ def _prepare_clause(
     rule = span.get("rule") if isinstance(span.get("rule"), Mapping) else {}
     pattern = pattern_from_rule(rule)
     if pattern is None:
-        return None, ""
+        return None, "unsupported_rule"
     participant = _lookup_term(catalog, "actor", str(rule.get("actor") or ""))
     act = _lookup_term(catalog, "action", str(rule.get("action") or ""))
     if participant is None or act is None:
@@ -827,6 +828,8 @@ def _prepare_clause(
                 break
     span_id = str(span.get("source_span_id") or "")
     ident = sanitize_ident(span_id) or f"n_{norm_index}"
+    if "rule_ordinal" in span:
+        ident += f"_rule_{span['rule_ordinal']}"
     imports = [str(participant["module"]), str(act["module"])]
     if object_term is not None and object_term["module"] not in imports:
         imports.append(str(object_term["module"]))
@@ -867,7 +870,7 @@ def _mentions_for(
             continue
         span_id = str(row.get("span_id") or "")
         rule = by_span.get(span_id, {})
-        if _covered_by_rule(rule, normalized):
+        if any(_covered_by_rule(member, normalized) for member in rule_members(rule)):
             continue
         key = (ident, span_id)
         if key in seen:
@@ -886,7 +889,7 @@ def _open_slots(clauses: Sequence[Mapping[str, Any]], listed: Sequence[Any]) -> 
     slots = [str(item) for item in listed if str(item)]
     for clause in clauses:
         rule = clause.get("rule") if isinstance(clause.get("rule"), Mapping) else {}
-        span_id = str(clause.get("source_span_id") or "")
+        span_id = rule_occurrence_label(clause)
         if not span_id:
             continue
         if not str(rule.get("actor") or "").strip():
@@ -1120,9 +1123,10 @@ def assemble_law_package(stitch_dir: str | Path, spans: str | Path) -> dict[str,
             if span_id and span_id not in gap_ids:
                 gap_ids.append(span_id)
         prepared = []
-        norm_index = 0
-        for clause in clauses:
-            built, reason = _prepare_clause(clause, catalog, norm_index)
+        names = set()
+        rule_rows = [item for span in clauses for item in span_rule_occurrences(span)]
+        for clause in rule_rows:
+            built, reason = _prepare_clause(clause, catalog, len(prepared))
             if built is None:
                 if reason:
                     manifest.append(_manifest_row(
@@ -1130,11 +1134,13 @@ def assemble_law_package(stitch_dir: str | Path, spans: str | Path) -> dict[str,
                         path=str(info["path"]),
                         reason=reason,
                         record_kind="gap",
-                        term_ids=[str(clause.get("source_span_id") or "")],
+                        term_ids=[rule_occurrence_label(clause)],
                     ))
                 continue
+            if built["name"] in names:
+                raise LawPackageError("ambiguous generated clause name")
+            names.add(built["name"])
             prepared.append(built)
-            norm_index += 1
         section = {
             **info,
             "codifies": _codifies(neighborhood),
@@ -1142,7 +1148,7 @@ def assemble_law_package(stitch_dir: str | Path, spans: str | Path) -> dict[str,
             "gaps": gap_ids,
             "header": True,
             "mentions": _mentions_for(legal_id, clauses, occurrences),
-            "slots": _open_slots(clauses, _json_list(neighborhood.get("open_stitch_slots"))),
+            "slots": _open_slots(rule_rows, _json_list(neighborhood.get("open_stitch_slots"))),
             "unresolved": "unresolved_citation" in reasons,
             "used": used,
             "used_only": False,

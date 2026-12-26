@@ -97,6 +97,21 @@ def rule_members(payload: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return rules
 
 
+def span_rule_occurrences(span: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Project one row per rule for renderers, preserving the source occurrence."""
+    payload = span.get("rule")
+    if not isinstance(payload, Mapping) or "rules" not in payload:
+        return [dict(span)]
+    return [{**span, "rule": rule, "rule_ordinal": ordinal}
+            for ordinal, rule in enumerate(rule_members(payload), 1)]
+
+
+def rule_occurrence_label(row: Mapping[str, Any], default: str = "") -> str:
+    """Human-readable overflow and stitch label. Keep the parent ID separately."""
+    source = str(row.get("source_span_id") or row.get("id") or default)
+    return f"{source}#rule-{row['rule_ordinal']}" if "rule_ordinal" in row else source
+
+
 def compiler_rule_payload(result: Mapping[str, Any]) -> dict[str, Any]:
     """Keep the existing one-rule shape and the complete emitted multi-rule AST."""
     from copy import deepcopy

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Callable, Mapping, Sequence
 
+from .span_agreement import rule_occurrence_label, span_rule_occurrences
 from .lake_probe import (
     _MODALITY_CODE,
     check_rendered_source,
@@ -57,9 +58,12 @@ def render_statute_lean(
 ) -> str:
     """Define one statute as a locked identity plus its sealed clause fingerprints."""
 
+    return _render_statute_rows(legal_id, _mappings(clauses)[:MAX_CLAUSES])
+
+
+def _render_statute_rows(legal_id: str, rows: Sequence[Mapping[str, Any]]) -> str:
     statute_id = str(legal_id or "").strip() or "unspecified"
     fingerprint = statute_fingerprint(statute_id)
-    rows = [item for item in clauses if isinstance(item, Mapping)][:MAX_CLAUSES]
     lines = [
         f"def statuteFingerprint : Nat := {fingerprint}",
         "def statuteLocked (n : Nat) : Bool := decide (n = statuteFingerprint)",
@@ -72,7 +76,7 @@ def render_statute_lean(
         "  decide",
     ]
     for index, row in enumerate(rows):
-        span = str(row.get("source_span_id") or row.get("id") or index)
+        span = rule_occurrence_label(row, str(index))
         clause_fp = _nat(span + "\n" + str(row.get("source_sha256") or row.get("text") or ""))
         lines.append(f"def clauseFingerprint{index} : Nat := {clause_fp}")
         lines.append(
@@ -90,7 +94,8 @@ def render_statute_lean(
 
 
 def _mappings(clauses: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    return [item for item in clauses if isinstance(item, Mapping)]
+    return [row for item in clauses if isinstance(item, Mapping)
+            for row in span_rule_occurrences(item)]
 
 
 def _statute_ids(statute_ids: Sequence[str]) -> list[str]:
@@ -102,16 +107,22 @@ def statute_lean_unit(legal_id: str, clauses: Sequence[Mapping[str, Any]]) -> di
 
     rows = _mappings(clauses)
     overflow = [
-        str(row.get("source_span_id") or row.get("id") or index)
+        rule_occurrence_label(row, str(index))
         for index, row in enumerate(rows)
         if index >= MAX_CLAUSES
     ]
-    source = render_statute_lean(legal_id, rows)
+    retained = rows[:MAX_CLAUSES]
+    unsupported = [rule_occurrence_label(row, str(index)) for index, row in enumerate(retained)
+                   if pattern_from_rule(row.get("rule")) is None]
+    source = _render_statute_rows(legal_id, retained)
     return {
         "admitted": False,
-        "count": min(len(rows), MAX_CLAUSES),
+        "count": len(retained),
+        "span_count": sum(isinstance(item, Mapping) for item in clauses),
+        "rendered_rule_count": len(retained) - len(unsupported),
+        "unsupported_rule_ids": unsupported,
         "formalized": False,
-        "kind": "lean_unit_overflow" if overflow else "",
+        "kind": "lean_unit_overflow" if overflow else "unsupported_rule" if unsupported else "",
         "lean": source,
         "overflow_ids": overflow,
         "source_sha256": _sha(source),

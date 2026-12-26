@@ -1304,6 +1304,8 @@ def test_multi_rule_seal_survives_reopen_and_parquet_as_one_occurrence(tmp_path,
             prior = {"population": {"tasks": [{**span, "source_text": source}]}}
             tick = recensus_open_todos(prior, lambda text: result, span_cache=cache)
             assert tick["agreement"]["rows"][0]["rule"] == expected
+            # Recensus returns a new observation. The cache owner applies it.
+            assert cache.apply_census(tick["agreement"])["sealed"] == 1
         assert row["rule"] == first and result["rule"] == first
     finally:
         cache.close()

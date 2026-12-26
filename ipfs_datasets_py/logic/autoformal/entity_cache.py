@@ -125,10 +125,12 @@ def _open_stitch_slots(span: Mapping[str, Any]) -> list[str]:
         return []
     from .family_supervision import open_slots, stitch_symbol
 
-    span_id = str(span.get("source_span_id") or span.get("id") or "")
+    from .span_agreement import rule_occurrence_label, span_rule_occurrences
+
     return [
-        stitch_symbol(span_id, slot)
-        for slot in open_slots(str(rule.get("actor") or ""), str(rule.get("action") or ""))
+        stitch_symbol(rule_occurrence_label(member), slot)
+        for member in span_rule_occurrences({**span, "rule": rule})
+        for slot in open_slots(str(member["rule"].get("actor") or ""), str(member["rule"].get("action") or ""))
     ]
 
 
@@ -303,7 +305,7 @@ def proof_sources_for_section(
         span_id = str(span.get("source_span_id") or span.get("id") or "")
         if span_id not in contained or _span_status(span) != "sealed":
             continue
-        clauses.append(span)
+        clauses.append({**span, "rule": _span_rule(span) or {}})
     clauses.sort(key=lambda span: str(span.get("source_span_id") or span.get("id") or ""))
     statute = statute_lean_unit(legal_id, clauses)
     targets = [str(item) for item in context.get("definition_targets") or [] if str(item)]
@@ -339,6 +341,9 @@ def proof_sources_for_section(
         "admitted": False,
         "formalized": False,
         "overflow": overflows,
+        "span_count": statute["span_count"],
+        "rendered_rule_count": statute["rendered_rule_count"],
+        "unsupported_rule_ids": statute["unsupported_rule_ids"],
         "statute_lean": statute["lean"],
         "term_lean": "".join(unit["lean"] for unit in term_units),
         "term_units": term_units,
