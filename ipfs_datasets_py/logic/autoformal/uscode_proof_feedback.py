@@ -1237,7 +1237,7 @@ def _replay_contrasts(train, manifest, manifest_sha256, *, library, evidence, ev
             and _pinned(evidence/"theorems.json", receipt["theorems_sha256"]) == paths
             and receipt["checked_rows"] == len(checks) and receipt["controls"] == len(checks)*2,
             "changed contrast population or Lean module")
-    observation = _pinned(evidence/"process.json", receipt["process_sha256"])
+    observation = _pinned(evidence/"process.json", receipt["process_sha256"], canonical=True)
     message = "failed native process"
     executable = defs._saved_native_tool(observation, lib["binaries"], "lean", message)
     command = [executable, "./USCodeContrasts.lean", "-o", "USCodeContrasts.olean"]
@@ -8458,7 +8458,7 @@ def _check_group_unit(checked, imports, unit, target):
     reader = d._compiled_replay(imports, receipt=built, script_source=unit["reader"], expected=expected,
                                 out=target, executable=exe, expected_stdout=unit["message"])
     u._snapshot_write(target / "dispatch.json", wire(reader))
-    log = d._pinned_json(target / "replay.json", reader["process_sha256"])
+    log = d._pinned_json(target / "replay.json", reader["process_sha256"], canonical=True)
     d._require_clean_native_observation(log, [str(exe), "--run", "Replay.lean"], "unclean group readback")
     require(reader["passed"] is reader["match"] is True
             and reader["rows"] == reader["expected"] == len(unit["locations"]) > 0
@@ -8825,8 +8825,8 @@ def _reopen_effect_unit(folder,record,unit,binaries):
     if "reader" not in unit:
         require(record["rows"] == 0, "unrequested effect observations")
         return
-    replay = d._pinned_json(custody._canonical(path/"dispatch.json"),record["dispatch_sha256"])
-    obs = d._pinned_json(custody._canonical(path/"replay.json"),replay["process_sha256"])
+    replay = d._pinned_json(custody._canonical(path/"dispatch.json"),record["dispatch_sha256"], canonical=True)
+    obs = d._pinned_json(custody._canonical(path/"replay.json"),replay["process_sha256"], canonical=True)
     exe = d._saved_native_tool(obs,binaries,"lean","different effect reader")
     d._require_clean_native_observation(obs,[exe,"--run","Replay.lean"],"unclean effect observation")
     require(obs["stdout"] == unit["message"] and not obs["stderr"]

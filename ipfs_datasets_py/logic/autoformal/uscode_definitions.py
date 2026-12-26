@@ -1147,6 +1147,7 @@ def _library_inputs(library, receipt, binaries):
     raw = (library/"process.json").read_bytes()
     require(sha(raw) == receipt["process_sha256"], "changed library process")
     observed = json.loads(raw)
+    require(wire(observed) == raw, "ambiguous library process")
     lakes = [path for path in binaries if Path(path).name == "lake"]
     require(len(lakes) == 1, "different local library build process")
     _require_clean_native_observation(observed, [lakes[0], "build", "legal"], "different local library build process")
@@ -1617,8 +1618,8 @@ def _checked_module(directory, result, binaries, *, template=False):
     from . import legal_corpus_lake as corpus
 
     require(result["passed"] is True and result["binary_match"] is True and result["binaries"] == binaries
-            and not result["diagnostics"], "failed local module check")
-    obs = _pinned_json(directory/"process.json", result["process_sha256"])
+            and result.get("diagnostics") == [], "failed local module check")
+    obs = _pinned_json(directory/"process.json", result["process_sha256"], canonical=True)
     if template:
         executable = _saved_native_tool(obs, binaries, "lake", "different local build process")
         command = [executable, "build", "legal"]
@@ -1653,7 +1654,7 @@ def _checked_module(directory, result, binaries, *, template=False):
 def _checked_corpus_readback(directory, dispatch, binaries):
     """Check a native corpus reader and count rows from the exact saved output bytes."""
     message = "incomplete upstream readback"
-    obs = _pinned_json(directory/"replay.json", dispatch["process_sha256"])
+    obs = _pinned_json(directory/"replay.json", dispatch["process_sha256"], canonical=True)
     executable = _saved_native_tool(obs, binaries, "lean", message)
     _require_clean_native_observation(obs, [executable, "--run", "Replay.lean"], message)
     require(dispatch["passed"] is True and dispatch["match"] is True
@@ -2937,10 +2938,15 @@ def local_list_corpus(lists, templates, coordinated, *, lists_sha256, templates_
 _USLM_SCOPED = "legal-uslm-scoped-list-uses/v1"
 
 
-def _pinned_json(path, expected):
+def _pinned_json(path, expected, *, canonical=False):
     raw = path.read_bytes()
     require(sha(raw)==expected, "changed local input "+path.name)
-    return json.loads(raw)
+    value = json.loads(raw)
+    if canonical:
+        # These local producers write wire(). A new hash alone cannot resolve
+        # contradictory observations repeated under the same JSON key.
+        require(wire(value) == raw, "ambiguous or noncanonical local input "+path.name)
+    return value
 
 
 def _scoped_heads(lookup, navigation):
@@ -12988,7 +12994,7 @@ def rebuild_snapshot_corpus(proof, *, manifest_sha256, lake_executable, out):
 
 def _rebuild_process(path, pin, command, *, reader=False):
     """Recheck the local observation, including the native invocation and cleanup."""
-    obs = _pinned_json(path, pin)
+    obs = _pinned_json(path, pin, canonical=True)
     _require_clean_native_observation(obs, command, "changed local native observation")
     require(not reader or (not obs["stderr"] and obs["stdout"] == "".join(m+"\n" for m in u.member_names())),
             "changed local native observation")
