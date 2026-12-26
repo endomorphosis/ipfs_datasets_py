@@ -73,7 +73,7 @@ def _strict_tdfol(formula: str) -> tuple[Any, dict[str, Any]]:
             cursor = token.position + len(token.value)
     if formula[cursor:].strip():
         raise ValueError(f"unconsumed lexical suffix at offset {cursor}")
-    root = module.TDFOLParser(tokens).parse()  # Requires EOF.
+    root = module.TDFOLParser(tokens, allow_legacy_deontic_targets=False).parse()
     classes: set[str] = set()
     predicates: set[str] = set()
     pending = [root]
@@ -86,8 +86,6 @@ def _strict_tdfol(formula: str) -> tuple[Any, dict[str, Any]]:
             child = getattr(node, name, None)
             if child is not None:
                 pending.append(child)
-    if "legacy_deontic_target" in predicates:
-        raise ValueError("legacy deontic target compatibility fallback is not a strict formula")
     return root, {
         "parser": module.__name__ + ".TDFOLParser",
         "parser_source_sha256": hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest(),

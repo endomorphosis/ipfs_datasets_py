@@ -204,6 +204,37 @@ def test_semantic_proof_obligations_keep_explicit_id_alias():
     assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 2.0
 
 
+@pytest.mark.parametrize("side", ["reference", "candidate"])
+@pytest.mark.parametrize("labels", [
+    ["  "], ["po-notice", ""], [{"goal_name": "po-notice"}], "po-notice", None,
+])
+def test_reported_rule_proof_ids_require_complete_nonblank_labels(side, labels):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    (reference if side == "reference" else candidate)["rules"][0]["proof_obligation_ids"] = labels
+    measured = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    offered = semantic_equivalence_from_metrics(
+        {"reference_ir": reference, "candidate_ir": candidate, **_all_semantic_scores()},
+        family="deontic",
+    )
+    for result in (measured, offered):
+        assert not result.complete
+        assert PROOF_OBLIGATION_DELTA_SCORE in result.missing_metrics
+        assert PROOF_OBLIGATION_DELTA_SCORE not in result.scores
+        assert PROOF_OBLIGATION_DELTA not in result.raw_deltas
+        assert result.detail["proof_obligation_counts"][side] is None
+        assert result.detail["reported_rule_proof_bindings"]["matched"] is None
+
+
+def test_reported_empty_rule_proof_inventories_remain_measured():
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    for payload in (reference, candidate):
+        payload["rules"][0]["proof_obligation_ids"] = []
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] == 1.0
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 0.0
+
+
 @pytest.mark.parametrize("mutation", ["reorder", "exchange", "multiplicity", "identifier-case"])
 def test_reported_proof_obligation_score_binds_labels_to_rules(mutation):
     from copy import deepcopy

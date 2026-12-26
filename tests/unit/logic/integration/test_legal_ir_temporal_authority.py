@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from ipfs_datasets_py.logic.integration.reasoning import (
@@ -259,6 +261,7 @@ def test_applicability_requires_a_resolved_lifecycle(dates, diagnostic, field):
     )
     graph = builder.to_temporal_authority_graph()
     graph_check = validate_legal_ir_temporal_authority_graph(graph)
+    assert not graph.law_versions[0].temporal_window.contains(date(2024, 6, 15))
     expected_path = "law_versions.law:notice.temporal_window" + ("." + field if field else "")
     result = query_legal_ir_temporal_applicability(
         graph, LegalIRTemporalQueryContext(query_date="2024-06-15", jurisdiction="US-OR"),
@@ -293,6 +296,153 @@ def test_query_cannot_use_a_date_followed_by_unparsed_qualifications():
     assert [issue.diagnostic_type for issue in result.diagnostics] == [
         LegalIRTemporalDiagnosticType.TEMPORAL_QUERY_DATE_MISSING,
     ]
+
+
+def _fictional_temporal_graph(**window) -> LegalIRTemporalAuthorityGraph:
+    builder = LegalIRTemporalAuthorityGraphBuilder()
+    builder.add_authority("fictional", jurisdiction="US-TEST")
+    builder.add_law_version(
+        "Fictional Act 1", law_version_id="law:fictional", authority_id="fictional",
+        formula_ids=("formula:selected",),
+        **({"effective_date": "2025-01-01"} | window),
+    )
+    return LegalIRTemporalAuthorityGraph.from_dict(builder.to_temporal_authority_graph().to_dict())
+
+
+def test_partial_explicit_law_selection_keeps_known_row_without_proof_authority():
+    result = query_legal_ir_temporal_applicability(_fictional_temporal_graph(), {
+        "query_date": "2025-04-01",
+        "formula_id": "formula:selected",
+        "law_version_ids": ["law:fictional", "law:absent"],
+    })
+    assert result.applicable_law_version_ids == ("law:fictional",)
+    assert not result.proof_safe
+    assert any(item.diagnostic_type is LegalIRTemporalDiagnosticType.TEMPORAL_CONTEXT_MISSING
+               and item.law_version_id == "law:absent" for item in result.diagnostics)
+
+
+@pytest.mark.parametrize("future", [False, True], ids=["unknown-start", "definitely-not-yet-effective"])
+def test_unresolved_higher_authority_does_not_establish_preemption(future):
+    builder = LegalIRTemporalAuthorityGraphBuilder()
+    builder.add_authority("fictional-high", hierarchy_rank=90)
+    builder.add_authority("fictional-low", hierarchy_rank=10)
+    builder.add_law_version("Fictional Act 1", law_version_id="law:higher",
+        authority_id="fictional-high", effective_date="2026-01-01" if future else "",
+        formula_ids=("formula:target",),
+        conflict_key="fictional-shared-scope")
+    builder.add_law_version("Fictional Rule 2", law_version_id="law:lower",
+        authority_id="fictional-low", effective_date="2025-01-01", formula_ids=("formula:target",),
+        conflict_key="fictional-shared-scope")
+    if future:
+        builder.add_repeal("law:higher", effective_date="")
+    graph = builder.to_temporal_authority_graph()
+    result = query_legal_ir_temporal_applicability(
+        graph, {"query_date": "2025-04-01", "formula_id": "formula:target"})
+    assert result.applicable_law_version_ids == ("law:lower",)
+    assert result.proof_safe is future
+    if future:
+        excluded = next(row for row in result.decisions if row.law_version_id == "law:higher")
+        assert excluded.status is LegalIRTemporalApplicabilityStatus.NOT_YET_EFFECTIVE
+    selected = query_legal_ir_temporal_applicability(graph, {
+        "query_date": "2025-04-01", "formula_id": "formula:target", "law_version_ids": ["law:lower"],
+    })
+    assert selected.proof_safe
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("effective_date", ""), ("end_date", "pending"), ("end_date", "2025-04-01"),
+    ("query_date", "2025-04-02"), ("law_version_id", "law:other"),
+])
+def test_saved_temporal_authority_requires_selected_law_and_window(field, value):
+    saved = query_legal_ir_temporal_applicability(_fictional_temporal_graph(), {
+        "query_date": "2025-04-01", "law_version_ids": ["law:fictional"],
+    }).to_dict()
+    assert legal_ir_temporal_authority_allowed_for_use(saved)
+    saved["decisions"][0][field] = value
+    assert not legal_ir_temporal_authority_allowed_for_use(saved)
+
+
+@pytest.mark.parametrize("field", ["repealed_by", "superseded_by"])
+def test_undated_law_termination_reference_is_unresolved(field):
+    graph = _fictional_temporal_graph(**{field: "change:fictional"})
+    result = query_legal_ir_temporal_applicability(graph, {"query_date": "2025-04-01"})
+    assert not result.proof_safe
+    decision, = result.decisions
+    assert decision.status is LegalIRTemporalApplicabilityStatus.UNRESOLVED_TEMPORAL_WINDOW
+    assert not validate_legal_ir_temporal_authority_graph(graph).valid
+
+
+@pytest.mark.parametrize(("kind", "field"), [
+    (LegalIRTemporalChangeKind.REPEAL, "repeal_date"),
+    (LegalIRTemporalChangeKind.AMENDMENT, "superseded_date"),
+    (LegalIRTemporalChangeKind.SUPERSESSION, "superseded_date"),
+    (LegalIRTemporalChangeKind.SUNSET, "sunset_date"),
+    (LegalIRTemporalChangeKind.EMERGENCY_EXPIRATION, "emergency_expires_on"),
+])
+def test_change_date_must_match_its_own_boundary_even_with_a_valid_other_end(kind, field):
+    builder = LegalIRTemporalAuthorityGraphBuilder()
+    builder.add_authority("fictional")
+    for law in ("law:selected", "law:replacement"):
+        builder.add_law_version("Fictional Act 1", law_version_id=law,
+                                authority_id="fictional", effective_date="2025-01-01")
+    builder.add_change(kind, "law:selected", effective_date="2025-03-01",
+                       replacement_law_version_id="law:replacement", change_id="change:selected")
+    graph = builder.to_temporal_authority_graph()
+    assert validate_legal_ir_temporal_authority_graph(graph).valid
+    context = {"query_date": "2025-02-01", "law_version_ids": ["law:selected"]}
+    assert query_legal_ir_temporal_applicability(graph, context).proof_safe
+    payload = graph.to_dict()
+    selected = next(row for row in payload["law_versions"] if row["law_version_id"] == "law:selected")
+    window = selected["temporal_window"]
+    window["repeal_date" if field == "sunset_date" else "sunset_date"] = "2025-03-01"
+    window[field] = "2025-05-01"
+    result = query_legal_ir_temporal_applicability(payload, context)
+    assert not result.proof_safe and not result.applicable_law_version_ids
+    assert any(item.diagnostic_type is LegalIRTemporalDiagnosticType.CHANGE_WINDOW_MISMATCH
+               and item.change_id == "change:selected" for item in result.diagnostics)
+    assert not validate_legal_ir_temporal_authority_graph(payload).valid
+
+
+@pytest.mark.parametrize("effective_date", ["", "2025-03-01"], ids=["undated", "not_in_window"])
+def test_repeal_event_requires_a_matching_temporal_window(effective_date):
+    builder = LegalIRTemporalAuthorityGraphBuilder()
+    builder.add_authority("fictional", jurisdiction="US-TEST")
+    builder.add_law_version(
+        "Fictional Act 1", law_version_id="law:fictional", authority_id="fictional",
+        effective_date="2025-01-01")
+    builder.add_repeal("law:fictional", effective_date=effective_date, change_id="change:fictional-repeal")
+    payload = builder.to_temporal_authority_graph().to_dict()
+    payload["law_versions"][0]["temporal_window"]["repeal_date"] = ""
+    graph = LegalIRTemporalAuthorityGraph.from_dict(payload)
+
+    result = query_legal_ir_temporal_applicability(
+        graph, {"query_date": "2025-04-01", "law_version_ids": ["law:fictional"]})
+    assert result.applicable_law_version_ids == ()
+    assert not result.proof_safe
+    assert any(item.change_id == "change:fictional-repeal" for item in result.diagnostics)
+    assert not validate_legal_ir_temporal_authority_graph(graph).valid
+
+
+def test_recorded_expiration_ends_preemption_without_an_emergency_flag():
+    builder = LegalIRTemporalAuthorityGraphBuilder()
+    builder.add_authority("fictional-high", hierarchy_rank=90)
+    builder.add_authority("fictional-low", hierarchy_rank=10)
+    for authority, version in (("fictional-high", "law:higher"), ("fictional-low", "law:lower")):
+        builder.add_law_version("Fictional Act 1", law_version_id=version, authority_id=authority,
+            effective_date="2025-01-01", conflict_key="fictional-shared-scope")
+    builder.add_change(LegalIRTemporalChangeKind.EMERGENCY_EXPIRATION,
+                       "law:higher", effective_date="2025-03-01")
+    graph = builder.to_temporal_authority_graph()
+    assert not graph.law_version_by_id["law:higher"].emergency
+    assert validate_legal_ir_temporal_authority_graph(graph).valid
+
+    before = query_legal_ir_temporal_applicability(graph, {"query_date": "2025-02-28"})
+    after = query_legal_ir_temporal_applicability(graph, {"query_date": "2025-03-01"})
+    assert before.proof_safe and before.applicable_law_version_ids == ("law:higher",)
+    assert after.applicable_law_version_ids == ("law:lower",)
+    assert after.proof_safe
+    expired = next(decision for decision in after.decisions if decision.law_version_id == "law:higher")
+    assert expired.status is LegalIRTemporalApplicabilityStatus.EMERGENCY_EXPIRED
 
 
 def test_authority_hierarchy_preempts_lower_rank_for_same_conflict_key() -> None:

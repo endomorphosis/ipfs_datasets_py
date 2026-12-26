@@ -1,5 +1,21 @@
 # Architecture and owner map
 
+## Selecting dated rules and reporting proof labels
+
+A temporal query that explicitly lists law versions needs a decision
+for each requested version. It can display a known row while an unknown
+one keeps proof use unresolved. A termination event must agree with its
+own window field. A different valid end date cannot supply a missing
+repeal, sunset, supersession or emergency expiration date. An unresolved
+higher-priority rule cannot establish preemption.
+
+An empty reported proof inventory has a measurable size. A malformed
+identifier makes the proof delta and its score unavailable, even if the
+row supplies a score. Keep rule attachment checks separate from flat
+identifier comparisons. Native exit success also requires an integer
+zero. Check the configured command, resource limits and cleanup
+observations before using a process result as proof evidence.
+
 ## Source groups in feedback trials
 
 For a new `run_proof_feedback_ablation` comparison, use independent TRAIN and

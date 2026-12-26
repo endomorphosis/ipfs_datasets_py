@@ -520,8 +520,10 @@ class ToolRunResult:
 
     @property
     def ok(self) -> bool:
+        """Recognize a successful process exit only from an integer status."""
         return (
-            self.returncode == 0
+            type(self.returncode) is int
+            and self.returncode == 0
             and not self.timed_out
             and not self.cancelled
             and not self.unavailable

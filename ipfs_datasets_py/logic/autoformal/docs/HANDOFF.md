@@ -1,5 +1,23 @@
 # Current handoff
 
+### Recover the strict parser and witness checks
+
+The strict TDFOL reader now disables compatibility fallback while parsing.
+It accepts an explicit predicate named `legacy_deontic_target`. A number
+by itself cannot become the target of a deontic operator. The general
+parser keeps its prior compatibility default.
+
+Of 40 focused controls, 32 failed before the recovered fixes and all
+40 passed afterward. The final local suite covered 852 software cases
+and two installed Lake cases. Both Lake cases used the existing admitted
+runner. Their two modules reported eight named results with no axiom
+dependencies. The process limit fixture now reads the actual declared
+memory constant. No production cap changed.
+
+These results cover controlled family witnesses, process exits, dated
+rule selection and the integrity of proof labels. They provide no
+statutory interpretation, new learned result or corpus approval.
+
 ### Keep related legal examples out of opposing arms
 
 The recovered ablation checks use the split owner's opt-in

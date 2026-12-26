@@ -426,9 +426,11 @@ def evaluate_legal_ir_semantic_equivalence(
     counterexamples_right = _counterexample_signature(
         candidate, unsupported_right, require_collection=compare_scenarios,
     )
+    invalid_label = re.compile(r"/rules/\d+/proof_obligation_ids(?:/|:)")
+    left_measurable = not any(map(invalid_label.match, unsupported_left))
+    right_measurable = not any(map(invalid_label.match, unsupported_right))
     proof_left = _proof_obligation_signature(reference)
     proof_right = _proof_obligation_signature(candidate)
-    proof_delta = float(len(proof_left ^ proof_right))
     bindings_left = _rule_proof_bindings(reference)
     bindings_right = _rule_proof_bindings(candidate)
     reference_binding_count = sum(
@@ -456,9 +458,14 @@ def evaluate_legal_ir_semantic_equivalence(
             obligations_left,
             obligations_right,
         ),
-        PROOF_OBLIGATION_DELTA_SCORE: min(_proof_delta_score(proof_left, proof_right), binding_score),
     }
     missing: set[str] = set()
+    raw_deltas: dict[str, float] = {}
+    if left_measurable and right_measurable:
+        raw_deltas[PROOF_OBLIGATION_DELTA] = float(len(proof_left ^ proof_right))
+        scores[PROOF_OBLIGATION_DELTA_SCORE] = min(_proof_delta_score(proof_left, proof_right), binding_score)
+    else:
+        missing.add(PROOF_OBLIGATION_DELTA_SCORE)
     graph_status = "unsupported_graph"
     graph_score = None
     graph_left = graph_right = None
@@ -507,7 +514,7 @@ def evaluate_legal_ir_semantic_equivalence(
     return SemanticEquivalenceFamilyResult(
         family=family_name,
         scores=scores,
-        raw_deltas={PROOF_OBLIGATION_DELTA: proof_delta},
+        raw_deltas=raw_deltas,
         missing_metrics=tuple(metric for metric in SEMANTIC_EQUIVALENCE_METRICS if metric in missing),
         evidence_sources=("computed_ir_pair",),
         detail={
@@ -542,14 +549,14 @@ def evaluate_legal_ir_semantic_equivalence(
                 "reference": len(obligations_left),
             },
             "proof_obligation_counts": {
-                "candidate": len(proof_right),
-                "reference": len(proof_left),
-                "symmetric_difference": int(proof_delta),
+                "candidate": len(proof_right) if right_measurable else None,
+                "reference": len(proof_left) if left_measurable else None,
+                "symmetric_difference": int(raw_deltas[PROOF_OBLIGATION_DELTA]) if raw_deltas else None,
             },
             "reported_rule_proof_bindings": {
-                "candidate": candidate_binding_count,
-                "reference": reference_binding_count,
-                "matched": matched_bindings,
+                "candidate": candidate_binding_count if right_measurable else None,
+                "reference": reference_binding_count if left_measurable else None,
+                "matched": matched_bindings if left_measurable and right_measurable else None,
             },
             "temporal_window_signature_sizes": {
                 "candidate": len(temporal_right),
@@ -593,11 +600,14 @@ def semantic_equivalence_from_metrics(
             return computed
         merged = dict(explicit)
         merged.update(computed.scores)
-        for metric in (COUNTEREXAMPLE_EQUIVALENCE, TEMPORAL_WINDOW_AGREEMENT, GRAPH_ISOMORPHISM):
+        for metric in (COUNTEREXAMPLE_EQUIVALENCE, TEMPORAL_WINDOW_AGREEMENT, GRAPH_ISOMORPHISM,
+                       PROOF_OBLIGATION_DELTA_SCORE):
             if metric in computed.missing_metrics:
                 merged.pop(metric, None)
         raw_deltas = _explicit_proof_deltas(source)
         raw_deltas.update(computed.raw_deltas)
+        if PROOF_OBLIGATION_DELTA_SCORE in computed.missing_metrics:
+            raw_deltas.pop(PROOF_OBLIGATION_DELTA, None)
         return SemanticEquivalenceFamilyResult(
             family=computed.family,
             scores=merged,
@@ -1005,7 +1015,7 @@ def _legacy_raw_ir_unsupported_paths(value: Any) -> tuple[str, ...]:
         "round_trip": dict.fromkeys(_LEGACY_ROUND_TRIP_TEXT_KEYS, "text"),
     }
     sequence_items = {"rules": "rule", "nodes": "node", "edges": "edge",
-                      "triples": "triple", "counterexamples": "counterexample", "texts": "text"}
+                      "triples": "triple", "counterexamples": "counterexample", "texts": "proof_id"}
     unsupported: set[str] = set()
 
     def mark(path: str, reason: str) -> None:
@@ -1017,9 +1027,11 @@ def _legacy_raw_ir_unsupported_paths(value: Any) -> tuple[str, ...]:
         )
 
     def visit(item: Any, context: str, path: str) -> None:
-        if context in {"text", "temporal_date", "temporal_duration"}:
+        if context in {"text", "proof_id", "temporal_date", "temporal_duration"}:
             if type(item) is not str:
                 mark(path, "scalar_text_required")
+            elif context == "proof_id" and not item.strip():
+                mark(path, "nonempty_proof_id_required")
             elif context == "temporal_date" and not _is_reported_temporal_date(item):
                 mark(path, "unmeasured_temporal_date")
             elif context == "temporal_duration" and not _duration_like(item):

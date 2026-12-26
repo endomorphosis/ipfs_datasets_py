@@ -539,6 +539,19 @@ def test_file_size_rlimit_is_default_and_requires_explicit_opt_out(
     assert any(kind == resource.RLIMIT_CORE for kind, _limits in observed)
 
 
+@pytest.mark.parametrize(("status", "accepted"), [
+    (False, False), (0.0, False), (None, False), (1, False), (0, True),
+])
+def test_success_requires_integer_zero_exit(tmp_path: Path, status, accepted: bool) -> None:
+    def fake(invocation: ProcessInvocation, cancellation=None) -> RawProcessResult:
+        return RawProcessResult(returncode=status)
+
+    result = _runner(tmp_path, fake).run(("fake-native",), runtime=ToolRuntime.NATIVE)
+    assert result.ok is accepted
+    assert type(result.to_dict()["returncode"]) is type(status)
+    assert result.returncode == status
+
+
 def test_callable_fake_and_sequence_convenience_are_supported(tmp_path: Path) -> None:
     calls = []
 

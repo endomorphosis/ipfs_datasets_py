@@ -7033,7 +7033,8 @@ def test_physical_native_workspace_and_file_caps_keep_exact_declared_compiler_ar
             assert call is expression or isinstance(call.func, ast.Name) and call.func.id == "len"
         namespace = {"__builtins__": {}, "process": process, "len": len,
             "MAX_CAPTURE_BYTES": native.MAX_CAPTURE_BYTES, "MAX_PROJECT_BYTES": native.MAX_PROJECT_BYTES,
-            "MAX_RECORD_BYTES": native.MAX_RECORD_BYTES, **bindings}
+            "MAX_RECORD_BYTES": native.MAX_RECORD_BYTES,
+            "_ORIGINAL_NATIVE_MEMORY_BYTES": native._ORIGINAL_NATIVE_MEMORY_BYTES, **bindings}
         return eval(compile(ast.Expression(expression), "<actual-native-limit-constructor-only>", "eval"), namespace)
 
     selected = production_limits(native._build_validated_native,
@@ -7041,6 +7042,7 @@ def test_physical_native_workspace_and_file_caps_keep_exact_declared_compiler_ar
     legacy = production_limits(native._build_validated_native,
         {"physical_realization": False, "timeout_seconds": 60, "output_paths": ("diagnostic-only",)})
     expected = [prlimit_path, "--core=0:0", "--fsize=134217728:134217728", "--cpu=60:60", "--", *argv]
+    assert selected.resident_memory_bytes == legacy.resident_memory_bytes == 2 * 1024**3
     assert selected.max_file_bytes == 128 * 1024**2
     assert selected.max_workspace_bytes == 256 * 1024**2
     assert legacy.max_file_bytes is None and legacy.max_workspace_bytes == 128 * 1024**2

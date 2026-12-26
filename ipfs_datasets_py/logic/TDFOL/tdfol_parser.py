@@ -383,10 +383,11 @@ class TDFOLParser:
     )
     _KNOWN_SORT_NAMES = frozenset(Sort.__members__)
 
-    def __init__(self, tokens: List[Token]):
+    def __init__(self, tokens: List[Token], *, allow_legacy_deontic_targets: bool = True):
         self.tokens = tokens
         self.position = 0
         self._last_quantifier_colon_separator = False
+        self._allow_legacy_deontic_targets = allow_legacy_deontic_targets
         self._bound_term_names: frozenset[str] = frozenset()
 
     def current_token(self) -> Token:
@@ -611,6 +612,8 @@ class TDFOLParser:
             self.expect(TokenType.RPAREN)
             return DeonticFormula(operator, formula)
         except ValueError:
+            if not self._allow_legacy_deontic_targets:
+                raise
             # Compat path for legacy proof-obligation forms such as:
             # O(frm:abc) and O(frm:abc,t).
             self.position = formula_start

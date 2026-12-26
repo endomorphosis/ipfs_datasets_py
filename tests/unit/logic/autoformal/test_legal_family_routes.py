@@ -3,13 +3,13 @@ from copy import deepcopy
 import hashlib
 import os
 from pathlib import Path
-import subprocess
 
 import pytest
 
 from ipfs_datasets_py.logic.autoformal import legal_family_routes as routes
 from ipfs_datasets_py.logic.autoformal import family_qualification as qualification
 from ipfs_datasets_py.logic.CEC.native.dcec_integration import parse_dcec_string, DCECParsingError
+from ipfs_datasets_py.logic.TDFOL.tdfol_parser import parse_tdfol
 from ipfs_datasets_py.logic.intent_ir.formalize.modal_projections import _ast
 from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as emitter
 
@@ -101,6 +101,27 @@ FIXTURES = [
 
 def expected_ast(family, text):
     return _ast(parse_dcec_string(text) if family == "dcec" else qualification._strict_tdfol(text)[0])
+
+
+def test_strict_deontic_replay_accepts_explicit_legacy_target_name():
+    formula = "∀x.O(legacy_deontic_target(x))"
+    result = routes.prepare_native_fragment(
+        family="tdfol", formula=formula, expected_ast=_ast(parse_tdfol(formula)),
+    )
+    assert result["exact_native_ast_roundtrip"]
+
+
+@pytest.mark.parametrize("formula", ["O(42)", "P(O(42))", "O(frm:1,t)"])
+def test_strict_deontic_replay_refuses_actual_legacy_fallback(formula):
+    legacy_ast = parse_tdfol(formula)
+    assert _ast(parse_tdfol(legacy_ast.to_string())) == _ast(legacy_ast)
+    with pytest.raises(ValueError):
+        qualification._strict_tdfol(formula)
+
+
+def test_strict_deontic_replay_keeps_numeric_terms_in_real_predicates():
+    formula = "O(retain(42))"
+    assert expected_ast("tdfol", formula) == _ast(parse_tdfol(formula))
 
 
 @pytest.mark.parametrize("family,formula", FIXTURES)
@@ -241,6 +262,54 @@ def test_capability_matrix_keeps_legal_translation_and_native_fragments_separate
     assert matrix["all_logic_families_supported"] is False
 
 
+def _build_native_family_witness(tmp_path, executable, module):
+    """Build only the selected fixture inside the existing native runner."""
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake
+    from ipfs_datasets_py.logic.autoformal import legal_native_ast_preservation_native as native
+    from ipfs_datasets_py.logic.backends import process, resource_admission
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    lake = Path(executable).resolve(strict=True)
+    paths = (lake, lake.with_name("lean"))
+    before = tuple(lean._native_executable_snapshot(str(path)) for path in paths)
+    runner = resource_admission.ResourceAdmittedToolRunner(cpu_slots=1, child_process_slots=1)
+    artifact = f".lake/build/lib/lean/{module}.olean"
+    request = process.ToolRunRequest(
+        argv=(str(lake), "build", "legal"),
+        input_files={name: (tmp_path / name).read_bytes() for name in (f"{module}.lean", "lakefile.toml")},
+        output_paths=(artifact,), environment={"LEAN_NUM_THREADS": "1"},
+        owned_process_observation=True,
+        limits=process.ToolRunLimits(
+            timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=2 << 30,
+            max_workspace_bytes=128 << 20, max_output_files=1,
+            max_input_bytes=4 << 20, max_output_bytes=8 << 20,
+        ),
+    )
+    result = runner.run(request)
+    (tmp_path / "lean-build.log").write_text(result.stdout + result.stderr, encoding="utf-8")
+    assert result.ok and not result.error, (result.error, result.stdout, result.stderr)
+    assert result.command == request.argv and result.termination_reason == "completed"
+    assert result.workspace_cleaned and not result.process_tree_terminated
+    assert not result.workspace_limit_exceeded and not result.output_truncated
+    assert not lean._lean_error_diagnostics(result.stdout, result.stderr)
+    life = result.native_lifecycle
+    assert native._observed_process_scope(life, result.pid, process)
+    assert life.leader_reaped and life.cleanup_confirmed
+    assert not life.remaining_group_members and not life.remaining_tracked_descendants
+    assert tuple(lean._native_executable_snapshot(str(path)) for path in paths) == before
+    assert set(result.output_files) == {artifact} and result.output_files[artifact]
+    (tmp_path / f"{module}.olean").write_bytes(result.output_files[artifact])
+    names = {
+        "NativeFamilies": ("permissionHolds", "obligationFails", "emptyTime", "emptyEvent"),
+        "ExclusiveChoice": ("xorExactlyOne", "xorBothRefuses", "orBothAdmits", "xorOutsideTrigger"),
+    }[module]
+    observed, errors, valid = legal_corpus_lake._empty_axiom_observations(
+        result.stdout, result.stderr, names, source_overrides=dict.fromkeys(names, f"{module}.lean"),
+    )
+    assert valid and not errors and set(observed) == set(names), (errors, result.stdout, result.stderr)
+    return result
+
+
 def test_real_lake_build_legal_covers_all_supported_native_fixtures(tmp_path):
     executable = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
     if not executable: pytest.skip("set explicit installed Lake executable")
@@ -266,23 +335,27 @@ def permitOnly : Interpretation Unit Unit where
   frameScalar := fun _ _ => ()
   member := fun _ _ => False
   subclass := fun _ _ => False
-example : Case2.formula_0 permitOnly 0 := by exact ⟨rfl, trivial⟩
-example : ¬ Case1.formula_0 permitOnly 0 := by
+theorem permissionHolds : Case2.formula_0 permitOnly 0 := by exact ⟨rfl, trivial⟩
+theorem obligationFails : ¬ Case1.formula_0 permitOnly 0 := by
   intro h
   exact (by decide : ¬ (("deontic:O" : String) = "deontic:P")) h.1
 
-example (i : Interpretation (SortedTime.NativeSortedTDFOLEntity Unit Unit Unit Empty) Unit) :
+theorem emptyTime (i : Interpretation (SortedTime.NativeSortedTDFOLEntity Unit Unit Unit Empty) Unit) :
     SortedTime.formula_0 i 0 := fun _ due => nomatch due
-example (i : Interpretation (SortedEvent.NativeSortedTDFOLEntity Unit Unit Empty Unit) Unit) :
+theorem emptyEvent (i : Interpretation (SortedEvent.NativeSortedTDFOLEntity Unit Unit Empty Unit) Unit) :
     ¬ SortedEvent.formula_0 i 0 := by
   intro holds
   obtain ⟨event, _⟩ := holds ()
   exact nomatch event
+
+#print axioms permissionHolds
+#print axioms obligationFails
+#print axioms emptyTime
+#print axioms emptyEvent
 ''')
     (tmp_path / "NativeFamilies.lean").write_text("\n".join(lines))
     (tmp_path / "lakefile.toml").write_text('name = "native_family_witness"\nversion = "0.1.0"\n[[lean_lib]]\nname = "legal"\nroots = ["NativeFamilies"]\n')
-    result = subprocess.run([str(Path(executable).resolve()), "build", "legal"], cwd=tmp_path,
-                            text=True, capture_output=True, timeout=60)
+    result = _build_native_family_witness(tmp_path, executable, "NativeFamilies")
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -345,9 +418,7 @@ theorem xorOutsideTrigger : ExclusiveNotice.formula_0 (noticeAt true) 1 := by
     (tmp_path / "lakefile.toml").write_text(
         'name = "native_exclusive_choice"\nversion = "0.1.0"\n'
         '[[lean_lib]]\nname = "legal"\nroots = ["ExclusiveChoice"]\n', encoding="utf-8")
-    result = subprocess.run([str(Path(executable).resolve()), "build", "legal"], cwd=tmp_path,
-                            text=True, capture_output=True, timeout=60)
-    (tmp_path / "lean-build.log").write_text(result.stdout + result.stderr, encoding="utf-8")
+    result = _build_native_family_witness(tmp_path, executable, "ExclusiveChoice")
     assert result.returncode == 0, result.stdout + result.stderr
     for theorem in ("xorExactlyOne", "xorBothRefuses", "orBothAdmits", "xorOutsideTrigger"):
         assert f"'{theorem}' does not depend on any axioms" in result.stdout

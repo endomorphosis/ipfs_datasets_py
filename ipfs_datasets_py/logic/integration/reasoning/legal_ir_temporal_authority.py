@@ -41,6 +41,15 @@ class LegalIRTemporalChangeKind(str, Enum):
     EMERGENCY_EXPIRATION = "emergency_expiration"
 
 
+_TERMINATION_FIELDS: Final = {
+    LegalIRTemporalChangeKind.REPEAL: "repeal_date",
+    LegalIRTemporalChangeKind.AMENDMENT: "superseded_date",
+    LegalIRTemporalChangeKind.SUPERSESSION: "superseded_date",
+    LegalIRTemporalChangeKind.SUNSET: "sunset_date",
+    LegalIRTemporalChangeKind.EMERGENCY_EXPIRATION: "emergency_expires_on",
+}
+
+
 class LegalIRTemporalApplicabilityStatus(str, Enum):
     """Applicability decision for one law version in one query context."""
 
@@ -68,6 +77,7 @@ class LegalIRTemporalDiagnosticType(str, Enum):
     WINDOW_END_BEFORE_START = "window_end_before_start"
     CHANGE_TARGET_MISSING = "change_target_missing"
     CHANGE_REPLACEMENT_MISSING = "change_replacement_missing"
+    CHANGE_WINDOW_MISMATCH = "change_window_mismatch"
     REPEALED_LAW_USED = "repealed_law_used"
     SUPERSEDED_LAW_USED = "superseded_law_used"
     EXPIRED_LAW_USED = "expired_law_used"
@@ -159,12 +169,14 @@ class LegalIRTemporalWindow:
 
     def contains(self, query_date: date) -> bool:
         start = _parse_date(self.effective_date)
-        if start is not None and query_date < start:
+        if start is None or query_date < start:
+            return False
+        # end_date selects the first parseable boundary. An additional
+        # unparseable boundary could end the window even earlier.
+        if any(value and _parse_date(value) is None for value in self.to_dict().values()):
             return False
         end = _parse_date(self.end_date)
-        if end is not None and query_date >= end:
-            return False
-        return True
+        return end is None or query_date < end
 
     def to_dict(self) -> dict[str, str]:
         return {
@@ -552,11 +564,32 @@ class LegalIRTemporalApplicability:
 
     @property
     def proof_safe(self) -> bool:
-        applicable = tuple(decision for decision in self.decisions if decision.applicable)
-        return bool(applicable) and not any(
+        query_date = _parse_date(self.query_context.query_date)
+        if query_date is None or any(
             diagnostic.severity == "error"
+            and diagnostic.diagnostic_type is LegalIRTemporalDiagnosticType.TEMPORAL_CONTEXT_MISSING
+            for diagnostic in self.diagnostics
+        ):
+            return False
+        selected = set(self.query_context.law_version_ids)
+        if selected and selected != {decision.law_version_id for decision in self.decisions}:
+            return False
+        if any(
+            decision.status in {
+                LegalIRTemporalApplicabilityStatus.UNRESOLVED_AUTHORITY,
+                LegalIRTemporalApplicabilityStatus.UNRESOLVED_TEMPORAL_WINDOW,
+            }
+            for decision in self.decisions
+        ):
+            return False
+        applicable = tuple(decision for decision in self.decisions if decision.applicable)
+        return bool(applicable) and all(
+            _parse_date(decision.query_date) == query_date
+            and LegalIRTemporalWindow(
+                effective_date=decision.effective_date, sunset_date=decision.end_date
+            ).contains(query_date)
+            and not any(item.severity == "error" for item in decision.diagnostics)
             for decision in applicable
-            for diagnostic in decision.diagnostics
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -987,7 +1020,34 @@ def query_legal_ir_temporal_applicability(
         return LegalIRTemporalApplicability(context, (), tuple(diagnostics))
 
     candidates = tuple(_candidate_law_versions(graph, context))
-    decisions = [_decision_for_law(graph, law, context, query_date) for law in candidates]
+    if context.law_version_ids:
+        unknown_ids = set(context.law_version_ids) - {law.law_version_id for law in candidates}
+        for law_id in sorted(unknown_ids):
+            diagnostics.append(
+                _diagnostic(
+                    LegalIRTemporalDiagnosticType.TEMPORAL_CONTEXT_MISSING,
+                    "Requested law version does not match the temporal query selectors.",
+                    law_version_id=law_id,
+                    formula_id=context.formula_id,
+                    field_path="query_context.law_version_ids",
+                )
+            )
+    if not candidates and not diagnostics:
+        diagnostics.append(
+            _diagnostic(
+                LegalIRTemporalDiagnosticType.TEMPORAL_CONTEXT_MISSING,
+                "No law version matches the temporal query selectors.",
+                formula_id=context.formula_id,
+            )
+        )
+    terminating_changes: dict[str, list[LegalIRTemporalChange]] = {}
+    for change in graph.changes:
+        if change.change_kind in _TERMINATION_FIELDS:
+            terminating_changes.setdefault(change.target_law_version_id, []).append(change)
+    decisions = [
+        _decision_for_law(graph, law, context, query_date, terminating_changes.get(law.law_version_id, ()))
+        for law in candidates
+    ]
     decisions = _apply_authority_preemption(graph, decisions)
     diagnostics.extend(issue for decision in decisions for issue in decision.diagnostics)
     return LegalIRTemporalApplicability(
@@ -1035,6 +1095,7 @@ def validate_legal_ir_temporal_authority_graph(
                 )
             )
         diagnostics.extend(_law_window_diagnostics(law))
+        diagnostics.extend(_termination_diagnostics(law))
 
     for change in graph.changes:
         if change.target_law_version_id not in laws:
@@ -1065,7 +1126,11 @@ def validate_legal_ir_temporal_authority_graph(
                     field_path=f"changes.{change.change_id}.replacement_law_version_id",
                 )
             )
-        if change.effective_date and _parse_date(change.effective_date) is None:
+        if change.target_law_version_id in laws and change.change_kind in _TERMINATION_FIELDS:
+            issue = _termination_diagnostic(laws[change.target_law_version_id], change)
+            if issue is not None:
+                diagnostics.append(issue)
+        elif change.effective_date and _parse_date(change.effective_date) is None:
             diagnostics.append(
                 _diagnostic(
                     LegalIRTemporalDiagnosticType.INVALID_DATE,
@@ -1477,11 +1542,57 @@ def _law_window_diagnostics(law: LegalIRLawVersion) -> list[LegalIRTemporalDiagn
     return diagnostics
 
 
+def _termination_diagnostic(
+    law: LegalIRLawVersion, change: LegalIRTemporalChange, *, formula_id: str = "",
+) -> LegalIRTemporalDiagnostic | None:
+    field_name = _TERMINATION_FIELDS[change.change_kind]
+    effective = _parse_date(change.effective_date)
+    if not change.effective_date:
+        code = LegalIRTemporalDiagnosticType.EFFECTIVE_DATE_MISSING
+        message = "Terminating change has no effective date."
+    elif effective is None:
+        code = LegalIRTemporalDiagnosticType.INVALID_DATE
+        message = "Terminating change has an invalid effective date."
+    elif effective != _parse_date(getattr(law.temporal_window, field_name)):
+        code = LegalIRTemporalDiagnosticType.CHANGE_WINDOW_MISMATCH
+        message = "Terminating change does not match the corresponding law version boundary."
+    else:
+        return None
+    return _diagnostic(
+        code, message, law_version_id=law.law_version_id, authority_id=change.authority_id,
+        change_id=change.change_id, formula_id=formula_id, source_node_ids=change.source_node_ids,
+        field_path=f"changes.{change.change_id}.effective_date",
+    )
+
+
+def _termination_diagnostics(
+    law: LegalIRLawVersion, changes: Sequence[LegalIRTemporalChange] = (), *, formula_id: str = "",
+) -> list[LegalIRTemporalDiagnostic]:
+    issues = []
+    for reference, field_name, description in (
+        (law.repealed_by, "repeal_date", "Law version identifies a repeal with no effective date."),
+        (law.superseded_by, "superseded_date", "Law version identifies a supersession with no effective date."),
+    ):
+        if reference and not getattr(law.temporal_window, field_name):
+            issues.append(_diagnostic(
+                LegalIRTemporalDiagnosticType.EFFECTIVE_DATE_MISSING, description,
+                law_version_id=law.law_version_id, authority_id=law.authority_id,
+                formula_id=formula_id, source_node_ids=law.source_node_ids,
+                field_path=f"law_versions.{law.law_version_id}.temporal_window.{field_name}",
+            ))
+    for change in changes:
+        issue = _termination_diagnostic(law, change, formula_id=formula_id)
+        if issue is not None:
+            issues.append(issue)
+    return issues
+
+
 def _decision_for_law(
     graph: LegalIRTemporalAuthorityGraph,
     law: LegalIRLawVersion,
     context: LegalIRTemporalQueryContext,
     query_date: date,
+    terminating_changes: Sequence[LegalIRTemporalChange],
 ) -> LegalIRTemporalDecision:
     authority = graph.authority_by_id.get(law.authority_id)
     diagnostics: list[LegalIRTemporalDiagnostic] = []
@@ -1539,6 +1650,11 @@ def _decision_for_law(
             )
         )
         status = LegalIRTemporalApplicabilityStatus.NOT_YET_EFFECTIVE
+    elif termination_issues := _termination_diagnostics(
+        law, terminating_changes, formula_id=context.formula_id
+    ):
+        diagnostics.extend(termination_issues)
+        status = LegalIRTemporalApplicabilityStatus.UNRESOLVED_TEMPORAL_WINDOW
     elif (
         law.repeal_date
         and _parse_date(law.repeal_date) is not None
@@ -1572,8 +1688,7 @@ def _decision_for_law(
         )
         status = LegalIRTemporalApplicabilityStatus.SUPERSEDED
     elif (
-        law.emergency
-        and law.emergency_expires_on
+        law.emergency_expires_on
         and _parse_date(law.emergency_expires_on) is not None
         and query_date >= _parse_date(law.emergency_expires_on)
     ):  # type: ignore[arg-type]
