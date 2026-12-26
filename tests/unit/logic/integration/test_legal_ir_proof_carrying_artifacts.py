@@ -282,6 +282,35 @@ def test_artifact_packages_all_evidence_and_validates_for_consumers(tmp_path) ->
     assert loaded.to_dict() == payload
 
 
+@pytest.mark.parametrize("consumer", ["validate", "load", "export"])
+@pytest.mark.parametrize("fingerprint", ["matching", "omitted", "mismatched"])
+def test_consumers_check_carried_policy_fingerprint(tmp_path, consumer: str, fingerprint: str) -> None:
+    artifact = _artifact()
+    payload = artifact.to_dict()
+    if fingerprint == "omitted":
+        del payload["verification_policy"]["policy_sha256"]
+    elif fingerprint == "mismatched":
+        # Change the persisted policy pin without resealing the package or its policy.
+        payload["verification_policy"]["policy_sha256"] = "0" * 64
+
+    def read_policy():
+        if consumer == "validate":
+            result = validate_legal_ir_proof_carrying_artifact(payload)
+            assert result.valid
+            return result.policy.to_dict()
+        if consumer == "load":
+            path = tmp_path / "proof-carrying.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            return load_legal_ir_proof_carrying_artifact(path, validate=True).verification_policy.to_dict()
+        return export_legal_ir_interchange(json.dumps(payload), "proof").payload["verification_policy"]
+
+    if fingerprint == "mismatched":
+        with pytest.raises(LegalIRProofArtifactError, match="Verification policy SHA256 differs from its payload"):
+            read_policy()
+    else:
+        assert read_policy() == artifact.verification_policy.to_dict()
+
+
 def test_consumer_rejects_stale_payload_and_manifest_expectations() -> None:
     payload = _artifact().to_dict()
     payload["legal_ir_outputs"]["deontic"]["rule_ids"].append("rule-added-after-proof")
@@ -313,6 +342,45 @@ def test_consumer_rejects_missing_receipts_translations_and_stale_bindings() -> 
     assert "native_reconstruction_missing" in codes
     assert "native_reconstruction_not_verified" in codes
     assert "stale_evidence_binding" in codes
+
+
+@pytest.mark.parametrize("consumer", ["validate", "typed-export", "serialized-export"])
+@pytest.mark.parametrize(
+    ("variant", "valid"),
+    [
+        ("exact-singleton", True),
+        ("exact-repeat", True),
+        ("stale-first", False),
+        ("stale-last", False),
+    ],
+)
+def test_consumer_compares_each_carried_evidence_binding(
+    consumer: str, variant: str, valid: bool
+) -> None:
+    original = _artifact()
+    exact, = original.evidence_bindings
+    assert exact.trusted is True
+    stale = replace(exact, trusted=False)
+    carried = {
+        "exact-singleton": (exact,),
+        "exact-repeat": (exact, exact),
+        "stale-first": (stale, exact),
+        "stale-last": (exact, stale),
+    }[variant]
+    artifact = replace(original, evidence_bindings=carried, package_sha256="")
+
+    if consumer == "validate":
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    else:
+        supplied = artifact if consumer == "typed-export" else artifact.canonical_json()
+        result = export_legal_ir_interchange(supplied, "proof").payload["evidence"]["validation"]
+
+    assert result["valid"] is valid
+    codes = {diagnostic["code"] for diagnostic in result["diagnostics"]}
+    if valid:
+        assert "stale_evidence_binding" not in codes
+    else:
+        assert "stale_evidence_binding" in codes
 
 
 def test_consumer_rejects_incompatible_and_failed_proof_evidence() -> None:
@@ -532,6 +600,51 @@ def test_strict_native_policy_requires_one_complete_receipt(order: str) -> None:
 
     corroborated = _artifact_with_receipts(*receipts, _receipt())
     assert validate_legal_ir_proof_carrying_artifact(corroborated.to_dict()).valid
+
+
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize(
+    ("variant", "expected_diagnostic"),
+    [
+        ("identical-repeat", None),
+        ("conflict-first", "conflicting_reconstruction_receipt_id"),
+        ("conflict-last", "conflicting_reconstruction_receipt_id"),
+        ("split-distinct", "trusted_native_receipt_missing"),
+        ("corroborated-distinct", None),
+    ],
+)
+def test_reconstruction_receipt_id_identifies_one_record(
+    consumer: str, variant: str, expected_diagnostic: str | None
+) -> None:
+    trusted = _receipt()
+    untrusted = dict(
+        trusted,
+        trusted=False,
+        trust_status="untrusted",
+        trust_reason="upstream_trust_revoked",
+    )
+    split = _split_native_receipts()
+    receipts = {
+        "identical-repeat": (trusted, dict(reversed(tuple(trusted.items())))),
+        "conflict-first": (untrusted, trusted),
+        "conflict-last": (trusted, untrusted),
+        "split-distinct": split,
+        "corroborated-distinct": (*split, trusted),
+    }[variant]
+    artifact = _artifact_with_receipts(*receipts)
+
+    if consumer == "validate":
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    else:
+        exported = export_legal_ir_interchange(artifact.canonical_json(), "proof")
+        result = exported.payload["evidence"]["validation"]
+
+    assert result["valid"] is (expected_diagnostic is None)
+    codes = {item["code"] for item in result["diagnostics"]}
+    if expected_diagnostic:
+        assert expected_diagnostic in codes
+    if not variant.startswith("conflict-"):
+        assert "conflicting_reconstruction_receipt_id" not in codes
 
 
 @pytest.mark.parametrize("input_kind", ["typed", "mapping", "serialized"])
