@@ -125,18 +125,33 @@ def project_span_families(text: str, span_id: str = "span") -> dict[str, Any]:
     """
 
     from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+    from ipfs_datasets_py.logic.autoformal.span_agreement import compilation_gap_reason
     from ipfs_datasets_py.logic.bridge.cec_dcec import _dcec_records
     from ipfs_datasets_py.logic.bridge.fol_tdfol import _tdfol_formula_records
 
     session = AutoformalSession()
     outcome = compile_span(session, text, span_id or "span")
+    # A source ID can itself contain "-partial". Only the compiler knows
+    # which component was retried with partial projection enabled.
+    partial_ids = {
+        attempt["span_id"]
+        for component in outcome.get("components", ())
+        for attempt in component.get("attempts", ())
+        if attempt.get("allow_partial") is True
+    }
     rules = [
         dict(row.rule)
         for row in session.rows
-        if getattr(row, "status", "") in {"compiled", "roundtrip_ok"}
-        and isinstance(getattr(row, "rule", None), dict)
-        and "-partial" not in str(getattr(row, "document_id", ""))
+        if row.status in {"compiled", "roundtrip_ok"}
+        and isinstance(row.rule, dict) and row.document_id not in partial_ids
     ]
+    complete = (
+        outcome.get("compilation_complete") is True and not compilation_gap_reason(outcome)
+        and not partial_ids and bool(rules) and len(rules) == len(session.rows)
+        and rules == outcome.get("rules")
+    )
+    # compile_span's legacy roundtrip flag can describe just one clause.
+    checked = complete and all(row.status == "roundtrip_ok" for row in session.rows)
     rule = dict(rules[0]) if rules else {"action": "", "actor": "", "modality": "", "object": ""}
     selected = select_families(text, rule)
     actor, action, slots = _filled(rule, span_id)
@@ -193,6 +208,8 @@ def project_span_families(text: str, span_id: str = "span") -> dict[str, Any]:
         "admitted": False,
         "available_families": list(FAMILY_NAMES),
         "compiler_status": str(outcome.get("compiler_status") or ""),
+        "compilation_complete": complete,
+        "roundtrip_complete": checked,
         "decompiled": str(outcome.get("decompiled") or ""),
         "errors": errors,
         "families": families,
@@ -261,7 +278,9 @@ def disagreement_reason(
 
     if str(projection.get("compiler_status") or "") not in {"compiled", "roundtrip_ok"}:
         return "compiler_abstain"
-    if projection.get("missing_families"):
+    if projection.get("compilation_complete") is False or projection.get("roundtrip_complete") is False:
+        return "strict_roundtrip_failed"
+    if projection.get("missing_families") or projection.get("errors"):
         return "capture_not_in_decompilation"
     report = dict(autoencoder or {})
     if report.get("ok") is False and int(report.get("legal_ir_target_count") or 0) <= 0:
@@ -351,6 +370,39 @@ def demote_failed_lake(spans: Sequence[Mapping[str, Any]], lake: Mapping[str, An
     return fresh
 
 
+def replication_gap(source: Mapping[str, Any], replica: Mapping[str, Any] | None) -> str:
+    """Compare two live projections. An empty gap means ordered rule identity.
+
+    The family display is a routing hint. A complete cycle and all emitted
+    rule fields, including qualifiers and temporal records, must also match.
+    This measures compiler output, without establishing legal equivalence.
+    """
+    from .supervisor_queue import canonical_bytes
+
+    if replica is None:
+        return "missing_replica"
+    for side, projection in (("source", source), ("replica", replica)):
+        rules = projection.get("rules")
+        if (projection.get("compilation_complete") is not True
+                or projection.get("roundtrip_complete") is not True
+                or not isinstance(rules, list) or not rules):
+            return side + "_incomplete"
+        if (projection.get("errors") or projection.get("missing_families")
+                or projection["stitch"]["open_slots"]
+                or any(open_slots(rule.get("actor"), rule.get("action")) for rule in rules)):
+            return side + "_fragment"
+    if source["selected_families"] != replica["selected_families"]:
+        return "different_families"
+    # Use the existing strict wire format to distinguish booleans from numbers
+    # and retain the order and multiplicity of all rules.
+    try:
+        if canonical_bytes(source["rules"]) != canonical_bytes(replica["rules"]):
+            return "different_rules"
+    except (TypeError, ValueError, RecursionError):
+        return "invalid_rules"
+    return ""
+
+
 def census_autoencoder_span(
     text: str,
     span_id: str,
@@ -370,11 +422,8 @@ def census_autoencoder_span(
     source = project_span_families(text, span_id)
     replica_text = str(autoencoder_output or "").strip()
     replica = project_span_families(replica_text, span_id + ":replica") if replica_text else None
-    replicated = (
-        replica is not None
-        and replica["selected_families"] == source["selected_families"]
-        and replica["stitch"]["open_slots"] == source["stitch"]["open_slots"]
-    )
+    gap = replication_gap(source, replica)
+    replicated = not gap
     threshold = threshold_at_round(round_index)
     misses = metric_misses(scores, threshold)
     if not replica_text or (misses and replicated):
@@ -393,6 +442,9 @@ def census_autoencoder_span(
             for key in ("cosine_similarity", "cross_entropy_loss", "reconstruction_loss")
         },
         "replicated": replicated,
+        "replication_gap": gap,
+        "source_rule_count": len(source["rules"]),
+        "replica_rule_count": len(replica["rules"]) if replica is not None else None,
         "selected_families": list(source["selected_families"]),
         "stitch": dict(source["stitch"]),
         "threshold": threshold,

@@ -379,14 +379,17 @@ def repair_and_recensus(
     if produced is None:
         receipt["reason"] = "repair_raised"
         return receipt
-    from ipfs_datasets_py.logic.autoformal.family_supervision import project_span_families
+    from .family_supervision import project_span_families, replication_gap
 
-    repaired = project_span_families(produced, str(row.get("source_span_id") or "span") + ":repaired")
-    autoencoded = project_span_families(str(autoencoder_output or ""), str(row.get("source_span_id") or "span") + ":autoencoder")
-    agrees = (
-        repaired["selected_families"] == autoencoded["selected_families"]
-        and repaired["stitch"]["open_slots"] == autoencoded["stitch"]["open_slots"]
-    )
+    # Two outputs can drop the same duty. Check each against the original
+    # independently, without installing the proposal or promoting the result.
+    span_id = str(row.get("source_span_id") or "span")
+    source = project_span_families(str(row.get("text") or ""), span_id)
+    repaired = project_span_families(produced, span_id + ":repaired")
+    autoencoded = project_span_families(str(autoencoder_output or ""), span_id + ":autoencoder")
+    receipt["repair_gap"] = replication_gap(source, repaired)
+    receipt["autoencoder_gap"] = replication_gap(source, autoencoded)
+    agrees = not receipt["repair_gap"] and not receipt["autoencoder_gap"]
     receipt["agrees_with_autoencoder"] = agrees
     receipt["reason"] = "" if agrees else "census_still_disagrees"
     return receipt
