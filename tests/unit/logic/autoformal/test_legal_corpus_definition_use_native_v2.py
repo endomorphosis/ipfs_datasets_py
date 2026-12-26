@@ -968,7 +968,7 @@ def bound_norm_installed_lake():
     archive = os.environ.get("IPFS_DATASETS_BOUND_NORM_NATIVE_ARCHIVE")
     if archive:
         return _bound_norm_installed_tools_from_archive(executable, Path(archive))
-    expected = Path("/home/barberb/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake")
+    expected = Path("<LOCAL_HOME>/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake")
     assert executable.is_absolute() and executable == executable.resolve() == expected
     pins = {
         str(executable): "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
@@ -5952,6 +5952,111 @@ def test_source_bound_physical_modal_native_preflight_preserves_modal_premises(
         with pytest.raises(ValueError, match="exact physical modal application premise scope"):
             native._reviewed_physical_definition_realization_native_manifest(
                 downgraded, shared, source_bound=True, **profiles)
+
+
+@pytest.fixture
+def physical_modal_custody_scheduler(tmp_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.proof_resource_safety import ProofHostResources
+
+    return leases.GlobalResourceScheduler(leases.ResourceSchedulerConfig.for_proof_host(
+        state_path=tmp_path / "physical-modal-scheduler.json",
+        proof_resource_sampler=lambda: ProofHostResources(
+            8, 8192, 8192, pid_task_limit=8192, available_pid_tasks=8192),
+        total_cpu_slots=2,
+        total_memory_mb=4096,
+        total_child_process_slots=3,
+        proof_memory_headroom_mb=64,
+        lane_reservations={},
+        auto_renew_leases=False,
+    ))
+
+
+@pytest.mark.parametrize("with_parent", [True, False], ids=["admitted-child", "legacy-direct"])
+def test_physical_modal_issuer_scopes_toolchain_preflight_to_borrowed_parent(
+        source_bound_physical_modal_native_case, physical_modal_custody_scheduler,
+        tmp_path, monkeypatch, with_parent):
+    operands, options = source_bound_physical_modal_native_case
+    scheduler = physical_modal_custody_scheduler
+    lake = tmp_path / "missing" / "lake"
+    output = tmp_path / "not-built"
+    events = []
+    original_is_file = Path.is_file
+    original_release = scheduler.release
+
+    def observe_missing_lake(path):
+        if path == lake:
+            events.append(("toolchain", scheduler.active_leases(), scheduler.snapshot()["allocated"]))
+        return original_is_file(path)
+
+    def observe_release(lease_id, lease_key=None):
+        released = original_release(lease_id, lease_key)
+        events.append(("released", lease_id, released))
+        return released
+
+    with scheduler.acquire("orchestration", request_id="physical-modal-test-parent",
+                           cpu_slots=1, memory_mb=2048, child_process_slots=3, timeout=0) as parent:
+        before = scheduler.snapshot()["allocated"]
+        kwargs = {"parent_lease": parent} if with_parent else {}
+        with monkeypatch.context() as spy:
+            spy.setattr(Path, "is_file", observe_missing_lake)
+            spy.setattr(scheduler, "release", observe_release)
+            with pytest.raises(ValueError, match="explicit installed native Lake ELF executable required"):
+                native.build_verified_reviewed_physical_definition_realization_native_v2(
+                    *operands, **options, **kwargs, lake_executable=str(lake), output_directory=output)
+
+        assert events[0][0] == "toolchain"
+        active, allocated = events[0][1:]
+        assert active[0]["lease_id"] == parent.lease_id and allocated == before
+        if with_parent:
+            _, child = active
+            assert child["parent_lease_id"] == parent.lease_id
+            assert child["request_id"] == "legal-v7-original-native"
+            assert child["lane"] == "validation"
+            assert child["owner_pid"] == parent.owner_pid == os.getpid()
+            assert child["cpu_slots"] == parent.cpu_slots == 1
+            assert child["memory_mb"] == 2048
+            assert child["child_process_slots"] == parent.child_process_slots == 3
+            assert events[1:] == [("released", child["lease_id"], True)]
+        else:
+            assert len(active) == 1 and len(events) == 1
+        assert not parent.released and not parent.cancelled
+        assert [row["lease_id"] for row in scheduler.active_leases()] == [parent.lease_id]
+        assert not output.exists()
+    assert scheduler.snapshot()["active_lease_count"] == scheduler.snapshot()["waiting_request_count"] == 0
+
+
+@pytest.mark.parametrize("defect", ["inactive", "insufficient-memory", "insufficient-child-slots"])
+def test_physical_modal_issuer_refuses_invalid_parent_before_toolchain(
+        source_bound_physical_modal_native_case, physical_modal_custody_scheduler,
+        tmp_path, monkeypatch, defect):
+    operands, options = source_bound_physical_modal_native_case
+    scheduler = physical_modal_custody_scheduler
+    lake = tmp_path / "missing" / "lake"
+    output = tmp_path / "not-built"
+    original_is_file = Path.is_file
+
+    def reject_toolchain_access(path):
+        if path == lake:
+            pytest.fail("invalid parent reached the Lake path check")
+        return original_is_file(path)
+
+    with scheduler.acquire("orchestration", request_id="physical-modal-test-parent", cpu_slots=1,
+                           memory_mb=2047 if defect == "insufficient-memory" else 2048,
+                           child_process_slots=1 if defect == "insufficient-child-slots" else 3,
+                           timeout=0) as parent:
+        if defect == "inactive":
+            assert parent.release()
+        with monkeypatch.context() as spy:
+            spy.setattr(Path, "is_file", reject_toolchain_access)
+            with pytest.raises(ValueError, match=r"parent.*(?:lease|resource)"):
+                native.build_verified_reviewed_physical_definition_realization_native_v2(
+                    *operands, **options, parent_lease=parent,
+                    lake_executable=str(lake), output_directory=output)
+        remaining = [] if defect == "inactive" else [parent.lease_id]
+        assert [row["lease_id"] for row in scheduler.active_leases()] == remaining
+        assert not output.exists()
+    assert scheduler.snapshot()["active_lease_count"] == scheduler.snapshot()["waiting_request_count"] == 0
 
 
 def test_physical_modal_live_domain_requires_an_issued_handle():
