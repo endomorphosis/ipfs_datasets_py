@@ -609,7 +609,7 @@ def test_repair_replay_checks_the_saved_decode_for_every_source(position, custom
     data = agreement()
     row = data["rows"][position]
     row["capture"] = {
-        "autoencoder_output": row["text"].replace("shall", "may"),
+        "autoencoder_output": row["text"].replace("shall not", "may").replace("shall", "may"),
         "replicated": True,
     }
     packet = packets(data)[0]["packet"]
@@ -624,6 +624,8 @@ def test_repair_replay_accepts_a_preserved_rule_without_admission():
     data = agreement()
     row = data["rows"][0]
     row["capture"] = {"autoencoder_output": row["text"].replace("shall", "must"), "replicated": False}
+    # Both negative formulations encode F in the controlled compiler grammar.
+    data["rows"][1]["capture"] = {"autoencoder_output": "The agency may not disclose records."}
     result = replay_packet(packets(data)[0]["packet"])
     assert result["passed"] and result["checked_count"] == 2
     assert result["admitted"] is result["formalized"] is False
