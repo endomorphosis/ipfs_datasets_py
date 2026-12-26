@@ -1,5 +1,37 @@
 # Current handoff
 
+### Verify every reconstructed rule before reusing a proof
+
+Use [ordered span reconstruction](ARCHITECTURE.md#check-every-rule-occurrence-before-reuse)
+when a span produces more than one rule. Keep partial readings and unsupported
+occurrences in the repair queue. Use the measured decoder output for a learned
+comparison. A direct source compilation can succeed independently.
+
+On the same 21 fictional source and decoder pairs, the earlier reader at
+`36f9a5dc` accepted 17. The corrected reader accepted three, including
+a change from “shall” to “must” with identical compiler output. The 14 newly
+rejected pairs include a changed actor, a changed deadline, omitted and
+duplicated duties, and two fragments. This is a regression panel. It estimates
+neither statutory accuracy nor recall. A two-rule cache reopened with both
+rules in order. A native three-occurrence fixture retained the second rule
+twice and rejected the incorrect claim that there were four occurrences.
+
+Local checks covered 2,368 distinct cases on the source integrated through
+`10460a825f2b`, including 12 native cases on installed Lean 4.34.1 and
+4.26.0. The Law fixture compiled 13 modules and retained an unsupported
+occurrence as a gap. Neither an exit code alone nor a module list is sufficient
+to apply a successful build. The sampled process evidence does not establish
+kernel containment. The retained V28 TRAIN encode and decode observations
+passed structural replay, and 22 changed observations failed. No compiler
+was rerun for those historical records.
+
+The first physical inspection of `data/corpus/part-000015.parquet` from
+`justicedao/ipfs_uscode@91ca1838853ac82d7a12dd4ab47d9686f47667f9`
+verified 1,491 physical records. Only 1,217 TRAIN parents contributed
+10,663 intervals. No interval matched the markup screen. Other shards,
+split isolation, authority over current law and legal meaning remain
+separate checks. No checkpoint was promoted.
+
 ### Constitution clause reconstruction and proof payment in IPFSLogic 0.27
 
 Start with [the reconstruction guide](guides/uscode_source_coordinates.md#check-reconstruction-before-rewarding-a-proof). Use a complete ordered interval, its wording and division, and the same proposed proof path across cold, current and stale cache cases. Check the explicit end markers in both directions. The Lean fixture `Tests/ClausePortfolioCases.lean` exercises the resulting conditions. Keep the historical scoring reports separate from the new guarded judgment.

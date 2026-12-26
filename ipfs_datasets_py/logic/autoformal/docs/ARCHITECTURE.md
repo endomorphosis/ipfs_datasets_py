@@ -655,6 +655,42 @@ to the existing probe. Rows without a rule can still be checked for agreement.
 They add no rule to the probe. This check establishes consistency with the
 compiler. Statutory interpretation and proof admission remain separate.
 
+## Check every rule occurrence before reuse
+
+[Span agreement](../span_agreement.py) compares the fresh ordered rules from
+the source and measured decode. Check both coverage and round trips, then
+compare all fields, including duration records, conditions and exceptions.
+Retain duplicate occurrences. Keep a direct compiler result separate from
+the comparison when the decoder omits a clause. Reject contradictory
+`rule`, `rules` and `rule_json` observations, repeated JSON fields and
+invalid scores before using agreement to close a goal or select an update.
+
+[Span cache](../span_cache.py) retains flat singletons and an ordered
+`{"rules": [...]}` for multiple rules. Use `rule_members` to read the
+payload and `span_rule_occurrences` to render it. Keep the parent identifier
+and one-based ordinal. [Family supervision](../family_supervision.py) emits
+per-occurrence views. Its six diagnostic views do not establish a translation
+for every logic family. [Lean units](../lean_units.py) report refused and
+overflow occurrences separately. A partial batch cannot claim a full build.
+
+[Law compilation](../law_package.py) and [single-file probes](../lake_probe.py)
+use the admitted native runner with a fresh project. Law pins Lean 4.26.0.
+The installed sibling tools must agree on the version. The build must return
+unchanged input bytes, every requested object, a matching module transcript,
+a complete capture and clean process observations. Save the CLI's
+`lake_receipt` with the original input manifest. Applying the result checks
+the source, manifest identity, object inventory and evidence digest again.
+A checksum detects changes to saved bytes. It cannot authenticate an issuer.
+Older roster-only successes are historical and cannot create fresh credit.
+
+[Proof feedback](../uscode_proof_feedback.py) checks the selected request,
+source, split, toolchain and exact process record before paying a proof.
+[Saved observations](../uscode_definitions.py) must identify the completed
+child and its parent, with the sampled lifecycle and workspace cleanup.
+Reject interrupted, ambiguous and stale observations. Compare proof sizes
+only for the same checked proposition and toolchain. A shorter incomplete
+translation cannot earn the reward by omitting a rule.
+
 ## Reopen a document in the same session
 
 A clause ID can outlive its wording. [AutoformalSession](../__init__.py)
