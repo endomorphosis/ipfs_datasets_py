@@ -284,8 +284,9 @@ def test_cli_source_bypasses_demo_and_retains_observed_commit(cli, tmp_path, mon
         with pytest.raises(ValueError, match="verification failed"): cli.main(args)
     else:
         assert cli.main(args) == 0
-    # Census capture now also pins its producer before and after projection.
-    assert calls == ["pin"] * 6
+    # Two CLI checks, two producer checks and separate source/replica
+    # sessions in both the row census and the portable family comparison.
+    assert calls == ["pin"] * 8
     assert json.loads(output.with_suffix(".publication.json").read_bytes())["commit_sha"] == "b" * 40
     proof = json.loads(output.with_suffix(".provenance.json").read_bytes())
     assert proof["source_backed"] is True and proof["input_artifact"]["row_count"] == 1
