@@ -70,7 +70,9 @@ def test_supervisor_applies_a_router_repair_and_reruns_the_census(tmp_path: Path
     claim = result["claimed"][0]
     assert claim["router_called"] is True
     assert claim["census_rerun"] is True
-    assert claim["agrees_with_autoencoder"] is True
+    # Two copies of the same unsupported citation cannot reconstruct a duty.
+    assert claim["agrees_with_autoencoder"] is False
+    assert claim["reason"] == "census_still_disagrees"
     assert claim["wrote_compiler"] is False
     assert claim["admitted"] is False
     assert (tmp_path / "packets" / claim["task_cid"] / "decompiler_repair.py").is_file()

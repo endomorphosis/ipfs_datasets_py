@@ -1,7 +1,10 @@
 """Family projection, Lake fingerprint, and supervisor goals stay unadmitted."""
 
+import pytest
+
 from ipfs_datasets_py.logic.autoformal.family_supervision import (
     FAMILY_NAMES,
+    census_autoencoder_span,
     demote_failed_lake,
     goals_for_family_disagreement,
     project_span_families,
@@ -158,7 +161,6 @@ def test_a_roundtrip_is_demoted_only_when_the_autoencoder_rejects_it():
 def test_holdout_scores_and_compiler_replication_use_the_supervisor_schemas():
     from ipfs_datasets_py.logic.autoformal.family_supervision import (
         TRAINING_BRIDGE_NAMES,
-        census_autoencoder_span,
         supervisor_repair_goals,
     )
     from ipfs_datasets_py.logic.autoformal.span_agreement import threshold_at_round
@@ -217,7 +219,6 @@ def test_holdout_scores_and_compiler_replication_use_the_supervisor_schemas():
 def test_a_truncated_autoencoder_output_is_not_a_later_agreement(tmp_path):
     import json
 
-    from ipfs_datasets_py.logic.autoformal.family_supervision import census_autoencoder_span
     from ipfs_datasets_py.logic.autoformal.supervisor_router import repair_and_recensus
 
     duty = "The officer shall retain records."
@@ -229,8 +230,13 @@ def test_a_truncated_autoencoder_output_is_not_a_later_agreement(tmp_path):
     assert row["reason"] == "strict_roundtrip_failed"
     assert "until" in stored and len(stored) > 240
 
-    long_same = duty + (" alpha" * 80)
-    same = census_autoencoder_span(duty, "officer-records", long_same, scores)
+    incomplete = duty + (" alpha" * 80)
+    partial = census_autoencoder_span(duty, "officer-records", incomplete, scores)
+    assert partial["agrees"] is False and partial["capture"]["replicated"] is False
+    assert partial["capture"]["autoencoder_output"] == incomplete
+
+    long_same = " ".join([duty] * 9)
+    same = census_autoencoder_span(long_same, "officer-records", long_same, scores)
     assert same["agrees"] is True
     assert same["capture"]["autoencoder_output"] == long_same
 
@@ -262,6 +268,79 @@ def test_a_truncated_autoencoder_output_is_not_a_later_agreement(tmp_path):
     )
     assert agreed["agrees_with_autoencoder"] is True
     assert agreed["admitted"] is False and agreed["formalized"] is False
+
+
+_DUTY = "The officer shall retain records."
+_OTHER = "The clerk shall keep the journal."
+_HIGH = {"cosine_similarity": 0.98, "cross_entropy_loss": 0.1, "reconstruction_loss": 0.01}
+
+
+@pytest.mark.parametrize(("source", "decoded"), [
+    (_DUTY, "The officer may retain records."),
+    (_DUTY, "The officer shall not retain records."),
+    (_DUTY, "The clerk shall retain records."),
+    (_DUTY, "The officer shall destroy records."),
+    (_DUTY, "The officer shall retain reports."),
+    ("The officer shall retain records unless exempt.", _DUTY),
+    ("The officer shall retain records if authorized.", _DUTY),
+    ("The officer shall retain records within 5 days.", "The officer shall retain records within 9 days."),
+    (_DUTY + " " + _OTHER, _DUTY),
+    (_DUTY, _DUTY + " " + _DUTY),
+    (_DUTY + " " + _OTHER, _OTHER + " " + _DUTY),
+    (_DUTY + " " + _OTHER, _DUTY + " The clerk may keep the journal."),
+    (_DUTY, "The officer shall retain records; and the clerk shall keep the journal."),
+    ("5, 1990, 104 Stat.", "5, 1990, 104 Stat."),
+    ("5, 1990, 104 Stat.", "7, 1992, 121 Stat."),
+    (_DUTY + " stray", _DUTY + " stray"),
+])
+def test_family_replication_requires_complete_ordered_rules(source, decoded):
+    result = census_autoencoder_span(source, "case", decoded, _HIGH)
+    assert result["agrees"] is False
+    assert result["reason"] == "strict_roundtrip_failed"
+    assert result["capture"]["replicated"] is False
+    assert result["capture"]["below_threshold"] == []
+
+
+def test_complete_single_and_multiple_rule_controls_preserve_span_identity():
+    for span_id in ("span", "id-partial-100", "case-partial"):
+        projection = project_span_families(_DUTY, span_id)
+        assert projection["rules"][0]["modality"] == "O"
+        assert projection["stitch"]["open_slots"] == []
+        assert census_autoencoder_span(_DUTY, span_id, "The officer must retain records.", _HIGH)["agrees"]
+    many = _DUTY + " " + _OTHER
+    assert len(project_span_families(many)["rules"]) == 2
+    assert census_autoencoder_span(many, "two", many, _HIGH)["agrees"]
+
+
+def test_partial_fragment_opens_a_goal_even_if_the_family_is_covered():
+    from ipfs_datasets_py.logic.autoformal.family_supervision import disagreement_reason
+
+    projection = project_span_families(_DUTY + (" alpha" * 80))
+    assert projection["rules"]
+    assert disagreement_reason(projection, _covered(), {"lake_ok": True}) == "strict_roundtrip_failed"
+
+
+@pytest.mark.parametrize(("repair", "decoded"), [
+    (_DUTY, "The officer may retain records."),
+    ("The officer may retain records.", _DUTY),
+    ("The officer may retain records.", "The officer may retain records."),
+    ("5, 1990, 104 Stat.", "5, 1990, 104 Stat."),
+])
+def test_repair_cannot_agree_by_changing_the_source_or_abstaining(tmp_path, repair, decoded):
+    import json
+
+    from ipfs_datasets_py.logic.autoformal.supervisor_router import repair_and_recensus
+
+    result = repair_and_recensus(
+        {"text": _DUTY, "source_span_id": "case",
+         "allowed_edit_paths": ["ipfs_datasets_py/logic/legal_ir/canonical_decompiler.py"]},
+        generate=lambda *a, **kw: json.dumps({"decompiler": "def decompile(text):\n    return %r\n" % repair}),
+        scratch=tmp_path, autoencoder_output=decoded,
+    )
+    assert result["census_rerun"] is True
+    assert result["agrees_with_autoencoder"] is False
+    assert result["reason"] == "census_still_disagrees"
+    assert result["admitted"] is result["formalized"] is False
 
 
 def test_a_failed_lake_build_opens_a_gap_and_a_missing_lake_does_not():

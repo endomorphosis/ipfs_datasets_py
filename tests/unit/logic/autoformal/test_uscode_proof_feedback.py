@@ -1861,6 +1861,16 @@ def test_numbered_training_uses_identical_goals_and_exact_forecasts_only():
         p._numbered_declaration(row,term,records,{name:slots},recipe="sorry")
 
 
+def _fictional_lifecycle(pid=7):
+    """Author a full sampled observation without running a process."""
+    from ipfs_datasets_py.logic.backends import process
+
+    leader = process.NativeProcessIdentity(pid, 12, 5, pid, pid)
+    return process.NativeToolLifecycleObservation(
+        5, 10, leader, (), True, True, True, (), (), 2, 2, 0, 0, 1, 3, True,
+    ).to_dict()
+
+
 def test_numbered_proof_policy_requires_exact_native_readback(tmp_path):
     expected = b"usc03.xml:1\tmarker\n"
     script = pr.pairs._list_replay_source().encode()
@@ -1869,7 +1879,8 @@ def test_numbered_proof_policy_requires_exact_native_readback(tmp_path):
     obs = dict(runtime="native",pid=7,command=["lean","--run","Replay.lean"],returncode=0,stderr="",error="",
                stdout="checked numbered roles\n",workspace_cleaned=True,output_truncated=False,
                workspace_limit_exceeded=False,timed_out=False,cancelled=False,unavailable=False,
-               resource_exhausted=False,native_lifecycle={"cleanup_confirmed":True})
+               resource_exhausted=False,termination_reason="completed",process_tree_terminated=False,
+               native_lifecycle=_fictional_lifecycle())
     (tmp_path/"replay.json").write_bytes(pr.wire(obs))
     h = pr.sha(expected)
     dispatch = dict(process_sha256=pr.sha(pr.wire(obs)),rows=1,expected=1,passed=True,match=True,
@@ -1886,7 +1897,8 @@ def test_numbered_proof_policy_requires_exact_native_readback(tmp_path):
 
 
 
-def _numbered_proof_fixture(tmp_path, *, build_changes=None, summary_changes=None, replay_changes=None):
+def _numbered_proof_fixture(tmp_path, *, build_changes=None, summary_changes=None, replay_changes=None,
+                            replay_omit=()):
     # Authored evidence for the saved-policy consumer. No Lean process or model runs.
     def put(name, value):
         raw = value if isinstance(value, bytes) else pr.wire(value)
@@ -1912,7 +1924,7 @@ def _numbered_proof_fixture(tmp_path, *, build_changes=None, summary_changes=Non
                     error="", workspace_cleaned=True, output_truncated=False, workspace_limit_exceeded=False,
                     timed_out=False, cancelled=False, unavailable=False, resource_exhausted=False,
                     process_tree_terminated=False, termination_reason="completed",
-                    elapsed_seconds=0.1, native_lifecycle={"cleanup_confirmed": True})
+                    elapsed_seconds=0.1, native_lifecycle=_fictional_lifecycle())
 
     exe = "/fictional/lean"
     binaries = {exe: "d" * 64}
@@ -1922,6 +1934,8 @@ def _numbered_proof_fixture(tmp_path, *, build_changes=None, summary_changes=Non
     compiled_process = put("process.json", build)
     replay = observation("checked numbered roles\n", [exe, "--run", "Replay.lean"])
     replay.update(replay_changes or {})
+    for key in replay_omit:
+        del replay[key]
     expected = b"fictional case\tmarker\n"
     observed_sha256 = put("observed.tsv", expected)
     dispatch = dict(passed=True, match=True, rows=1, expected=1, observed_sha256=observed_sha256,
@@ -1953,6 +1967,10 @@ def _numbered_proof_fixture(tmp_path, *, build_changes=None, summary_changes=Non
     pytest.param({"workspace_cleaned": "false"}, id="text-workspace-cleanup"),
     pytest.param({"native_lifecycle": {"cleanup_confirmed": "false"}}, id="text-lifecycle-cleanup"),
     pytest.param({"native_lifecycle": None}, id="missing-lifecycle"),
+    pytest.param({"termination_reason": "interrupted"}, id="interrupted"),
+    pytest.param({"termination_reason": None}, id="null-termination"),
+    pytest.param({"process_tree_terminated": True}, id="terminated"),
+    pytest.param({"process_tree_terminated": 0}, id="integer-termination-flag"),
     pytest.param({"output_truncated": 0}, id="integer-output-flag"),
     pytest.param({"workspace_limit_exceeded": 0}, id="integer-workspace-flag"),
 ])
@@ -1975,6 +1993,50 @@ def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, inva
         historical_pin = pr._saved_policy_partition(policy, partition_pin)
         archived = pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=historical_pin)
         assert pr.wire(policy) == pr.wire(archived)
+
+
+@pytest.mark.parametrize("field", ["termination_reason", "process_tree_terminated"])
+def test_numbered_proof_policy_requires_terminal_fields(tmp_path, field):
+    data, pin, partition_pin = _numbered_proof_fixture(tmp_path, replay_omit=(field,))
+    with pytest.raises(ValueError, match="different argument replay"):
+        pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=partition_pin)
+
+
+@pytest.mark.parametrize("stage", ["build", "replay"])
+@pytest.mark.parametrize("case", [
+    "summary-only", "pid", "parent", "unreaped", "remaining", "untracked", "readers",
+    "workspace", "unknown-schema", "unconfirmed", "containment",
+])
+def test_numbered_proof_policy_recounts_both_native_lifecycles(tmp_path, monkeypatch, stage, case):
+    lifecycle = _fictional_lifecycle()
+    if case == "summary-only":
+        lifecycle = {"cleanup_confirmed": True}
+    elif case == "pid":
+        lifecycle = _fictional_lifecycle(pid=8)
+    elif case == "parent":
+        lifecycle["parent"]["pid"] += 1
+    elif case == "unreaped":
+        lifecycle["leader_reaped"] = False
+    elif case == "remaining":
+        lifecycle["remaining_tracked_descendants"].append(lifecycle["leader"])
+    elif case == "untracked":
+        lifecycle["descendant_tracking_complete"] = False
+    elif case == "readers":
+        lifecycle["readers"]["joined"] = 1
+    elif case == "workspace":
+        lifecycle["workspace"]["removed"] = False
+    elif case == "unknown-schema":
+        lifecycle["schema"] = "unknown"
+    elif case == "unconfirmed":
+        lifecycle["cleanup_confirmed"] = 1
+    elif case == "containment":
+        lifecycle["kernel_containment_attested"] = True
+    changes = {stage + "_changes": {"native_lifecycle": lifecycle}}
+    data, pin, partition_pin = _numbered_proof_fixture(tmp_path, **changes)
+    monkeypatch.setattr(pr, "_strategy_policy", lambda *args, **kwargs: pytest.fail("reached reward"))
+    reason = "different local build process" if stage == "build" else "different argument replay"
+    with pytest.raises(ValueError, match=reason):
+        pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=partition_pin)
 
 
 @pytest.mark.parametrize("changes", [
@@ -3729,7 +3791,7 @@ def test_clause_evaluation_replays_the_selected_training_proof_policy(tmp_path, 
         "stdout": "".join(f"'{name}' does not depend on any axioms\n" for name in paths),
         "timed_out": change == "timed-out-build", "cancelled": False, "resource_exhausted": False,
         "unavailable": False, "output_truncated": False, "workspace_limit_exceeded": False,
-        "process_tree_terminated": False, "native_lifecycle": {"cleanup_confirmed": True},
+        "process_tree_terminated": False, "native_lifecycle": _fictional_lifecycle(),
     }
     receipt = {
         **design, "module": module, "passed": True, "binary_match": True, "source_match": True,
@@ -3930,8 +3992,6 @@ def test_printed_finite_proof_inventory_refuses_unbound_joins_and_credit(change)
 @pytest.mark.parametrize("case",["clean","unreaped","pid","remaining","parent","clock"])
 def test_printed_capture_recounts_native_cleanup_and_leader(monkeypatch,tmp_path,stage,case):
     """Isolate the extra printed-cache check after the common proof checks."""
-    from ipfs_datasets_py.logic.backends import process
-
     monkeypatch.setattr(pr, "_reopen_effect_unit", lambda *a: None)
     unit = {"module":"USCodePrintedExample","reader":"reader"}
     dest = tmp_path / unit["module"]
@@ -3943,9 +4003,7 @@ def test_printed_capture_recounts_native_cleanup_and_leader(monkeypatch,tmp_path
         return pr.sha(raw)
 
     def observation(kind,filename):
-        leader = process.NativeProcessIdentity(24,12,5,24,24)
-        lifecycle = process.NativeToolLifecycleObservation(5,10,leader,(),True,True,True,(),(),
-                                                            2,2,0,0,1,3,True).to_dict()
+        lifecycle = _fictional_lifecycle(pid=24)
         run = dict(elapsed_seconds=1.0,pid=24,native_lifecycle=lifecycle)
         if kind==stage:
             if case=="unreaped":
@@ -3953,7 +4011,7 @@ def test_printed_capture_recounts_native_cleanup_and_leader(monkeypatch,tmp_path
             elif case=="pid":
                 run["pid"] += 1
             elif case=="remaining":
-                lifecycle["remaining_group_members"].append(leader.to_dict())
+                lifecycle["remaining_group_members"].append(lifecycle["leader"])
             elif case=="parent":
                 lifecycle["parent"]["pid"] += 1
             elif case=="clock":

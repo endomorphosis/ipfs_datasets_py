@@ -2097,10 +2097,16 @@ def test_snapshot_corpus_rejects_unrelated_result_before_extending_imports(tmp_p
 
 
 def _new_replay_process(command, *, reader=False):
-    return dict(pid=1, command=command, runtime="native", returncode=0, termination_reason="completed",
+    from ipfs_datasets_py.logic.backends import process
+
+    leader = process.NativeProcessIdentity(7, 12, 5, 7, 7)
+    lifecycle = process.NativeToolLifecycleObservation(
+        5, 10, leader, (), True, True, True, (), (), 2, 2, 0, 0, 1, 3, True,
+    )
+    return dict(pid=7, command=command, runtime="native", returncode=0, termination_reason="completed",
         resource_exhausted=False, process_tree_terminated=False, output_truncated=False, timed_out=False,
         unavailable=False, cancelled=False, workspace_limit_exceeded=False, error="", elapsed_seconds=1.2,
-        native_lifecycle={"cleanup_confirmed":True}, workspace_cleaned=True, stderr="",
+        native_lifecycle=lifecycle.to_dict(), workspace_cleaned=True, stderr="",
         stdout="".join(n+"\n" for n in u.member_names()) if reader else "'test' does not depend on any axioms\n")
 
 

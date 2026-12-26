@@ -81,6 +81,26 @@ def test_agreement_is_census_without_a_repair_goal(tmp_path: Path):
     assert census[0]["formalized"] is False
 
 
+def test_exchange_keeps_omitted_exception_as_an_unadmitted_repair():
+    from ipfs_datasets_py.logic.autoformal.span_cache_exchange import exchange_from_compiled
+
+    row = _span("The officer shall retain records unless exempt.",
+                "The officer shall retain records.", _GOOD_SCORES)
+    row["agrees"] = True
+    built = exchange_from_compiled([row], agent_id="compile-test", code_identity="sha256:test")
+    census, = built["census_rows"]
+    assert census["strict_compiler_agreement"] is True
+    assert census["agrees"] is census["replicated"] is False
+    assert census["reason"] == "strict_roundtrip_failed"
+    assert census["admitted"] is census["formalized"] is False
+    goal, = built["goal_rows"]
+    assert goal["packet_schema"] == REPAIR_SCHEMA
+    packet = json.loads(goal["packet_json"])
+    assert packet_schema_gaps(packet) == []
+    assert packet["row"]["text"] == row["text"]
+    assert packet["row"]["capture"]["autoencoder_output"] == row["autoencoder_text"]
+
+
 def test_a_truncated_autoencoder_sample_is_not_exchange_agreement():
     from ipfs_datasets_py.logic.autoformal.span_cache_exchange import exchange_from_compiled
 
@@ -122,9 +142,10 @@ def test_a_truncated_autoencoder_sample_is_not_exchange_agreement():
     assert labeled_census["autoencoder_text"] == full
     assert labeled_census["agrees"] is False
 
-    long_same = duty + (" alpha" * 80)
+    long_same = " ".join([duty] * 9)
     matched = {
         **row,
+        "text": long_same,
         "repair": {
             "autoencoder": {
                 "decoded_text": long_same[:240],
