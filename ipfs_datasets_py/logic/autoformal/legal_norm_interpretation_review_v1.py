@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from math import copysign
 from pathlib import Path
+from sys import getsizeof
 
 from . import legal_norm_scope_correspondence_v1 as correspondence_owner
 
@@ -59,7 +61,7 @@ def _same(left, right):
     return _wire(left) == _wire(right)
 
 
-def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach):
+def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_budget=None):
     budget, nodes = MAX_INPUT_BYTES, max_nodes
     digest = hashlib.sha256()
     update = digest.update
@@ -78,11 +80,15 @@ def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach):
             update(raw)
 
     def visit(item, depth):
-        nonlocal nodes
+        nonlocal nodes, container_budget
         nodes -= 1
         if nodes < 0 or depth > 96:
             raise ValueError("bounded review input structure required")
         kind = type(item)
+        if container_budget is not None and (kind is dict or kind is list):
+            container_budget -= getsizeof(item)
+            if container_budget < 0:
+                raise ValueError("review working copy exceeds available retention")
         if kind is dict:
             count = len(item)
             _need(count <= nodes and all(type(key) is str for key in item),
@@ -743,6 +749,33 @@ def _parent_review_fingerprint(value):
     correspondence encoder used by the original detaching snapshot.
     """
     return _review_input_snapshot(value, 1_500_000, _PARENT_SCALAR_WIRE, detach=False)[1]
+
+
+def _copy_parent_review_snapshot(value, container_budget):
+    """Independently copy mutable containers and verify the canonical wire."""
+    return _review_input_snapshot(value, 1_500_000, _PARENT_SCALAR_WIRE,
+                                  detach=True, container_budget=container_budget)
+
+
+def _same_parent_review_snapshot(current, retained):
+    """Compare against a canonically verified ordinary review snapshot."""
+    kind = type(retained)
+    if type(current) is not kind:
+        return False
+    if kind is dict:
+        if len(current) != len(retained) or any(type(key) is not str for key in current):
+            return False
+        for key, value in retained.items():
+            if key not in current or not _same_parent_review_snapshot(current[key], value):
+                return False
+        return len(current) == len(retained)
+    if kind is list:
+        return len(current) == len(retained) and all(
+            _same_parent_review_snapshot(value, saved)
+            for value, saved in zip(current, retained, strict=True))
+    if kind is float:
+        return current == retained and (current != 0 or copysign(1, current) == copysign(1, retained))
+    return current == retained
 
 
 def _parent_review_pure_wire(value):

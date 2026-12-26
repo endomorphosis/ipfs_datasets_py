@@ -1547,6 +1547,18 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
                 for key in ('preparation', 'expected_preparation_sha256', 'preparation_inputs', 'at_time_utc')}
 
     detached, commitment = snapshot(bound_component_inputs)
+    reuse = _opening_reuse if type(_opening_reuse) is _BoundSourceOpeningReuse else None
+    reference = None
+    if admission_version == 'v3' and reuse is not None and reuse.get(commitment) is not None:
+        # Keep the initial snapshot private before passing the working tree to
+        # any review or source callback. Immutable leaves can be shared.
+        try:
+            working, canonical_commitment = norm._copy_parent_review_snapshot(detached, reuse._remaining)
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            pass
+        else:
+            if canonical_commitment == commitment:
+                reference, detached = detached, working
     report_sha = detached['expected_report_sha256']
     try:
         contracts.require_sha256(report_sha, 'expected bound component report SHA256')
@@ -1564,6 +1576,12 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         from . import legal_reviewed_norm_admission_v3 as admission
 
     def check_detached_source():
+        if reference is not None and reused_opening is not None:
+            try:
+                if norm._same_parent_review_snapshot(detached, reference):
+                    return
+            except (ValueError, KeyError, RuntimeError):
+                pass
         if fingerprint(detached) != commitment:
             _fail('bound component replay inputs changed during validation')
 
@@ -1586,7 +1604,6 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     opening_backends = None
     opening_projection = None
     reused_opening = None
-    reuse = _opening_reuse if type(_opening_reuse) is _BoundSourceOpeningReuse else None
 
     def observe_verified_opening(checked_source):
         nonlocal final_plan, opening_projection
