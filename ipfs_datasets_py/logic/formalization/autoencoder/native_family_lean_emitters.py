@@ -567,6 +567,8 @@ def emit_projection(row):
         return hyperproperty_document(payload)
     if family=='separation_logic' and isinstance(payload,dict):
         return separation_logic_document(payload)
+    if family=='propositional' and isinstance(payload,dict):
+        return propositional_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -3461,3 +3463,35 @@ def event_calculus_document(payload):
         'assumptions': ['Time, Event, Fluent and Object share the Entity carrier after sort checking; per-atom sort signatures are recorded here.',
             'Time numerals are recorded by spelling; Agent- and Action-sorted terms and non-classical atoms are refused.',
             'No event-calculus axioms (inertia, clipping, release) are asserted here.']}
+
+
+_PROPOSITIONAL_GROUND_PROFILE = 'propositional_ground'
+
+
+def propositional_document(payload):
+    """Lower ground propositional formulas to a recorded declaration.
+
+    The formula is parsed under the K profile, printed and re-parsed
+    with exact tree identity, then lowered through the shared
+    propositional path, which admits only the nullary connective core.
+    Binders, modal operators and predicate arguments are refused.
+    """
+    from ...parsers.modal import parse_modal, print_modal, profile_k
+    from ...syntax_core.contracts import ParseLimits
+    require(type(payload) is dict, 'propositional_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_propositional_formula_required')
+    require(payload.get('profile_id', _PROPOSITIONAL_GROUND_PROFILE) == _PROPOSITIONAL_GROUND_PROFILE,
+            'propositional_named_profile_required')
+    limits = ParseLimits(max_input_bytes=16384, max_tokens=2048, max_depth=64,
+        max_diagnostics=8, max_ambiguities=8, max_time_ms=1000, max_memory_bytes=8388608)
+    first = parse_modal(formula, profile_k(), limits=limits)
+    require(first.ok and first.root is not None and not first.diagnostics, 'strict_propositional_parse_failed')
+    printed = print_modal(first.root)
+    second = parse_modal(printed, profile_k(), limits=limits)
+    require(second.ok and second.root is not None and not second.diagnostics, 'propositional_reparse_failed')
+    require(print_modal(second.root) == printed, 'propositional_print_not_stable')
+    require(second.root.to_dict() == first.root.to_dict(), 'propositional_reparse_changed_tree')
+    return supplied_formula({'ast_format': 'shared_logic', 'formula': formula,
+        'printed': printed, 'native_ast': first.root.to_dict()})
