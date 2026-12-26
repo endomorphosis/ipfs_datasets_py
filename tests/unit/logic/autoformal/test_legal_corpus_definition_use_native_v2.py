@@ -157,7 +157,7 @@ def synthetic_compiler(monkeypatch, tmp_path):
     calls = []
 
     def install(preparation, *, result_changes=None, output_edit=None, after=None,
-                stdout=None, cancellation=None):
+                stdout=None, cancellation=None, physical_realization=False):
         modules = preparation.to_dict()["expected_modules"]
         artifacts = tuple(
             ".lake/build/lib/lean/" + name.replace(".", "/") + ".olean"
@@ -176,9 +176,14 @@ def synthetic_compiler(monkeypatch, tmp_path):
             assert request.environment["LEAN_NUM_THREADS"] == "1"
             assert request.limits.timeout_seconds == 12
             assert request.limits.max_output_files == len(modules) + len(expected_sources)
-            assert request.limits.max_output_bytes == 2 * 1024**2
             assert request.limits.resident_memory_bytes == 2 * 1024**3
-            assert request.limits.max_workspace_bytes == 128 * 1024**2
+            if physical_realization:
+                assert request.limits.max_output_bytes == 64 * 1024**2
+                assert request.limits.max_input_bytes == request.limits.max_file_bytes == 128 * 1024**2
+                assert request.limits.max_workspace_bytes == 256 * 1024**2
+            else:
+                assert request.limits.max_output_bytes == 2 * 1024**2
+                assert request.limits.max_workspace_bytes == 128 * 1024**2
             assert request.output_paths == artifacts + tuple(sorted(expected_sources))
             assert dict(request.input_files) == expected_sources
             assert cancellation is expected_cancellation
@@ -962,13 +967,8 @@ def bound_norm_installed_lake():
     executable = Path(value)
     archive = os.environ.get("IPFS_DATASETS_BOUND_NORM_NATIVE_ARCHIVE")
     if archive:
-        expected_archive_install = Path.home() / ".elan" / "toolchains" / "leanprover--lean4---v4.34.1" / "bin" / "lake"
-        if executable != expected_archive_install:
-            raise ValueError("archive-backed Lean witness: canonical home toolchain path required")
-        return _bound_norm_archive_native_witness(
-            executable, Path(archive),
-            expected_archive_sha256=_BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256)
-    expected = Path("/home/barberb/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake")
+        return _bound_norm_installed_tools_from_archive(executable, Path(archive))
+    expected = Path("<LOCAL_HOME>/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake")
     assert executable.is_absolute() and executable == executable.resolve() == expected
     pins = {
         str(executable): "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
@@ -5214,10 +5214,18 @@ def test_whole_norm_definition_application_installed_lean_reports_exact_helper_a
 
 
 # This is an additional fixture trust route, not a Product toolchain profile.
-# The outer fixture supplies this fixed published release checksum; environment
+# The installed-tools witness supplies this fixed published release checksum; environment
 # variables supply paths only. Local AArch64 discovery above retains its pins.
 _BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256 = "47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4"
 _BOUND_NORM_AMD64_RELEASE_ROOT = "lean-4.34.1-linux"
+
+
+def _bound_norm_installed_tools_from_archive(executable: Path, archive: Path):
+    expected = Path.home() / ".elan" / "toolchains" / "leanprover--lean4---v4.34.1" / "bin" / "lake"
+    if executable != expected:
+        raise ValueError("archive-backed Lean witness: canonical home toolchain path required")
+    return _bound_norm_archive_native_witness(
+        executable, archive, expected_archive_sha256=_BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256)
 
 
 def _bound_norm_archive_native_witness(executable, archive, *, expected_archive_sha256,
@@ -5225,7 +5233,7 @@ def _bound_norm_archive_native_witness(executable, archive, *, expected_archive_
     """Match fixed-release members to installed siblings without extracting.
 
     Only fictional tests override the internal expected digest/decoder. The
-    outer fixture always passes the fixed release digest and no decoder. Version
+    installed-tools witness passes the fixed release digest and no decoder. Version
     provenance is that authenticated release/root, not an invented ELF version
     string or a new subprocess. Later Native owner observations stay separate.
     """
@@ -5429,13 +5437,23 @@ def _bound_norm_fictional_archive_case(tmp_path, *, entries=None):
     return executable, archive, sha(archive.read_bytes()), decode, bodies
 
 
-def test_bound_norm_archive_witness_matches_both_authenticated_fictional_members(tmp_path):
+def test_bound_norm_archive_witness_matches_both_authenticated_fictional_members(tmp_path, monkeypatch):
     executable, archive, digest, decode, bodies = _bound_norm_fictional_archive_case(tmp_path)
-    observed, pins = _bound_norm_archive_native_witness(
-        executable, archive, expected_archive_sha256=digest, _decoder=decode)
+    assert digest != _BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    verify = _bound_norm_archive_native_witness
+
+    def verify_fictional_archive(lake, archive_path, *, expected_archive_sha256):
+        assert expected_archive_sha256 == _BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256
+        return verify(lake, archive_path, expected_archive_sha256=digest, _decoder=decode)
+
+    monkeypatch.setattr(sys.modules[__name__], "_bound_norm_archive_native_witness", verify_fictional_archive)
+    observed, pins = _bound_norm_installed_tools_from_archive(executable, archive)
     assert observed == executable
     assert pins == {str(executable.parent / name): sha(body) for name, body in bodies.items()}
-    assert digest != _BOUND_NORM_AMD64_RELEASE_ARCHIVE_SHA256
+    (executable.parent / "lean").write_bytes(bodies["lean"][:-1] + b"!")
+    with pytest.raises(ValueError, match="installed bytes differ from authenticated member"):
+        _bound_norm_installed_tools_from_archive(executable, archive)
 
 
 @pytest.mark.parametrize("damage", ["missing-archive", "wrong-digest", "malformed-tar",
@@ -5808,6 +5826,255 @@ def test_whole_norm_source_use_preparation_reaches_current_consumer_without_nati
 
 # PhysicalV2 is an additive domain. These ordinary tests prepare and replay
 # authored fictional data only; the opt-in installed case below is separate.
+def test_physical_history_native_selection_keeps_old_domains_disjoint(tmp_path):
+    """Run the original callable guard before accepting any history, planner or handle."""
+    profiles = dict(instance_identity_profile="reviewed-source-use/v1",
+                    definition_application_profile="whole-norm-definition-expansion/v1")
+    domains = {}
+    owners = native._owners()
+    for version in (7, 5, 6, 7):
+        native._live_entry_guard(version)
+        native._live_success_guard(owners, reviewed_version=version)
+        assert native._live_postrun_persistence_trusted(owners, reviewed_version=version)
+        domain = native._live_success_domain(version, **profiles)
+        assert domains.setdefault(version, domain) == domain
+    assert len({field for domain in domains.values() for field in domain[:4]}) == 12
+    assert domains[7][0] == "legal-reviewed-source-bound-physical-definition-realization-native-build/v3"
+    assert domains[7][2] == "legal-reviewed-source-bound-physical-definition-realization-live-success/v3"
+    assert domains[7][9] is not domains[6][9]
+    # The physical serializer now accepts an explicit domain. The retained
+    # replay and both issued identities must still be disjoint.
+    physical_domains = [native._reviewed_physical_native_domains(bound) for bound in (False, True)]
+    assert len({name for domain in physical_domains for pair in domain for name in pair}) == 12
+    assert native._reviewed_physical_source_options(None, None) == {}
+    assert native._reviewed_physical_source_options({}, "0" * 64) == {
+        "bound_component_inputs": {}, "expected_bound_component_inputs_sha256": "0" * 64}
+    output = tmp_path / "unissued-history"
+    request = dict(profiles, expected_graph_sha256="0" * 64, expected_admission_sha256="0" * 64,
+        expected_realization_sha256="0" * 64, expected_preservation_sha256="0" * 64, toolchain=TOOLCHAIN,
+        physical_request_raw=b"{}", expected_physical_request_sha256=sha(b"{}"))
+    issue = native.build_verified_reviewed_physical_definition_realization_native_v2
+    for extra, message in (
+        ({"bound_component_inputs": {}}, "bound component inputs"),
+        ({"expected_bound_component_inputs_sha256": "0" * 64}, "bound component inputs"),
+        ({"bound_component_inputs": {}, "expected_bound_component_inputs_sha256": "0" * 64,
+          "planned_request": object()}, "planned whole-norm request"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            issue(None, None, None, None, lake_executable="/not-invoked/lake", output_directory=output,
+                  **request, **extra)
+    with pytest.raises(ValueError, match="not issued"):
+        native.load_verified_reviewed_physical_definition_realization_native_v2(
+            object(), (), None, None, None, None, **request, bound_component_inputs={},
+            expected_bound_component_inputs_sha256="0" * 64, expected_receipt_sha256="0" * 64,
+            expected_packet_sha256="0" * 64, expected_binary_sha256={})
+    assert not output.exists()
+
+
+@pytest.fixture(scope="module")
+def source_bound_physical_native_case(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from tests.unit.logic.autoformal import test_corpus_release_cli as release
+
+    packet = release._source_bound_physical_context_packet(tmp_path_factory.mktemp("signed-physical-native"))
+    args, options = release.source_bound_physical_realization_inputs(packet)
+    project = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*args, **options)
+    return (project, *args), dict(options,
+        expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(project))
+
+
+def test_source_bound_physical_native_preflight_keeps_history_and_two_uses(source_bound_physical_native_case):
+    args, options = source_bound_physical_native_case
+    project = native.validate_reviewed_physical_definition_realization_native_v2(*args, **options)
+    assert project == args[0]
+    manifest = project.to_dict()
+    assert manifest["schema"] == "legal-reviewed-source-bound-physical-definition-realization-preparation/v3"
+    assert manifest["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert manifest["bound_component_identity"] == args[2]["admission_record"]["bound_component_identity"]
+    assert manifest["physical_context"]["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert manifest["upstream_manifest"] == args[1].to_dict()
+    assert len(manifest["definition_applications"]) == 2
+    assert len(manifest["definition_application_obligations"]) == 4
+    assert manifest["proof_status"] == "not_executed"
+    assert not any(manifest["authority"].values())
+
+
+@pytest.mark.parametrize("damage", [
+    "no-history", "missing-pin", "missing-history", "pin", "repinned-other", "changed-history",
+    "changed-physical", "changed-preservation", "other-application",
+])
+def test_source_bound_physical_native_refuses_crossed_inputs_before_dispatch(
+        source_bound_physical_native_case, monkeypatch, tmp_path, damage):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    args, original = source_bound_physical_native_case
+    options = dict(original)
+    if damage in ("no-history", "missing-pin"):
+        del options["expected_bound_component_inputs_sha256"]
+    if damage in ("no-history", "missing-history"):
+        del options["bound_component_inputs"]
+    if damage == "pin":
+        options["expected_bound_component_inputs_sha256"] = "0" * 64
+    elif damage in ("repinned-other", "changed-history"):
+        changed = dict(options["bound_component_inputs"], expected_report_sha256="0" * 64)
+        options["bound_component_inputs"] = changed
+        if damage == "repinned-other":
+            options["expected_bound_component_inputs_sha256"] = consumer.reviewed_admission_inputs_sha256(changed)
+    elif damage == "changed-physical":
+        options["physical_request_raw"] += b" "
+    elif damage == "changed-preservation":
+        options["expected_preservation_sha256"] = "0" * 64
+    elif damage == "other-application":
+        options["definition_application_profile"] = "nested-whole-norm-definition-expansion/v1"
+    output = tmp_path / "would-build"
+    reviewed_retained_no_tools_v2(monkeypatch)
+    with pytest.raises(ValueError):
+        native.build_reviewed_physical_definition_realization_native_v2(
+            *args, **options, lake_executable="/not-executed/lake", output_directory=output)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("damage", [
+    "upstream", "physical", "identity", "application", "no-pin", "legacy-profile", "missing-dependency",
+])
+def test_source_bound_physical_native_checks_context_and_upstream_independently(
+        source_bound_physical_native_case, damage):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    args, _ = source_bound_physical_native_case
+    manifest = args[0].to_dict()
+    check = native._reviewed_physical_definition_realization_native_manifest
+    assert check(manifest, shared, source_bound=True) == manifest
+    if damage == "upstream":
+        manifest["upstream_manifest"]["bound_component_inputs_sha256"] = "0" * 64
+    elif damage in ("physical", "identity", "missing-dependency"):
+        context = dict(manifest["physical_context"])
+        if damage == "physical":
+            context["bound_component_inputs_sha256"] = "0" * 64
+        elif damage == "identity":
+            context["bound_component_identity"] = dict(context["bound_component_identity"],
+                bound_component_report_sha256="0" * 64)
+        else:
+            del context["bound_component_identity"]
+        for name in ("record_cid", "cid_scope"):
+            del context[name]
+        manifest["physical_context"] = contracts.seal_record(context)
+        manifest["physical_context_sha256"] = sha(native._wire(manifest["physical_context"], native.MAX_RECORD_BYTES))
+    elif damage == "application":
+        manifest["definition_application_obligations"].pop()
+    elif damage == "no-pin":
+        del manifest["bound_component_inputs_sha256"]
+    else:
+        manifest["schema"] = shared.REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2
+        manifest["profile"] = shared.REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2
+    with pytest.raises(ValueError):
+        check(manifest, shared, source_bound=True)
+
+
+def _checked_physical_packet(project, options, packet, binaries):
+    raw = dict(packet)["build-receipt.json"]
+    receipt = json.loads(raw)
+    assert receipt["schema"] == "legal-reviewed-source-bound-physical-definition-realization-native-build/v3"
+    assert receipt["physical_context"] == project.to_dict()["physical_context"]
+    assert receipt["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert receipt["bound_component_identity"] == project.to_dict()["bound_component_identity"]
+    assert receipt["conditional_theorems"] == project.to_dict()["preservation_obligations"]
+    assert receipt["definition_application_obligations"] == project.to_dict()["definition_application_obligations"]
+    assert receipt["binary_sha256"] == binaries
+    assert native.reviewed_physical_definition_realization_receipt_bytes_v2(receipt, source_bound=True) == raw
+    with pytest.raises(ValueError):
+        native.reviewed_physical_definition_realization_receipt_bytes_v2(receipt)
+    with pytest.raises(ValueError):
+        native.reviewed_source_bound_definition_realization_receipt_bytes_v2(receipt,
+            instance_identity_profile=options["instance_identity_profile"],
+            definition_application_profile=options["definition_application_profile"])
+    return dict(expected_receipt_sha256=sha(raw),
+        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet),
+        expected_binary_sha256=binaries)
+
+
+def test_source_bound_physical_native_authored_packet_has_no_live_authority(
+        source_bound_physical_native_case, synthetic_compiler, monkeypatch, tmp_path):
+    args, options = source_bound_physical_native_case
+    project = args[0]
+    executable, calls = synthetic_compiler(
+        project, stdout=reviewed_native_stdout_v2(project), physical_realization=True)
+    output = tmp_path / "authored-bound-physical"
+    receipt = native.build_reviewed_physical_definition_realization_native_v2(
+        *args, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    assert len(calls) == 1
+    packet = reviewed_live_success_packet_v2(output)
+    pins = _checked_physical_packet(project, options, packet, receipt["binary_sha256"])
+    reviewed_retained_no_tools_v2(monkeypatch)
+    replay = native.load_reviewed_physical_definition_realization_native_v2
+    observation = dict(observation_profile=native._REVIEWED_REPLAY_FICTIONAL)
+    result = replay(packet, *args, **options, **pins, **observation)
+    assert result["schema"] == "legal-reviewed-source-bound-physical-definition-realization-receipt-replay/v3"
+    assert result["bound_component_identity"] == receipt["bound_component_identity"]
+    assert result["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert result["physical_context"] == receipt["physical_context"]
+    assert result["retained_observations_consistent"] is result["current_complete_semantics_replayed"] is True
+    assert result["live_native_success_authenticated"] is result["native_execution_authenticated"] is False
+    assert result["release_ready"] is result["Lean_admitted"] is False
+    assert not any(result["authority"].values())
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+
+    unbound = {k: v for k, v in options.items()
+               if k not in ("bound_component_inputs", "expected_bound_component_inputs_sha256")}
+    with pytest.raises(ValueError):
+        replay(packet, *args, **unbound, **pins, **observation)
+    modified = {k: v for k, v in receipt.items() if k not in ("record_cid", "cid_scope")}
+    modified["bound_component_inputs_sha256"] = sha(b"foreign history")
+    raw = native._wire(contracts.seal_record(modified), native.MAX_RECEIPT_BYTES)
+    changed = tuple(sorted({**dict(packet), "build-receipt.json": raw}.items()))
+    substitutions = dict(pins, expected_receipt_sha256=sha(raw),
+        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(changed))
+    with pytest.raises(ValueError):
+        replay(changed, *args, **options, **substitutions, **observation)
+
+
+
+def test_source_bound_physical_native_live_history_and_original_build(
+        bound_norm_installed_lake, source_bound_physical_native_case, tmp_path):
+    """Use only the installed Lake runner and the signed, explicitly fictional fixture."""
+    executable, binaries = bound_norm_installed_lake
+    args, options = source_bound_physical_native_case
+    output = tmp_path / "signed-physical-native-build"
+    issue = native.build_verified_reviewed_physical_definition_realization_native_v2
+    open_live = native.load_verified_reviewed_physical_definition_realization_native_v2
+    inputs = dict(options, lake_executable=str(executable), output_directory=output, timeout_seconds=60)
+    # The earlier planner has no signed-history domain.
+    with pytest.raises(ValueError, match="planned"):
+        issue(*args, **inputs, expected_planned_request_sha256="0" * 64)
+    assert not output.exists()
+    handle = issue(*args, **inputs)
+    packet = reviewed_live_success_packet_v2(output)
+    receipt = json.loads(dict(packet)["build-receipt.json"])
+    pins = _checked_physical_packet(args[0], options, packet, binaries)
+    assert receipt["build_passed"] is True
+    assert receipt["conditional_kernel_status"] == "checked_under_explicit_hypotheses"
+    assert receipt["theorem_axiom_dependencies"] == dict.fromkeys(receipt["conditional_theorems"], [])
+    assert len(receipt["definition_application_obligations"]) == 4
+    assert len(receipt["definition_applications"]) == 2
+    assert "planned_whole_norm_observation" not in receipt
+    legacy = {k: v for k, v in options.items()
+              if k not in ("bound_component_inputs", "expected_bound_component_inputs_sha256")}
+    with pytest.raises(ValueError):
+        open_live(handle, packet, *args, **legacy, **pins)
+    with pytest.raises(ValueError):
+        open_live(handle, packet, *args, **dict(options, expected_bound_component_inputs_sha256="0" * 64), **pins)
+    opened = open_live(handle, packet, *args, **options, **pins)
+    assert opened["schema"] == "legal-reviewed-source-bound-physical-definition-realization-live-success/v3"
+    assert opened["live_native_success_authenticated"] is opened["native_execution_authenticated"] is True
+    assert opened["retained_receipt_sha256"] == pins["expected_receipt_sha256"]
+    for key in ("bound_component_inputs_sha256", "bound_component_identity",
+                "physical_context", "definition_application_obligations"):
+        assert opened[key] == receipt[key]
+    assert opened["release_ready"] is opened["Lean_admitted"] is opened["statutory_meaning_proved"] is False
+    assert not any(opened["authority"].values())
+    assert opened["training_mask"] == opened["evaluation_gold_mask"] == 0
+
+
 @pytest.fixture(scope="module")
 def reviewed_physical_realization_native_control_v2(tmp_path_factory):
     path = Path(__file__).with_name("test_corpus_release_cli.py")
@@ -5821,6 +6088,116 @@ def reviewed_physical_realization_native_control_v2(tmp_path_factory):
 
 def reviewed_physical_realization_native_options_v2(c):
     return dict(c["physical_options"], expected_realization_sha256=c["realization_sha"])
+
+
+def test_source_bound_physical_native_preflight_replays_both_pins(
+        source_bound_physical_native_case, monkeypatch):
+    operands, options = source_bound_physical_native_case
+    reviewed_retained_no_tools_v2(monkeypatch)
+    preparation = native.validate_reviewed_physical_definition_realization_native_v2(*operands, **options)
+    assert preparation == operands[0]
+    manifest = preparation.to_dict()
+    assert manifest["schema"] == "legal-reviewed-source-bound-physical-definition-realization-preparation/v3"
+    assert manifest["bound_component_identity"] == operands[2]["admission_record"]["bound_component_identity"]
+    assert manifest["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert manifest["physical_context"]["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
+    assert manifest["preparation_only"] is True and manifest["semantic_use_eligible"] is False
+    assert all(value is False for value in manifest["authority"].values())
+
+
+@pytest.mark.parametrize("damage", (
+    "no-history", "missing-history-pin", "wrong-history-pin", "wrong-physical-pin",
+))
+def test_source_bound_physical_native_refuses_unbound_input_before_dispatch(
+        source_bound_physical_native_case, monkeypatch, tmp_path, damage):
+    operands, options = source_bound_physical_native_case
+    options = options.copy()
+    if damage == "no-history":
+        del options["bound_component_inputs"]
+        del options["expected_bound_component_inputs_sha256"]
+    elif damage == "missing-history-pin":
+        del options["expected_bound_component_inputs_sha256"]
+    elif damage == "wrong-history-pin":
+        options["expected_bound_component_inputs_sha256"] = "0" * 64
+    else:
+        options["expected_physical_request_sha256"] = "0" * 64
+    reviewed_retained_no_tools_v2(monkeypatch)
+    output = tmp_path / "would-build"
+    with pytest.raises(ValueError):
+        native.build_reviewed_physical_definition_realization_native_v2(
+            *operands, **options, lake_executable="/not-executed/lake", output_directory=output)
+    assert not output.exists()
+
+
+def test_source_bound_physical_native_replays_authored_packet_without_authority(
+        source_bound_physical_native_case, synthetic_compiler, monkeypatch, tmp_path):
+    operands, options = source_bound_physical_native_case
+    preparation = operands[0]
+    manifest = preparation.to_dict()
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    executable, calls = synthetic_compiler(preparation, physical_realization=True,
+        stdout=reviewed_native_stdout_v2(preparation))
+    output = tmp_path / "authored-source-bound-physical"
+    receipt = native.build_reviewed_physical_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    assert len(calls) == 1
+    assert receipt["schema"] == "legal-reviewed-source-bound-physical-definition-realization-native-build/v3"
+    assert receipt["conditional_theorems"] == manifest["preservation_obligations"]
+    assert receipt["compiled_modules"] == manifest["expected_modules"]
+    assert receipt["theorem_axiom_dependencies"] == dict.fromkeys(manifest["preservation_obligations"], [])
+    assert receipt["bound_component_identity"] == manifest["bound_component_identity"]
+    assert receipt["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert receipt["physical_context"]["physical_request_sha256"] == options["expected_physical_request_sha256"]
+
+    packet = reviewed_live_success_packet_v2(output)
+    raw = dict(packet)["build-receipt.json"]
+    assert native.reviewed_physical_definition_realization_receipt_bytes_v2(
+        receipt, source_bound=True, **profiles) == raw
+    with pytest.raises(ValueError):
+        native.reviewed_physical_definition_realization_receipt_bytes_v2(
+            receipt, source_bound=False, **profiles)
+    pins = dict(options,
+        expected_receipt_sha256=sha(raw),
+        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet, **profiles),
+        expected_binary_sha256=receipt["binary_sha256"],
+        observation_profile=native._REVIEWED_REPLAY_FICTIONAL,
+    )
+    reviewed_retained_no_tools_v2(monkeypatch)
+    result = native.load_reviewed_physical_definition_realization_native_v2(packet, *operands, **pins)
+    assert result["bound_component_identity"] == manifest["bound_component_identity"]
+    assert result["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert result["physical_context"]["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert result["obligations"] == manifest["preservation_obligations"]
+    assert result["retained_observations_consistent"] is result["current_complete_semantics_replayed"] is True
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    for flag in ("native_execution_authenticated", "live_native_success_authenticated",
+                 "original_admitted_parent_custody_authenticated", "release_ready", "Lean_admitted"):
+        assert result[flag] is False
+    assert all(value is False for value in result["authority"].values())
+
+    altered_fields = {key: value for key, value in receipt.items() if key not in {"record_cid", "cid_scope"}}
+    alternate_history = sha(b"another source history")
+    altered_context = {key: value for key, value in receipt["physical_context"].items()
+                       if key not in {"record_cid", "cid_scope"}}
+    altered_context["bound_component_inputs_sha256"] = alternate_history
+    altered_fields["physical_context"] = contracts.seal_record(altered_context)
+    altered_fields["physical_context_sha256"] = sha(canonical(altered_fields["physical_context"]))
+    altered_fields["bound_component_inputs_sha256"] = alternate_history
+    altered = native.reviewed_physical_definition_realization_receipt_bytes_v2(
+        contracts.seal_record(altered_fields), source_bound=True, **profiles)
+    altered_packet = tuple(sorted({**dict(packet), "build-receipt.json": altered}.items()))
+
+    def forbidden_semantic_replay(*args, **kwargs):
+        pytest.fail("a retained receipt with a different history pin must stop before semantic replay")
+
+    monkeypatch.setattr(native, "_reviewed_physical_definition_realization_validate_adapter", forbidden_semantic_replay)
+    with pytest.raises(ValueError, match="retained receipt differs from current whole reviewed semantics or producers"):
+        native.load_reviewed_physical_definition_realization_native_v2(altered_packet, *operands, **dict(pins,
+            expected_receipt_sha256=sha(altered),
+            expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(
+                altered_packet, **profiles),
+        ))
 
 
 def test_reviewed_physical_realization_native_replays_both_envelopes_and_same_unit_consumer(
@@ -5967,6 +6344,52 @@ def test_reviewed_physical_definition_realization_installed_native_uses_one_orig
     assert receipt["physical_context"] == c["preparation"].to_dict()["physical_context"]
     assert len(receipt["conditional_theorems"]) == len(c["preparation"].to_dict()["preservation_obligations"])
     reviewed_whole_norm_consumer_checks_v3(c)
+
+
+def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
+        bound_norm_installed_lake, source_bound_physical_native_case, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    executable, binary_pins = bound_norm_installed_lake
+    operands, options = source_bound_physical_native_case
+    output = tmp_path / "actual-source-bound-physical-whole-norm"
+    handle = native.build_verified_reviewed_physical_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output,
+        timeout_seconds=60)
+    packet = reviewed_live_success_packet_v2(output)
+    files = dict(packet)
+    raw = files["build-receipt.json"]
+    receipt = json.loads(raw)
+    expected_artifact_pins = {name: sha(value) for name, value in packet if name.startswith("compiled/")}
+    receipt_options = dict(current_review=_source_bound_release_review_options(options),
+        expected_receipt_sha256=sha(raw),
+        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet),
+        expected_binary_sha256=binary_pins, expected_compiled_artifact_sha256s=expected_artifact_pins)
+    source_only = {key: value for key, value in options.items()
+                   if key not in ("physical_request_raw", "expected_physical_request_sha256")}
+    with pytest.raises(ValueError, match="live success handle was not issued by this process and native thread"):
+        release.observe_reviewed_source_bound_native_component_v1(handle, packet, *operands,
+            **receipt_options, **source_only)
+    result = release.observe_reviewed_source_bound_native_component_v1(
+        handle, packet, *operands, **receipt_options, **options)
+
+    checked = result["checked_whole_project_observation"]
+    manifest = operands[0].to_dict()
+    assert receipt["binary_sha256"] == binary_pins
+    assert receipt["conditional_theorems"] == manifest["preservation_obligations"]
+    assert set(receipt["compiled_modules"]) == set(manifest["expected_modules"])
+    assert len(checked["obligations"]) == 30
+    assert {row["declaration"] for row in checked["obligations"]} == set(manifest["preservation_obligations"])
+    assert all(row["axiom_dependencies"] == [] for row in checked["obligations"])
+    assert checked["native_execution_authenticated"] is True
+    assert checked["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert checked["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert checked["physical_context_sha256"] == manifest["physical_context_sha256"]
+    assert checked["proof_receipt_issued"] is checked["proof_authority"] is False
+    assert result["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert result["fixture_only"] is True
+    assert result["release_ready"] is result["admitted"] is result["Lean_admitted"] is False
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
 
 
 def test_physical_native_workspace_and_file_caps_keep_exact_declared_compiler_argv():
@@ -7360,15 +7783,25 @@ def test_physical_v4_whole_project_requires_live_selection_before_wire_replay():
 
 @pytest.fixture(scope="module")
 def reviewed_source_bound_realization_native_control_v2(tmp_path_factory):
+    return _source_bound_realization_case(tmp_path_factory.mktemp("source-bound-realization-native-v2"))
+
+
+def _source_bound_realization_case(directory, *, nested=False):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_complete_case
+
+    fixture = _lir02_complete_case(directory, source_owner, mixed=True, nested=nested)
+    return _prepare_source_bound_realization(fixture, nested=nested)
+
+
+def _prepare_source_bound_realization(fixture, *, nested, definition_application_profile=None):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
-    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments, _lir02_complete_case
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments
 
-    directory = tmp_path_factory.mktemp("source-bound-realization-native-v2")
-    fixture = _lir02_complete_case(directory, source_owner, mixed=True)
     source_inputs = _lir02_arguments(fixture)
     source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
     args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
@@ -7397,7 +7830,8 @@ def reviewed_source_bound_realization_native_control_v2(tmp_path_factory):
         graph, admission, *args, **preservation_options)
     realization_options = {
         "expected_preservation_sha256": shared.reviewed_preservation_corpus_sha256(preservation),
-        "definition_application_profile": "whole-norm-definition-expansion/v1",
+        "definition_application_profile": definition_application_profile or (
+            "nested-whole-norm-definition-expansion/v1" if nested else "whole-norm-definition-expansion/v1"),
         **preservation_options,
     }
     realization = shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(
@@ -7407,6 +7841,51 @@ def reviewed_source_bound_realization_native_control_v2(tmp_path_factory):
         **realization_options,
     }
     return (realization, preservation, graph, admission, *args), options
+
+
+def _nested_correction_pair(directory):
+    """Re-review one interpretation against the very same signed source history."""
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+
+    seed = sources._lir02_complete_case(directory, source_owner, mixed=True, nested=True)
+    original = _prepare_source_bound_realization(seed, nested=True)
+    successor = sources._lir02_corrected_governing_case(seed)
+    dependent, governing, duty, permission = successor["case"]["declaration"]["units"]
+    corrected = _prepare_source_bound_realization(successor, nested=True)
+    old, new = (options["bound_component_inputs"]["report"] for _, options in (original, corrected))
+    for key in ("binding_manifest_sha256", "source_history_manifest_ref", "current_epoch_id",
+                "unit_bindings_sha256", "context_bindings"):
+        assert old[key] == new[key]
+    assert old["norm_preparation_sha256"] != new["norm_preparation_sha256"]
+    for key in ("expected_bound_component_inputs_sha256", "expected_admission_sha256",
+                "expected_graph_sha256", "expected_preservation_sha256", "expected_realization_sha256"):
+        assert original[1][key] != corrected[1][key]
+    earlier, revised = (operands[0].to_dict() for operands, _ in (original, corrected))
+    assert earlier["bound_component_identity"] != revised["bound_component_identity"]
+    for key in ("unit_id", "source_occurrence_cid", "source_version_cid", "source_text_sha256"):
+        assert [row[key] for row in earlier["units"]] == [row[key] for row in revised["units"]]
+    assert [a["unit_id"] for a, b in zip(earlier["units"], revised["units"], strict=True)
+            if a["relational_request_sha256"] != b["relational_request_sha256"]] == [governing["unit_id"]]
+    for before, after in zip(earlier["definition_applications"], revised["definition_applications"], strict=True):
+        assert before["original_typed_expression"] == after["original_typed_expression"]
+        assert before["expanded_typed_expression"] != after["expanded_typed_expression"]
+    expanded, direct, mixed = revised["definition_applications"]
+    assert [row["unit_id"] for row in (expanded, direct, mixed)] == [
+        dependent["unit_id"], duty["unit_id"], permission["unit_id"]]
+    assert direct["definition_typed_expression"] == expanded["expanded_typed_expression"]
+    for row, expected in ((expanded, ["officer"]), (direct, ["officer"]), (mixed, ["officer", "supervisor"])):
+        actual = []
+        for path in row["target_typed_paths"]:
+            node = json.loads(row["expanded_typed_expression"])
+            for token in path.split("/")[1:]:
+                node = node[int(token)] if type(node) is list else node[token]
+            assert node["kind"] == "not"
+            atom, = node["arguments"]
+            assert atom["kind"] == "predicate" and atom["symbol"] == "QualifiedForAppointment"
+            actual.append(atom["arguments"][0]["symbol"])
+        assert actual == expected
+    return original, corrected
 
 
 def test_reviewed_source_bound_native_preflight_keeps_both_uses_and_complete_history(
@@ -7529,6 +8008,145 @@ def test_reviewed_source_bound_native_replays_authored_packet_without_live_autho
         native.load_reviewed_source_bound_definition_realization_native_v2(changed_packet, *operands, **altered_pins)
 
 
+def test_reviewed_source_bound_native_reports_compile_failure_despite_zero_exit(
+        reviewed_source_bound_realization_native_control_v2, synthetic_compiler, tmp_path):
+    operands, options = reviewed_source_bound_realization_native_control_v2
+    prepared = operands[0]
+    stdout = reviewed_native_stdout_v2(prepared) + "error: authored compilation failure\n"
+    executable, calls = synthetic_compiler(prepared, stdout=stdout)
+    output = tmp_path / "authored-source-bound-compiler-error"
+    receipt = native.build_reviewed_source_bound_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    assert len(calls) == 1 and receipt["returncode"] == 0
+    assert len(receipt["theorem_axiom_dependencies"]) == 30
+    assert receipt["axiom_observations_passed"] is receipt["build_passed"] is False
+    assert receipt["kernel_proofs_checked"] is receipt["conditional_proofs_verified"] is False
+    assert receipt["axiom_observation_errors"] == ["reported Lean error or malformed diagnostic stream"]
+    assert (output / "stdout.txt").read_text(encoding="utf-8") == stdout
+
+
+def test_reviewed_source_bound_replay_rechecks_retained_compiler_diagnostics(
+        reviewed_source_bound_realization_native_control_v2, synthetic_compiler, monkeypatch, tmp_path):
+    operands, options = reviewed_source_bound_realization_native_control_v2
+    prepared = operands[0]
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    warning = "warning: authored diagnostic mentioning an error condition\n"
+    executable, calls = synthetic_compiler(prepared, stdout=reviewed_native_stdout_v2(prepared),
+        result_changes={"stderr": warning})
+    output = tmp_path / "authored-source-bound-compiler-warning"
+    receipt = native.build_reviewed_source_bound_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    assert receipt["build_passed"] is True
+    packet = reviewed_live_success_packet_v2(output)
+    reviewed_retained_no_tools_v2(monkeypatch)
+
+    def reopen(files):
+        return native.load_reviewed_source_bound_definition_realization_native_v2(files, *operands, **options,
+            expected_receipt_sha256=sha(dict(files)["build-receipt.json"]),
+            expected_packet_sha256=native.reviewed_source_bound_definition_realization_packet_sha256_v2(files, **profiles),
+            expected_binary_sha256=receipt["binary_sha256"],
+            observation_profile=native._REVIEWED_REPLAY_FICTIONAL)
+
+    assert reopen(packet)["retained_observations_consistent"] is True
+
+    # Model a historical authored observation whose status and diagnostic disagree.
+    # Rebind only the diagnostic's ordinary byte references in this fictional packet.
+    contents = dict(packet)
+    error_text = '{"severity":"error","data":"authored compilation failure"}\n'
+    raw = error_text.encode("utf-8")
+    contents["stderr.txt"] = raw
+    changed = deepcopy(receipt)
+    changed["stderr"] = error_text
+    changed["log_sha256"]["stderr.txt"] = sha(raw)
+    changed["log_bytes"]["stderr.txt"] = len(raw)
+    changed["reviewed_execution_evidence"]["raw_logs"]["stderr.txt"] = {"sha256": sha(raw), "bytes": len(raw)}
+    changed = contracts.seal_record({key: item for key, item in changed.items() if key not in {"record_cid", "cid_scope"}})
+    contents["build-receipt.json"] = native.reviewed_source_bound_definition_realization_receipt_bytes_v2(
+        changed, **profiles)
+    with pytest.raises(ValueError, match="retained exact preservation obligation/axiom reports differ"):
+        reopen(tuple(sorted(contents.items())))
+    assert len(calls) == 1
+
+
+def test_modal_source_bound_retained_packet_requires_explicit_profile_and_preserves_premises(
+        tmp_path, synthetic_compiler, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from tests.unit.logic.autoformal.test_legal_corpus_shared_lake import _reviewed_source_bound_modal_case
+
+    modal = "modal-whole-norm-definition-expansion/v1"
+    fixture = _reviewed_source_bound_modal_case(tmp_path, source_owner)
+    operands, options = _prepare_source_bound_realization(
+        fixture, nested=False, definition_application_profile=modal)
+    prepared = operands[0]
+    manifest = prepared.to_dict()
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    executable, calls = synthetic_compiler(prepared, stdout=reviewed_native_stdout_v2(prepared))
+    output = tmp_path / "authored-modal-source-bound"
+    receipt = native.build_reviewed_source_bound_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    packet = reviewed_live_success_packet_v2(output)
+    raw = dict(packet)["build-receipt.json"]
+    assert len(calls) == 1
+    assert receipt["profile"].endswith("+reviewed-source-use/v1+" + modal)
+    assert native.reviewed_source_bound_definition_realization_receipt_bytes_v2(receipt, **profiles) == raw
+    with pytest.raises(ValueError, match="exact complete realization native receipt"):
+        native.reviewed_source_bound_definition_realization_receipt_bytes_v2(
+            receipt, instance_identity_profile=profiles["instance_identity_profile"])
+
+    pins = {
+        **options,
+        "expected_receipt_sha256": sha(raw),
+        "expected_packet_sha256": native.reviewed_source_bound_definition_realization_packet_sha256_v2(packet, **profiles),
+        "expected_binary_sha256": receipt["binary_sha256"],
+        "observation_profile": native._REVIEWED_REPLAY_FICTIONAL,
+    }
+    reviewed_retained_no_tools_v2(monkeypatch)
+    replay = native.load_reviewed_source_bound_definition_realization_native_v2(packet, *operands, **pins)
+    assert replay["definition_application_profile"] == modal
+    assert replay["current_complete_semantics_replayed"] is True
+    assert replay["bound_component_identity"] == manifest["bound_component_identity"]
+    assert replay["bound_component_inputs_sha256"] == manifest["bound_component_inputs_sha256"]
+    assert replay["obligations"] == manifest["preservation_obligations"]
+    assert replay["definition_application_obligations"] == manifest["definition_application_obligations"]
+    for flag in ("source_definition_premise_all_times", "pointwise_modal_congruence_premise_required"):
+        assert replay["support_profile"][flag] is receipt["support_profile"][flag] is True
+    assert replay["native_execution_authenticated"] is replay["live_native_success_authenticated"] is False
+    assert replay["release_ready"] is replay["Lean_admitted"] is False
+    assert replay["training_mask"] == replay["evaluation_gold_mask"] == 0
+
+    without_selection = {key: value for key, value in pins.items() if key != "definition_application_profile"}
+    with pytest.raises(ValueError, match="exact complete realization native receipt"):
+        native.load_reviewed_source_bound_definition_realization_native_v2(packet, *operands, **without_selection)
+
+
+def test_source_bound_nested_receipt_refuses_resigned_governing_correction(
+        tmp_path, synthetic_compiler, monkeypatch):
+    """A fully pinned old packet cannot certify the corrected definition or its two uses."""
+    original, corrected = _nested_correction_pair(tmp_path)
+    operands, options = original
+    prepared = operands[0]
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    executable, calls = synthetic_compiler(prepared, stdout=reviewed_native_stdout_v2(prepared))
+    output = tmp_path / "before-correction"
+    receipt = native.build_reviewed_source_bound_definition_realization_native_v2(
+        *operands, **options, lake_executable=str(executable), output_directory=output, timeout_seconds=12)
+    packet = reviewed_live_success_packet_v2(output)
+    pins = dict(expected_receipt_sha256=sha(dict(packet)["build-receipt.json"]),
+                expected_packet_sha256=native.reviewed_source_bound_definition_realization_packet_sha256_v2(
+                    packet, **profiles),
+                expected_binary_sha256=receipt["binary_sha256"],
+                observation_profile=native._REVIEWED_REPLAY_FICTIONAL)
+    reviewed_retained_no_tools_v2(monkeypatch)
+    result = native.load_reviewed_source_bound_definition_realization_native_v2(packet, *operands, **options, **pins)
+    assert result["retained_observations_consistent"] is True
+    assert result["current_complete_semantics_replayed"] is True
+    assert result["live_native_success_authenticated"] is False
+    revised, current = corrected
+    with pytest.raises(ValueError, match="retained receipt differs from current whole reviewed semantics or producers"):
+        native.load_reviewed_source_bound_definition_realization_native_v2(packet, *revised, **current, **pins)
+    assert len(calls) == 1
+
+
 def _source_bound_release_review_options(options):
     return {
         "registry_sha256": options["expected_registry_sha256"],
@@ -7539,10 +8157,123 @@ def _source_bound_release_review_options(options):
     }
 
 
+@pytest.fixture(scope="module")
+def _source_bound_release_review_case(tmp_path_factory):
+    import inspect
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as reviews
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as fixture
+
+    case = fixture._lir02_complete_case(tmp_path_factory.mktemp("source-bound-review"), sources, mixed=True)
+    component = fixture._lir02_arguments(case)
+    report = sources.prepare_bound_norm_component_v2(**component)
+    inputs = dict(report=report, expected_report_sha256=reviews.norm.norm_review_sha256(report),
+                  preparation_inputs=component)
+    args, kwargs = case["norm_fixture"].reviewed_assessment_arguments_v2(reviews, case["case"])
+    admission = reviews.assess_reviewed_norm_admission_v3(*args, **kwargs)
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    original = inspect.signature(reviews.assess_reviewed_norm_admission_v3).bind(*args, **kwargs)
+    identity, pin = sources.validate_bound_norm_component_for_admission_v1(
+        inputs, dict(original.arguments), admission_version="v3")
+    source_options = dict(bound_component_inputs=inputs, expected_bound_component_inputs_sha256=pin,
+                          expected_bound_component_identity=identity)
+    return args, kwargs, admission, source_options
+
+
+def test_source_bound_release_review_uses_selected_source_binding_time(_source_bound_release_review_case):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as fixture
+
+    args, kwargs, admission, source_options = _source_bound_release_review_case
+    selection = _source_bound_release_review_options(kwargs)
+    selection["at_time_utc"] = "2026-10-15T13:59:59Z"
+    assert release._assess_release_source_bound_current_review(
+        args, kwargs, admission, selection, **source_options)["at_time_utc"] == selection["at_time_utc"]
+
+    selection["at_time_utc"] = fixture.BOUND_REVIEW_EXPIRES
+    assert release._assess_release_current_review(
+        args, kwargs, admission, selection)["at_time_utc"] == fixture.BOUND_REVIEW_EXPIRES
+    with pytest.raises(ValueError, match="source binding reviews are not current at downstream admission time"):
+        release._assess_release_source_bound_current_review(args, kwargs, admission, selection, **source_options)
+
+
+@pytest.mark.parametrize("successor", ["healthy", "key-revoked", "principal-revoked",
+                                     "wrong-pin", "wrong-domain", "same-generation"])
+def test_source_bound_release_applies_current_source_binding_trust(_source_bound_release_review_case, successor):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review_owner
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    args, kwargs, admission, source_options = _source_bound_release_review_case
+    component = source_options["bound_component_inputs"]
+    binding_inputs = component["preparation_inputs"]["binding_replay_inputs"]
+    registry = deepcopy(binding_inputs["binding_registry"])
+    policy = deepcopy(binding_inputs["binding_policy"])
+    binding_pin = source_options["expected_bound_component_inputs_sha256"]
+    historical_identity = deepcopy(source_options["expected_bound_component_identity"])
+    selection = _source_bound_release_review_options(kwargs)
+    signers = {claim["key_id"] for group in binding_inputs["binding_groups"] for claim in group["reviews"]}
+    key = next(key for key in registry["keys"] if key["key_id"] in signers)
+    if successor != "same-generation":
+        registry["generation"] += 1
+    if successor == "key-revoked":
+        key["revoked_at_utc"] = selection["at_time_utc"]
+    elif successor == "principal-revoked":
+        registry["revoked_principals"].append(
+            {"principal_id": key["principal_id"], "revoked_at_utc": selection["at_time_utc"]})
+    if successor in {"key-revoked", "principal-revoked"}:
+        registry["revocation_generation"] += 1
+    if successor == "wrong-domain":
+        policy["action"], policy["audience"] = args[2]["action"], args[2]["audience"]
+    registry_pin = review_owner.digest(registry)
+    policy["registry_sha256"] = registry_pin
+    trust = {"registry": registry, "policy": policy,
+             "expected_registry_sha256": (binding_inputs["expected_binding_registry_sha256"]
+                                          if successor == "wrong-pin" else registry_pin),
+             "expected_policy_sha256": review_owner.digest(policy)}
+    selection["current_source_binding_trust"] = trust
+    if successor == "healthy":
+        observation = release._assess_release_source_bound_current_review(
+            args, kwargs, admission, selection, **source_options)
+        assert observation["at_time_utc"] == kwargs["at_time_utc"]
+        assert observation["caller_observation_sha256"] == sha(release._canonical(selection))
+        assert observation["current_source_binding_trust"] == {
+            "input_sha256": review_owner.digest(trust),
+            "registry_sha256": registry_pin,
+            "policy_sha256": trust["expected_policy_sha256"],
+            "evaluation_time_utc": kwargs["at_time_utc"],
+            "registry_freshness_authenticated": False,
+        }
+    else:
+        reason = {
+            "key-revoked": "current_trust_key_revoked",
+            "principal-revoked": "current_trust_principal_revoked",
+            "wrong-pin": "independently pinned trust input differs",
+            "wrong-domain": "review authority scope differs",
+            "same-generation": "current endpoint trust registry is not a comparable generation",
+        }[successor]
+        with pytest.raises(ValueError, match=reason):
+            release._assess_release_source_bound_current_review(
+                args, kwargs, admission, selection, **source_options)
+    assert source_options["expected_bound_component_identity"] == historical_identity
+    assert review_owner.digest(binding_inputs["binding_registry"]) == binding_inputs["expected_binding_registry_sha256"]
+    assert review_owner.digest(binding_inputs["binding_policy"]) == binding_inputs["expected_binding_policy_sha256"]
+    assert fixture_digest_for_source_trust(component) == binding_pin
+
+
+def fixture_digest_for_source_trust(component):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    return norm._snapshot(component)[1]
+
+
 @pytest.mark.parametrize(("refusal", "message"), [
     ("missing-current-review", "current review"),
     ("invalid-artifact-path", "compiled"),
     ("unissued-handle", "live success handle was not issued by this process and native thread"),
+    ("unissued-source-trust-handle", "live success handle was not issued by this process and native thread"),
+    ("unissued-physical-handle", "live success handle was not issued by this process and native thread"),
+    ("missing-physical-pin", "physical request bytes and independent pin must be paired"),
     ("rebound-current-review", "loaded-owner implementation binding differs"),
 ])
 def test_source_bound_release_refuses_invalid_selections_before_project_replay(refusal, message, monkeypatch):
@@ -7561,8 +8292,18 @@ def test_source_bound_release_refuses_invalid_selections_before_project_replay(r
         review = None
     elif refusal == "invalid-artifact-path":
         compiled = {"project/Fictional.olean": compiled["compiled/Fictional.olean"]}
+    elif refusal == "unissued-source-trust-handle":
+        review["current_source_binding_trust"] = {
+            "registry": {}, "policy": {}, "expected_registry_sha256": independent_pin,
+            "expected_policy_sha256": independent_pin,
+        }
     elif refusal == "rebound-current-review":
         monkeypatch.setattr(release, "_assess_release_current_review", lambda *args: pytest.fail("replacement review called"))
+    physical_options = {}
+    if refusal in ("unissued-physical-handle", "missing-physical-pin"):
+        physical_options["physical_request_raw"] = b"unopened fictional physical request"
+    if refusal == "unissued-physical-handle":
+        physical_options["expected_physical_request_sha256"] = sha(physical_options["physical_request_raw"])
     handle = object.__new__(native.VerifiedReviewedPreservationNativeSuccess)
     # None of the project, packet or signed admission inputs can be opened.
     unavailable = object()
@@ -7578,6 +8319,7 @@ def test_source_bound_release_refuses_invalid_selections_before_project_replay(r
             expected_bound_component_inputs_sha256=independent_pin,
             instance_identity_profile="reviewed-source-use/v1",
             definition_application_profile="whole-norm-definition-expansion/v1",
+            **physical_options,
         )
 
 
@@ -7617,11 +8359,353 @@ def test_source_bound_release_current_review_refuses_stale_or_revoked_inputs(rev
 
 def test_reviewed_source_bound_native_installed_preserves_history_through_retained_and_original_handle_replay(
         bound_norm_installed_lake, reviewed_source_bound_realization_native_control_v2, tmp_path):
+    _assert_source_bound_component_replay(bound_norm_installed_lake,
+        reviewed_source_bound_realization_native_control_v2, tmp_path)
+
+
+def test_source_bound_nested_installed_lean_checks_all40_with_current_review(bound_norm_installed_lake, tmp_path):
+    case = _source_bound_realization_case(tmp_path, nested=True)
+    manifest = case[0][0].to_dict()
+    assert len(manifest["expected_modules"]) == 11
+    assert len(manifest["preservation_obligations"]) == 40
+    assert len(manifest["definition_application_obligations"]) == 6
+    _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path, nested_target=True)
+
+
+def _enter_nested_measurement_scope(scope):
+    """Move only this dedicated test process into its tighter, transient user scope."""
+    import subprocess
+    import time
+
+    assert scope.is_absolute() and scope.resolve() == scope and not scope.exists()
+    assert scope.name.startswith("legalir-nested-") and scope.name.endswith(".scope")
+    subprocess.run([
+        "/usr/bin/busctl", "--user", "--timeout=5s", "call", "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit",
+        "ssa(sv)a(sa(sv))", scope.name, "fail", "8", "PIDs", "au", "1", str(os.getpid()),
+        "MemoryMax", "t", "2147483648", "MemorySwapMax", "t", "0", "OOMPolicy", "s", "kill",
+        "CPUQuotaPerSecUSec", "t", "1000000", "CPUQuotaPeriodUSec", "t", "100000",
+        "TasksMax", "t", "16", "CollectMode", "s", "inactive-or-failed", "0",
+    ], check=True, timeout=8, capture_output=True)
+    end = time.monotonic() + 5
+    path = "0::/" + str(scope.relative_to("/sys/fs/cgroup"))
+    while Path("/proc/self/cgroup").read_text().strip() != path:
+        assert time.monotonic() < end, "dedicated measurement scope did not start"
+        time.sleep(0.02)
+
+
+def test_source_bound_nested_installed_lean_measures_one_kernel_attempt(bound_norm_installed_lake, tmp_path, request):
+    """Build with the original parent, then measure just the selected kernel invocation."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.existing_resource_scheduler import (
+        open_existing_scheduler,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import ResourceLane
+
+    raw = os.environ.get("IPFS_DATASETS_NESTED_MEASUREMENT_SCOPE")
+    if not raw:
+        pytest.skip("a dedicated nested measurement scope and existing scheduler are required")
+    scope = Path(raw)
+    assert scope.is_absolute() and scope.name.endswith(".scope") and scope.resolve() == scope
+    assert request.session.testscollected == 1, "run this opt-in test in its own process"
+    scheduler = open_existing_scheduler(
+        Path(os.environ["IPFS_DATASETS_RESOURCE_SCHEDULER_PATH"]),
+        os.environ["IPFS_DATASETS_NESTED_SCHEDULER_POLICY_SHA256"])
+    with scheduler.acquire(ResourceLane.HAMMER_LEAN, cpu_slots=1, memory_mb=3072,
+                           child_process_slots=4, timeout=30, request_id=scope.name) as lease:
+        case = _source_bound_realization_case(tmp_path, nested=True)
+        _assert_source_bound_component_replay(
+            bound_norm_installed_lake, case, tmp_path, nested_target=True,
+            measurement={"scope_root": scope.parent, "scope_path": scope, "parent_lease": lease})
+    assert lease.released
+
+
+def _assert_nested_measurement(args, options, planned, tmp_path, measurement):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import ResourceLane
+
+    # The original project has finished. Admit one serial theorem invocation
+    # on the host before entering its tighter, 16-task measurement scope.
+    with measurement["parent_lease"].acquire_child(
+            lane=ResourceLane.VALIDATION, cpu_slots=1, memory_mb=1536,
+            child_process_slots=1, timeout=30, request_id="native-prover:native") as child:
+        _enter_nested_measurement_scope(measurement["scope_path"])
+        _check_measured_replay(args, options, planned, tmp_path, dict(measurement, validation_lease=child))
+    assert child.released
+
+
+def _check_measured_replay(args, options, planned, tmp_path, measurement):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_elaboration_v2 as probes
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_elaboration_native_v2 as reader
+    from ipfs_datasets_py.logic.ir_core import protocols
+
+    target = options["nested_fol_target"]
+    replay = probes.prepare_source_bound_nested_fol_kernel_replay_v2(
+        args[2], expected_request_sha256=planned.digest, **target)
+    pin = probes.preparation_sha256(replay)
+    wrong_lease = dict(measurement, validation_lease=measurement["parent_lease"])
+    with pytest.raises(ValueError, match="live nested validation lease"):
+        reader.measure_source_bound_nested_fol_kernel_replay_v2(
+            *args, expected_replay_preparation_sha256=pin, **wrong_lease, **options)
+    rejected = (object.__new__(native.VerifiedReviewedPreservationNativeSuccess), *args[1:])
+    with pytest.raises(ValueError, match="live success handle was not issued"):
+        reader.measure_source_bound_nested_fol_kernel_replay_v2(
+            *rejected, expected_replay_preparation_sha256=pin, **measurement, **options)
+    attempt, result, stdout, stderr = reader.measure_source_bound_nested_fol_kernel_replay_v2(
+        *args, expected_replay_preparation_sha256=pin, **measurement, **options)
+    assert attempt.status is protocols.AttemptStatus.SUCCEEDED
+    assert result.status is protocols.ResultStatus.UNKNOWN and not result.is_theorem_proof
+    assert result.attempt_digest == attempt.digest and attempt.request_digest == result.request_digest == planned.digest
+    assert attempt.usage == result.usage and not attempt.usage.exceeds(planned.bounds)
+    assert all(value > 0 for value in attempt.usage.to_dict().values())
+    envelope = canonical({"attempt": attempt.to_dict(), "result": result.to_dict()})
+    body = result.payload.to_dict()
+    proof = body["evidence"]
+    assert proof["replay"]["stdout_sha256"] == sha(stdout) and not stderr
+    assert proof["replay"]["steps"] == attempt.usage.steps
+    assert proof["process"]["command"][1:] == ["-j1", "-DElab.async=false", "NestedWholeNorm.lean"]
+    with pytest.raises(protocols.AuthorityMismatchError, match="execution_profile_qualified"):
+        protocols.ProofResult.from_dict(dict(result.to_dict(), status="proved"))
+    with pytest.raises(protocols.AuthorityMismatchError, match="dispatch_qualified"):
+        protocols.ProofResult.for_attempt(
+            planned, attempt, authority=result.authority, result_id="substitution",
+            status=protocols.ResultStatus.PROVED, payload={})
+    assert body["authority"] and not any(body["authority"].values())
+    assert body["proof_receipt_issued"] is body["execution_profile_qualified"] is False
+    assert attempt.usage.peak_memory_bytes == proof["scope_closed"]["memory_peak_bytes"]
+    (name, script), = replay.files
+    files = dict(args[1])
+    files[name] = script.encode("utf-8")
+    for key, record in proof["returned"].items():
+        assert {"bytes": len(files[key]), "sha256": sha(files[key])} == record
+    assert len(proof["returned"]) == 12
+    assert attempt.usage.output_bytes == len(envelope) + len(stdout) + len(stderr) + sum(
+        len(files[key]) for key in proof["returned"])
+    claim, = target["projection"].claims
+    with pytest.raises(protocols.AuthorityMismatchError):
+        protocols.ProofReceipt.issue(
+            claim, planned, attempt, result, receipt_id="unavailable", verifier="test")
+    output = tmp_path / "nested-measured-attempt"
+    output.mkdir()
+    for leaf, raw in (("attempt-and-result.json", envelope), ("stdout.txt", stdout), ("stderr.txt", stderr),
+                      (name, files[name]), ("preparation.json", canonical(replay.to_dict()))):
+        (output / leaf).write_bytes(raw)
+
+
+def _run_nested_fol_probe(toolchain, receipt, packet, compiled_pins, tmp_path, probe, leaf):
+    import time
+
+    executable, binary_pins = toolchain
+    lean = executable.parent / "lean"
+    assert native._binary_recheck(binary_pins) and str(lean) in binary_pins
+    assert receipt["binary_sha256"] == binary_pins and receipt["toolchain"] == TOOLCHAIN
+    (script, source), = probe.files
+    files = {script: source.encode("utf-8")}
+    compiled = dict(packet)
+    assert set(compiled_pins) == set(receipt["artifact_files"].values()) == {
+        "compiled/" + module.replace(".", "/") + ".olean" for module in receipt["compiled_modules"]}
+    for path, name in receipt["artifact_files"].items():
+        raw = compiled[name]
+        assert name not in files and len(raw) == receipt["artifact_bytes"][path]
+        assert sha(raw) == compiled_pins[name] == receipt["artifact_sha256"][path]
+        files[name] = raw
+    assert len(files) == 12 and sum(map(len, files.values())) <= 8 * 1024**2
+    command = (str(lean), script)
+    request = process.ToolRunRequest(
+        argv=command, input_files=files, output_paths=tuple(sorted(files)),
+        environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1", "LEAN_PATH": "compiled"},
+        owned_process_observation=True, limits=process.ToolRunLimits(
+            timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=1536 * 1024**2,
+            max_input_bytes=8 * 1024**2, max_workspace_bytes=8 * 1024**2,
+            max_output_bytes=2 * 1024**2, max_output_files=len(files)))
+    runner = process.BoundedToolRunner(workspace_root=tmp_path)
+    before = time.monotonic_ns()
+    run = runner.run(request)
+    elapsed_ns = time.monotonic_ns() - before
+    directory = tmp_path / leaf
+    directory.mkdir()
+    out, err = run.stdout.encode("utf-8"), run.stderr.encode("utf-8")
+    (directory / script).write_bytes(files[script])
+    (directory / "stdout.txt").write_bytes(out)
+    (directory / "stderr.txt").write_bytes(err)
+    assert native._binary_recheck(binary_pins) and run.runtime is process.ToolRuntime.NATIVE
+    assert tuple(run.command) == command and run.ok and type(run.returncode) is int and run.returncode == 0
+    assert not (run.unavailable or run.timed_out or run.cancelled or run.resource_exhausted
+                or run.workspace_limit_exceeded or run.output_truncated or run.error)
+    assert run.workspace_cleaned is True and run.output_files == files
+    assert type(run.pid) is int and run.pid > 0 and run.native_lifecycle is not None
+    assert native._observed_process_scope(run.native_lifecycle, run.pid, process)
+    return directory, out, err, run, elapsed_ns
+
+
+def _check_nested_fol_kernel_type(toolchain, project, receipt, packet, compiled_pins, tmp_path, *, measure=False):
+    """Use the same eleven compiled modules and inspect the indirect duty in isolation."""
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_elaboration_v2 as probes
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_claims_v2 as claims
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_elaboration_native_v2 as reader
+
+    theorem = receipt["compiled_modules"][-2] + ".unit_2_whole_norm_definition_expansion"
+    assert receipt["theorem_axiom_dependencies"][theorem] == []
+    options = dict(expected_realization_sha256=receipt["preparation_full_canonical_sha256"], theorem=theorem)
+    probe = probes.prepare_source_bound_nested_fol_type_probe_v2(project, **options)
+    directory, out, err, _, _ = _run_nested_fol_probe(
+        toolchain, receipt, packet, compiled_pins, tmp_path, probe, "nested-fol-type")
+    options.update(expected_stdout_sha256=sha(out), expected_stderr_sha256=sha(err))
+    candidate = claims.prepare_source_bound_nested_fol_kernel_claim_v2(project, out, err, **options)
+    digest = claims.projection_sha256(candidate)
+    assert claims.validate_source_bound_nested_fol_kernel_claim_v2(
+        candidate, project, out, err, expected_projection_sha256=digest, **options) == candidate
+    claim, = candidate.claims
+    assert claim.declaration_id == theorem and not claim.assumptions
+    assert claim.metadata["quantified_hypothesis_count"] == 2
+    assert candidate.to_dict()["proof_usable"] is False
+    (directory / "projection.json").write_bytes(candidate.projection_json.encode("utf-8"))
+
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from ipfs_datasets_py.logic.ir_core import protocols
+
+    dependent, governing, norm, _ = project.to_dict()["units"]
+    target = dict(**options, projection=candidate, stdout_raw=out, stderr_raw=err,
+                  expected_projection_sha256=digest, expected_unit_id=norm["unit_id"],
+                  expected_definition_unit_ids=(dependent["unit_id"], governing["unit_id"]),
+                  bounds=protocols.ExecutionBounds(timeout_ms=60_000, max_steps=100_000,
+                                                   max_memory_bytes=2 * 1024**3, max_output_bytes=4 * 1024**2))
+    planned = planner.prepare_source_bound_nested_fol_kernel_request_v2(project, **target)
+    assert planned.claim_digest == claim.digest and planned.obligation_digest == claim.obligations[0].digest
+    (directory / "request.json").write_bytes(canonical(planned.to_dict()))
+
+    if measure:
+        return target, planned
+
+    # Reuse the exact compiled modules without reusing the earlier process
+    # outcome. The fresh check inserts the original theorem body into a
+    # private kernel environment and reports its own raw heartbeat delta.
+    replay = probes.prepare_source_bound_nested_fol_kernel_replay_v2(
+        project, expected_request_sha256=planned.digest, **target)
+    pin = probes.preparation_sha256(replay)
+    folder, stdout, stderr, run, elapsed_ns = _run_nested_fol_probe(
+        toolchain, receipt, packet, compiled_pins, tmp_path, replay, "nested-fol-kernel-replay")
+    observed = reader.read_source_bound_nested_fol_kernel_replay_v2(
+        project, stdout, stderr, expected_request_sha256=planned.digest,
+        expected_preparation_sha256=pin, expected_report_sha256=sha(stdout),
+        expected_error_sha256=sha(stderr), **target)
+    assert observed["theorem"] == theorem and observed["request_sha256"] == planned.digest
+    assert observed["proof_usable"] is False and not any(observed["authority"].values())
+    assert 0 < observed["steps"] <= planned.bounds.max_steps
+    assert 0 < elapsed_ns <= planned.bounds.timeout_ms * 1_000_000
+    assert run.resource_observation is not None and run.resource_observation.dispatched
+    returned = sum(map(len, run.output_files.values())) + len(stdout) + len(stderr)
+    assert returned <= planned.bounds.max_output_bytes
+    # Keep the sampled process observation and exact returned bytes separate
+    # from the missing aggregate peak and backend result accounting.
+    (folder / "measurement.json").write_bytes(canonical({
+        "observation": observed, "invocation_elapsed_ns": elapsed_ns,
+        "command": list(run.command), "pid": run.pid, "returncode": run.returncode,
+        "workspace_cleaned": run.workspace_cleaned, "binary_sha256": toolchain[1],
+        "sampled_rss_bytes": run.resource_observation.rss_peak_sampled_bytes,
+        "returned_files_and_log_bytes": returned,
+        "returned_files": {key: {"bytes": len(value), "sha256": sha(value)}
+                           for key, value in run.output_files.items()},
+        "theorem_receipt_issued": False,
+    }))
+    return target, planned
+
+
+def test_source_bound_corrected_nested_installed_lean_checks_current_review(bound_norm_installed_lake, tmp_path):
+    """Check the revised project and its fixture label at the final observation boundary."""
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    if not hasattr(sys, "monitoring"):
+        pytest.skip("the targeted closing callback requires Python 3.12 monitoring")
+    original, corrected = _nested_correction_pair(tmp_path)
+    admission = corrected[0][3]
+    assert admission["fixture_only"] is True
+
+    def observe(handle, packet, *operands, **kwargs):
+        # A fresh issued result cannot be reopened with the previous, valid signed inputs.
+        prior, options = original
+        with pytest.raises(ValueError, match="exact issued live success original inputs required"):
+            native.load_verified_reviewed_source_bound_definition_realization_native_v2(
+                handle, packet, *prior, **options, expected_receipt_sha256=kwargs["expected_receipt_sha256"],
+                expected_packet_sha256=kwargs["expected_packet_sha256"],
+                expected_binary_sha256=kwargs["expected_binary_sha256"])
+
+        # Exercise the real closing guard without replacing any loaded owner.
+        # The caller changes its copy after the final original-input comparison.
+        observer = release.observe_reviewed_source_bound_native_component_v1
+        monitor = sys.monitoring
+        tool = next(i for i in range(6) if monitor.get_tool(i) is None)
+        guards = 0
+
+        def on_call(code, offset, callee, first_arg):
+            nonlocal guards
+            if callee is release._joined_release_guard:
+                guards += 1
+                if guards == 2:
+                    admission["fixture_only"] = False
+
+        monitor.use_tool_id(tool, "source-bound caller edit")
+        try:
+            monitor.register_callback(tool, monitor.events.CALL, on_call)
+            monitor.set_local_events(tool, observer.__code__, monitor.events.CALL)
+            report = observer(handle, packet, *operands, **kwargs)
+            assert guards == 2 and admission["fixture_only"] is False
+            assert report["fixture_only"] is True
+            return report
+        finally:
+            monitor.set_local_events(tool, observer.__code__, 0)
+            monitor.register_callback(tool, monitor.events.CALL, None)
+            monitor.free_tool_id(tool)
+            admission["fixture_only"] = True
+
+    _assert_source_bound_component_replay(bound_norm_installed_lake, corrected, tmp_path, observe=observe)
+
+
+def test_source_bound_nested_installed_lean_rechecks_governing_dependency(bound_norm_installed_lake, tmp_path):
+    """A genuine old project can be opened only under consistent review observations."""
+    from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    original, corrected = _nested_correction_pair(tmp_path)
+    _, options = original
+    declaration = options["preparation_inputs"]["declaration"]
+    dependent, governing, _, _ = declaration["units"]
+    assert dependent["parent_unit_ids"] == [governing["unit_id"]]
+    root, identity = declaration["component_id"], governing["ir_artifact_id"]
+    current = options["observed_artifact_sha256s"]
+    revised = corrected[1]["observed_artifact_sha256s"]
+    assert current.keys() == revised.keys()
+    assert {key for key in current if current[key] != revised[key]} == {root, identity}
+    request = corrected[1]["preparation_inputs"]["relational_inputs"][governing["unit_id"]]
+    assert revised[identity] == sha(request["request_raw"])
+
+    def observe(handle, packet, *operands, current_review, **kwargs):
+        # Keep the old declaration, both signed claims, and all the other
+        # artifact and binary pins. A changed root alone could mask this test.
+        assert current_review["observed_artifact_sha256s"] == current
+        for value in (revised[identity], None):
+            changed = deepcopy(current_review)
+            changed["observed_artifact_sha256s"][identity] = value
+            with pytest.raises(release.ReleaseCoordinatorError, match="current review has unresolved admission blockers"):
+                release.observe_reviewed_source_bound_native_component_v1(
+                    handle, packet, *operands, current_review=changed, **kwargs)
+        omitted = deepcopy(current_review)
+        del omitted["observed_artifact_sha256s"][identity]
+        with pytest.raises(dependencies.GraphDependencyError, match="observations must account for every artifact"):
+            release.observe_reviewed_source_bound_native_component_v1(
+                handle, packet, *operands, current_review=omitted, **kwargs)
+        # The original observation remains reproducible as a historical control.
+        return release.observe_reviewed_source_bound_native_component_v1(
+            handle, packet, *operands, current_review=current_review, **kwargs)
+
+    _assert_source_bound_component_replay(bound_norm_installed_lake, original, tmp_path, observe=observe)
+
+
+def _assert_source_bound_component_replay(bound_norm_installed_lake, case, tmp_path, *, observe=None,
+                                          nested_target=False, measurement=None):
     from ipfs_datasets_py.logic.autoformal import corpus_qualification as qualification
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
     executable, binary_pins = bound_norm_installed_lake
-    operands, options = reviewed_source_bound_realization_native_control_v2
+    operands, options = case
     profiles = {
         key: options[key] for key in ("instance_identity_profile", "definition_application_profile")
     }
@@ -7652,7 +8736,18 @@ def test_reviewed_source_bound_native_installed_preserves_history_through_retain
         "expected_binary_sha256": binary_pins,
     }
     current_review = _source_bound_release_review_options(options)
-    report = release.observe_reviewed_source_bound_native_component_v1(
+    if observe is None:
+        observe = release.observe_reviewed_source_bound_native_component_v1
+    if nested_target:
+        target, planned = _check_nested_fol_kernel_type(
+            bound_norm_installed_lake, operands[0], receipt, packet, compiled_pins, tmp_path,
+            measure=measurement is not None)
+        pinned.update(nested_fol_target=target, expected_nested_request_sha256=planned.digest)
+        with pytest.raises(ValueError, match="nested kernel request differs"):
+            observe(handle, packet, *operands, current_review=current_review,
+                    expected_compiled_artifact_sha256s=compiled_pins,
+                    **dict(pinned, expected_nested_request_sha256=sha(b"wrong request")))
+    report = observe(
         handle, packet, *operands, current_review=current_review,
         expected_compiled_artifact_sha256s=compiled_pins, **pinned)
     live = report["native_opening"]
@@ -7683,6 +8778,18 @@ def test_reviewed_source_bound_native_installed_preserves_history_through_retain
     assert all(item["axiom_dependencies"] == [] for item in whole["obligations"])
     assert whole["bound_component_identity"] == manifest["bound_component_identity"]
     assert whole["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    if nested_target:
+        evidence = report["nested_fol_request_observation"]
+        assert evidence["checked_whole_project_cid"] == whole["record_cid"]
+        assert evidence["current_review_observation_cid"] == review["record_cid"]
+        assert evidence["request_digest"] == planned.digest
+        assert evidence["kernel_projection_sha256"] == target["expected_projection_sha256"]
+        assert evidence["declaration"] == planned.declaration_id
+        assert evidence["premises_remain_quantified"] is evidence["fixture_only"] is True
+        assert evidence["type_capture_execution_authenticated"] is evidence["request_dispatched"] is False
+        assert evidence["proof_authority"] is evidence["proof_receipt_issued"] is False
+    else:
+        assert "nested_fol_request_observation" not in report
 
     record, eligibility = report["declared_qualification"], report["declared_eligibility"]
     for name in ("native_translation", "lean_compilation"):
@@ -7694,7 +8801,13 @@ def test_reviewed_source_bound_native_installed_preserves_history_through_retain
     assert eligibility["views"]["reviewed_graph"]["declared_eligible"] is True
     assert eligibility["views"]["checked_lean"]["declared_eligible"] is False
     assert all(eligibility[key] is record[key] is False for key in qualification.AUTHORITY_FIELDS)
+    if measurement is not None:
+        _assert_nested_measurement(
+            (handle, packet, *operands),
+            dict(pinned, current_review=current_review, expected_compiled_artifact_sha256s=compiled_pins),
+            planned, tmp_path, measurement)
     (tmp_path / "checked-source-bound-component.json").write_bytes(canonical(report))
+    return whole, packet
 
 
 def test_native_report_requires_physical_line(base, synthetic_compiler, tmp_path):
@@ -7705,3 +8818,114 @@ def test_native_report_requires_physical_line(base, synthetic_compiler, tmp_path
     assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is False
     assert receipt['conditional_proofs_verified'] is False
     assert_no_authority(receipt)
+
+
+def test_source_bound_nested_lean_expands_both_reviewed_definitions(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    reviewed_retained_no_tools_v2(monkeypatch)
+    operands, options = _source_bound_realization_case(tmp_path, nested=True)
+    prepared, preservation, graph, admission, *args = operands
+    checked = native.validate_reviewed_source_bound_definition_realization_native_v2(*operands, **options)
+    assert checked == prepared
+    manifest = prepared.to_dict()
+    dependent, parent, duty, permission = manifest["units"]
+    assert manifest["upstream_manifest"] == preservation.to_dict()
+    assert manifest["profile"].endswith("+reviewed-source-use/v1+nested-whole-norm-definition-expansion/v1")
+    assert manifest["support_profile"]["single_unary_Object_definition"] is False
+    assert manifest["support_profile"]["cross_unit_definition_application_proved"] is False
+    assert len(manifest["expected_modules"]) == 11
+    assert len(set(manifest["preservation_obligations"])) == 40
+    assert manifest["preservation_obligations"][:20] == preservation.to_dict()["preservation_obligations"]
+    assert manifest["definition_application_obligations"] == manifest["preservation_obligations"][-6:]
+    assert manifest["proof_status"] == "not_executed" and manifest["training_mask"] == 0
+    assert not any(manifest["authority"].values())
+    chain, first, second = manifest["definition_applications"]
+    assert [row["unit_id"] for row in (chain, first, second)] == [
+        dependent["unit_id"], duty["unit_id"], permission["unit_id"]]
+    assert [row["definition_unit_id"] for row in (chain, first, second)] == [
+        parent["unit_id"], dependent["unit_id"], parent["unit_id"]]
+    assert [len(row["target_typed_paths"]) for row in (chain, first, second)] == [1, 1, 2]
+    assert [first["definition_use_record_cid"], second["definition_use_record_cid"]] == [
+        row["record_cid"] for row in graph["definition_use_records"]]
+    edge, = [row for row in graph["graph"]["edges"] if row["relation"] == "USES_DEFINITION"
+             and row["evidence_cids"] == [dependent["graph_ast_record_cid"], parent["graph_ast_record_cid"],
+                                           graph["admission_record"]["record_cid"]]]
+    assert chain["definition_edge_cid"] == edge["record_cid"]
+    assert chain["expanded_typed_expression"] == first["definition_typed_expression"]
+    assert chain["definition_typed_expression"] == second["definition_typed_expression"]
+    for row in (first, second):
+        expanded = json.loads(row["expanded_typed_expression"])
+        for replacement in row["replacement_records"]:
+            atom = shared._reviewed_definition_application_at(expanded, replacement["target_typed_path"])
+            assert atom["symbol"] == "QualifiedForAppointment"
+            assert atom["arguments"][0]["symbol"] == replacement["target_argument"]["symbol"]
+    assert [r["target_argument"]["symbol"] for r in second["replacement_records"]] == ["officer", "supervisor"]
+    source = dict(prepared.files)[manifest["expected_modules"][-2].replace(".", "/") + ".lean"]
+    assert "governingObjectAtoms base atoms" in source
+    assert source.count("#print axioms ") == 20
+    conditional = next(row for row in manifest["theorem_bindings"]
+                       if row["theorem"].endswith(f'.unit_{duty["ordinal"]}_whole_norm_definition_expansion'))
+    assert dependent["instance_module"] + ".typedSourceAst" in conditional["declaration"]
+    assert parent["instance_module"] + ".typedSourceAst" in conditional["declaration"]
+    assert conditional["binding"]["desired_equivalence_hypothesis"] is False
+    for old_profile in (None, "whole-norm-definition-expansion/v1"):
+        old = {k: v for k, v in options.items() if k != "expected_realization_sha256"}
+        old["definition_application_profile"] = old_profile
+        with pytest.raises(ValueError, match="one complete definition"):
+            shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(
+                preservation, graph, admission, *args, **old)
+
+    def replay_rows(damaged):
+        return shared._reviewed_definition_application_rows(
+            damaged["definition_applications"], damaged["selection"], damaged["units"],
+            definition_application_profile=options["definition_application_profile"])
+
+    for mutation in ("nested-path", "direct-owner", "governing-argument", "omitted-use", "reversed", "stale-donor"):
+        changed = json.loads(prepared.manifest_json)
+        nested, norm, other = changed["definition_applications"]
+        if mutation == "nested-path":
+            changed["selection"]["governing_edge"]["use"]["target_typed_paths"] = ["/root/arguments/0/arguments/0"]
+        elif mutation == "direct-owner":
+            changed["selection"]["occurrences"][0]["definition_unit_id"] = parent["unit_id"]
+        elif mutation == "governing-argument":
+            other["replacement_records"][1]["target_argument"]["symbol"] = "officer"
+        elif mutation == "omitted-use":
+            other["target_typed_paths"].pop()
+        elif mutation == "reversed":
+            changed["definition_applications"].reverse()
+        else:
+            norm["definition_typed_expression"] = nested["original_typed_expression"]
+            norm["definition_typed_expression_sha256"] = nested["original_typed_expression_sha256"]
+        with pytest.raises(ValueError):
+            replay_rows(changed)
+
+
+@pytest.mark.parametrize("hasher", ["reviewed_definition_realization_packet_sha256_v1",
+                                     "reviewed_physical_definition_realization_packet_sha256_v2"])
+def test_nested_definition_packets_require_source_bound_domain(hasher):
+    packet = (("build-receipt.json", b"{}"),)
+    profiles = dict(instance_identity_profile="reviewed-source-use/v1",
+                    definition_application_profile="nested-whole-norm-definition-expansion/v1")
+    assert len(native.reviewed_source_bound_definition_realization_packet_sha256_v2(packet, **profiles)) == 64
+    with pytest.raises(ValueError, match="source-bound"):
+        getattr(native, hasher)(packet, **profiles)
+
+
+def test_modal_definition_packets_require_nonphysical_source_bound_source_use():
+    packet = (("build-receipt.json", b"{}"),)
+    modal = "modal-whole-norm-definition-expansion/v1"
+    profiles = dict(instance_identity_profile="reviewed-source-use/v1",
+                    definition_application_profile=modal)
+    assert len(native.reviewed_source_bound_definition_realization_packet_sha256_v2(packet, **profiles)) == 64
+    with pytest.raises(ValueError, match="source-bound source-use"):
+        native.reviewed_source_bound_definition_realization_packet_sha256_v2(
+            packet, definition_application_profile=modal)
+    for other in (native.reviewed_definition_realization_packet_sha256_v1,
+                  native.reviewed_physical_definition_realization_packet_sha256_v2):
+        with pytest.raises(ValueError, match="source-bound"):
+            other(packet, **profiles)
+    with pytest.raises(ValueError, match="nonphysical source-bound live handle"):
+        native._live_handle_entry(object(), reviewed_version=4, **profiles)
+    with pytest.raises(ValueError, match="not issued by this process and native thread"):
+        native._live_handle_entry(object(), reviewed_version=6, **profiles)
