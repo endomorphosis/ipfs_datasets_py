@@ -8,10 +8,11 @@ limit before any of it is sent to Lake.
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import os
 import re
 import shutil
-import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -272,21 +273,65 @@ def _observation(result) -> dict[str, Any]:
     return observation
 
 
-def _check_process(observed, command, file_bytes: int) -> None:
+def _limits(timeout: int | None = None):
+    from ..backends.process import ToolRunLimits
+
+    if timeout is None:
+        return ToolRunLimits(timeout_seconds=15, max_output_bytes=16_384, resident_memory_bytes=512 << 20)
+    if type(timeout) is not int or not 0 < timeout <= 180:
+        raise LakeProbeError("invalid_build_bounds")
+    return ToolRunLimits(timeout_seconds=timeout, cpu_seconds=timeout,
+        resident_memory_bytes=1536 << 20, max_output_bytes=8 << 20, max_input_bytes=2 << 20,
+        max_workspace_bytes=256 << 20, max_output_files=2 * _MAX_MODULES + 2)
+
+
+def _nonnegative(value) -> bool:
+    return type(value) in (float, int) and 0 <= value < math.inf
+
+
+def _check_resources(resources, elapsed, timeout) -> None:
+    from ..backends import process
+
+    if (type(resources) is not dict or resources.get("schema") != "native-tool-resource-observation/v1"
+            or resources.get("dispatched") is not True or resources.get("cause_known") is not True
+            or resources.get("observed_trigger") != "completed" or resources.get("trigger_stage") != "process_exit"
+            or resources.get("signal_number", 0) is not None or not _nonnegative(elapsed)):
+        raise LakeProbeError("invalid Lake resource observation")
+    admission = resources.get("admission")
+    effective = resources.get("effective_limits")
+    requested = dict(process._tool_resource_limit_envelope(_limits(timeout)))
+    rss = resources.get("rss")
+    if (type(admission) is not dict or type(admission.get("ambient_operation_present")) is not bool
+            or not _nonnegative(admission.get("shared_deadline_monotonic"))
+            or not _nonnegative(admission.get("scheduler_acquire_seconds"))
+            or admission["scheduler_acquire_seconds"] > elapsed
+            or admission.get("requested_limits") != requested
+            or type(effective) is not dict or set(effective) != set(requested)
+            or type(rss) is not dict or rss.get("cap_bytes") != requested["resident_memory_bytes"]):
+        raise LakeProbeError("invalid Lake admission")
+    # The owner shortens the remaining wall budget and may inherit stricter CPU/file limits.
+    for key, limit in requested.items():
+        value = effective[key]
+        if key in {"wall_seconds", "cpu_seconds_configured", "cpu_soft_seconds",
+                   "cpu_hard_seconds", "file_bytes"} and limit is not None:
+            if not _nonnegative(value) or not 0 < value <= limit:
+                raise LakeProbeError("invalid Lake limit")
+        elif type(value) is not type(limit) or value != limit:
+            raise LakeProbeError("invalid Lake limit")
+
+
+def _check_process(observed, command, file_bytes: int, *, timeout: int | None = None) -> None:
     from .uscode_definitions import _require_clean_native_observation
 
     try:
         _require_clean_native_observation(observed, command, "lake_failed")
     except ValueError as exc:
         raise LakeProbeError("lake_failed") from exc
-    resources = observed.get("resource_observation")
+    _check_resources(observed.get("resource_observation"), observed.get("elapsed_seconds"), timeout)
     sizes = observed.get("capture")
     expected = {"stdout_bytes": len(observed["stdout"].encode()),
                 "stderr_bytes": len(observed["stderr"].encode()), "output_file_bytes": file_bytes}
-    if (type(resources) is not dict or resources.get("dispatched") is not True
-            or resources.get("observed_trigger") != "completed"
-            or type(resources.get("admission")) is not dict
-            or type(sizes) is not dict or sizes != expected
+    if (type(sizes) is not dict or sizes != expected
             or any(type(v) is not int for v in sizes.values())):
         raise LakeProbeError("lake_failed")
 
@@ -309,7 +354,12 @@ def _build_evidence_digest(evidence) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def _check_lake_evidence(evidence, files, modules, *, target: str) -> None:
+_BUILT = re.compile(
+    r"(?m)^[ \t]*(?:[✔✓][ \t]*)?(?:\[\d+/\d+\][ \t]*)?Built ([\w.]+)(?: \([^\n]*\))?[ \t]*$"
+)
+
+
+def _check_lake_evidence(evidence, files, modules, *, target: str, timeout: int = 180) -> None:
     """Check consistency of a local observation. This is neither authentication nor a proof."""
     if type(evidence) is not dict or evidence.get("schema") != "lake-compiled-modules/v1":
         raise LakeProbeError("missing Lake compilation evidence")
@@ -331,9 +381,10 @@ def _check_lake_evidence(evidence, files, modules, *, target: str) -> None:
             raise LakeProbeError("invalid compiled object")
         size += item["bytes"]
     build = evidence.get("build")
-    _check_process(build, [lake, "build", target], size)
+    _check_process(build, [lake, "build", target], size, timeout=timeout)
     output = build["stdout"] + "\n" + build["stderr"]
-    if "error:" in output or re.search(r"\b(?:sorry|sorryAx)\b", output):
+    if ("error:" in output or re.search(r"\b(?:sorry|sorryAx)\b", output)
+            or sorted(_BUILT.findall(output)) != sorted(modules)):
         raise LakeProbeError("lake_failed")
 
 
@@ -360,8 +411,7 @@ def _run_lake_project(lake: str, files: Mapping[str, str], modules: Sequence[str
     for name in ("lean", "lake"):
         command = (str(binary.with_name(name)), "--version")
         measured = runner.run(process.ToolRunRequest(argv=command, owned_process_observation=True,
-            limits=process.ToolRunLimits(timeout_seconds=15, max_output_bytes=16_384,
-                                         resident_memory_bytes=512 << 20)))
+            limits=_limits()))
         probes[name] = _observation(measured)
         _check_process(probes[name], list(command), 0)
     # Single-file fixtures can use a different installed Lean. Law always supplies its own pin.
@@ -380,9 +430,7 @@ def _run_lake_project(lake: str, files: Mapping[str, str], modules: Sequence[str
     result = runner.run(process.ToolRunRequest(
         argv=command, input_files=inputs, output_paths=outputs, owned_process_observation=True,
         environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "1"},
-        limits=process.ToolRunLimits(timeout_seconds=timeout, cpu_seconds=timeout,
-            resident_memory_bytes=1536 << 20, max_output_bytes=8 << 20, max_input_bytes=2 << 20,
-            max_workspace_bytes=256 << 20, max_output_files=2 * _MAX_MODULES + 2)))
+        limits=_limits(timeout)))
     log = result.stdout + "\n" + result.stderr
     _, passed = _check_build_observation(result, command, outputs)
     response = {"returncode": result.returncode, "log": log[-8000:], "error": "lake_failed"}
@@ -397,7 +445,7 @@ def _run_lake_project(lake: str, files: Mapping[str, str], modules: Sequence[str
         "objects": {k: _file_record(result.output_files[k]) for k in paths.values()},
         "build": _observation(result),
     }
-    _check_lake_evidence(evidence, inputs, modules, target=target)
+    _check_lake_evidence(evidence, inputs, modules, target=target, timeout=timeout)
     return {**response, "error": "", "evidence": evidence}
 
 
@@ -444,7 +492,7 @@ def lake_check(source: str, *, timeout: int = 180) -> dict[str, Any]:
     if evidence:
         build = evidence["build"]
         output = build["stdout"] + "\n" + build["stderr"]
-        built = re.search(r"(?m)^[ \t]*(?:[✔✓][ \t]*)?(?:\[\d+/\d+\][ \t]*)?Built Legal(?: \([^\n]*\))?[ \t]*$", output)
+        built = _BUILT.findall(output) == ["Legal"]
         if built:
             # Supervisor status remains bounded even for large compiler transcripts.
             receipt["evidence_sha256"] = _build_evidence_digest(evidence)
