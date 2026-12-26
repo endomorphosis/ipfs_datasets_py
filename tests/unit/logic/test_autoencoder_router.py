@@ -772,3 +772,20 @@ def test_saved_decoder_output_must_match_the_source(method, decoded, expected):
     report = getattr(router, method)([{"id": "notice", "text": text}], {"captures": [capture]})
     assert report["agrees"] is expected
     assert report["admitted"] is False
+
+
+def test_multi_rule_saved_projection_requires_all_occurrences():
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+    from ipfs_datasets_py.logic.autoformal.autoencoder_router import agreement_census
+
+    text = "The agency shall publish notice. The officer shall not disclose the files."
+    outcome = compile_span(AutoformalSession(), text, "notice")
+    rule = {"rules": outcome["rules"]}
+    sample = {"id": "notice", "text": text, "rule": rule}
+    report = agreement_census([sample], {})
+    assert report["agrees"] is True
+    assert report["rows"][0]["rule"] == rule
+    for bad in (rule["rules"][0], {"rules": list(reversed(rule["rules"]))}):
+        bad_report = agreement_census([{**sample, "rule": bad}], {})
+        assert bad_report["agrees"] is False
+        assert bad_report["rows"][0]["reason"] == "compiled_rule_mismatch"

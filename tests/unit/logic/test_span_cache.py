@@ -1274,3 +1274,126 @@ def test_gap_replay_persists_only_against_the_exact_current_source(tmp_path, cha
             assert count == 0 and cache.list_gaps() == before
     finally:
         cache.close()
+
+
+@pytest.mark.parametrize("route", ["census", "worker", "pending", "recensus"])
+def test_multi_rule_seal_survives_reopen_and_parquet_as_one_occurrence(tmp_path, route):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    source = ("The officer shall retain records. The clerk shall keep the journal. "
+              "The clerk shall keep the journal.")
+    span = {"source_span_id": "sample", "legal_id": "fixture", "text": source}
+    result = compile_span(AutoformalSession(), source, "sample")
+    first, second, repeated = result["rules"]
+    assert result["compilation_complete"] is True and first != second == repeated
+    expected = {"rules": [first, second, repeated]}
+    row = {**span, "agrees": True, "rule": first, "decompiled": result["decompiled"],
+           "compiler_result": result, "compiler_input_mode": "source", "compiler_input": source}
+    path = tmp_path / "fixture.duckdb"
+    cache = SpanCache(path)
+    try:
+        cache.enqueue([span])
+        if route == "census":
+            assert cache.apply_census({"rows": [row]})["sealed"] == 1
+        elif route == "worker":
+            assert cache.claim_batch("test", limit=1)
+            assert cache.complete_claimed([row])["sealed"] == 1
+        elif route == "pending":
+            assert cache.process_pending(lambda text: result)["sealed"] == 1
+        else:
+            prior = {"population": {"tasks": [{**span, "source_text": source}]}}
+            tick = recensus_open_todos(prior, lambda text: result, span_cache=cache)
+            assert tick["agreement"]["rows"][0]["rule"] == expected
+        assert row["rule"] == first and result["rule"] == first
+    finally:
+        cache.close()
+    cache = SpanCache(path)
+    try:
+        hit = cache.skip_compile("sample", source_text=source)
+        assert hit["rule"] == expected and hit["rules"] == expected["rules"]
+        assert hit["admitted"] is hit["formalized"] is False
+        stored, = cache.sealed_rows()
+        assert json.loads(stored["rule_json"]) == expected
+        assert ("actor", "clerk") in {(x["kind"], x["value"]) for x in cache.term_groups()}
+        assert ("object", "the journal") in {(x["kind"], x["value"]) for x in cache.term_groups()}
+        build_span_cache_package([stored], tmp_path / "export")
+        grouped = span_groups_from_parquet(tmp_path / "export" / "sealed-spans.parquet")
+        assert grouped["terms"] == cache.term_groups()
+        assert grouped["statutes"] == cache.statute_groups()
+        clause, = grouped["statutes"]["fixture"]
+        assert clause["source_span_id"] == "sample" and clause["rule"] == expected
+        prior = {"population": {"tasks": [{**span, "source_text": source}]}}
+        tick = recensus_open_todos(prior, lambda _: pytest.fail("recompiled"), span_cache=cache)
+        saved, = tick["agreement"]["rows"]
+        assert saved["skipped_compile"] is True and saved["rule"] == expected
+        assert cache.skip_compile("sample", source_text=source + "x") is None
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("change", ["first", "drop", "reverse", "repeated", "channel", "timing", "components"])
+def test_multi_rule_saved_rule_drift_cannot_seal_a_decode(tmp_path, change):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+    from ipfs_datasets_py.logic.autoformal.span_agreement import decide_span
+
+    source = "The officer shall retain records. The clerk shall keep the journal."
+    compiled = compile_span(AutoformalSession(), source, "sample")
+    row = {"source_span_id": "sample", "text": source, "agrees": True, "rule": deepcopy(compiled["rule"]),
+           "compiler_result": compiled, "compiler_input_mode": "decoded", "compiler_input": source,
+           "decompiled": compiled["decompiled"], "repair": {"autoencoder": {"decoded_text": source}}}
+    rules = compiled["rules"]
+    if change == "first":
+        row["rule"]["modality"] = "P"
+    elif change == "drop":
+        rules.pop()
+    elif change == "reverse":
+        rules.reverse()
+    elif change == "repeated":
+        rules.append(rules[-1])
+    elif change == "channel":
+        row["rules"] = rules[:1]
+    elif change == "timing":
+        rules[1]["temporal"] = ["tomorrow"]
+    else:
+        compiled["components"] = compiled["components"][:1]
+    saved = deepcopy(row)
+    decision = decide_span(row, lake_ok=True)
+    assert decision["agrees"] is decision["census"]["agree"] is False
+    assert decision["reason"] == "strict_roundtrip_failed"
+    cache = SpanCache(tmp_path / "refused.duckdb")
+    try:
+        assert cache.apply_census({"rows": [row]})["gaps"] == 1
+        assert cache.skip_compile("sample") is None and not cache.term_groups()
+        assert row == saved
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("malformed", [
+    {"rules": []}, {"rules": [None]}, {"rules": [{"actor": "clerk"}]},
+    {"rules": [{}], "actor": "clerk"},
+])
+def test_multi_rule_malformed_cache_payload_does_not_skip_compilation(tmp_path, malformed):
+    cache = SpanCache(tmp_path / "malformed.duckdb")
+    try:
+        cache.apply_census({"rows": [_agreed()]})
+        cache._db.execute("UPDATE span_cache SET rule_json = ?", [json.dumps(malformed)])
+        assert cache.skip_compile("s1") is None
+        assert cache.pending()[0]["reason"] == "incomplete_compile_cache"
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("mode", [None, 1, "source", "source_fallback", "decoded", "omitted"])
+def test_missing_compiler_mode_or_unbound_input_cannot_seal(tmp_path, mode):
+    row = dict(_agreed(), compiler_input_mode=mode, compiler_input="The agency may hide records.",
+               repair={"autoencoder": {"decoded_text": "The agency may hide records."}})
+    if mode == "omitted":
+        del row["compiler_input_mode"]
+    cache = SpanCache(tmp_path / "mode.duckdb")
+    try:
+        assert cache.apply_census({"rows": [row]})["sealed"] == 0
+        assert cache.skip_compile("s1") is None
+    finally:
+        cache.close()

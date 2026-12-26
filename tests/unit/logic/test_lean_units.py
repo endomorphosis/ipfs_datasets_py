@@ -301,3 +301,24 @@ def test_probe_and_reused_receipt_do_not_promote_a_string_flag():
     assert observed["lake_ok"] is False
     reused = lake_receipt(source, dict(observed, lake_ok="false"))
     assert reused["lake_ok"] is False
+
+
+def test_multi_rule_unit_numbers_every_norm_and_repeated_occurrence():
+    first = {"modality": "O", "actor": "officer", "action": "retain", "object": "records"}
+    second = {"modality": "P", "actor": "clerk", "action": "keep", "object": "journal"}
+    row = {"source_span_id": "sample", "source_sha256": "a" * 64,
+           "rule": {"rules": [first, second, second]}}
+    unit = statute_lean_unit("sample", [row])
+    assert unit["count"] == unit["rendered_rule_count"] == 3 and unit["span_count"] == 1
+    assert unit["overflow_ids"] == [] and not unit["unsupported_rule_ids"]
+    assert unit["lean"].count("theorem normBoundary") == 3
+    assert len({line.split()[-1] for line in unit["lean"].splitlines()
+                if line.startswith("def clauseFingerprint")}) == 3
+    assert unit["admitted"] is unit["formalized"] is False
+    row["rule"]["rules"] = [first, *([second] * 24)]
+    unit = statute_lean_unit("sample", [row])
+    assert unit["kind"] == "lean_unit_overflow" and unit["count"] == 24
+    assert unit["overflow_ids"] == ["sample#rule-25"]
+    row["rule"]["rules"] = [first, {**second, "actor": ""}]
+    unit = statute_lean_unit("sample", [row])
+    assert unit["rendered_rule_count"] == 1 and unit["unsupported_rule_ids"] == ["sample#rule-2"]

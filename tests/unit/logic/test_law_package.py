@@ -1083,3 +1083,18 @@ def test_law_receipt_rechecks_module_at_replacement(law, tmp_path, monkeypatch):
         apply_lake_result(project, receipt)
     assert manifest.read_bytes() == saved
     assert list(manifest.parent.iterdir()) == [manifest]
+
+
+def test_multi_rule_package_distinguishes_duplicate_norms_under_one_span(law):
+    table = pq.read_table(law["spans"])
+    rows = table.to_pylist()
+    first, second = [json.loads(row["rule_json"]) for row in rows[:2]]
+    rows[0]["rule_json"] = json.dumps({"rules": [first, second, second]})
+    _write(law["spans"], rows, table.schema)
+    package = assemble_law_package(law["stitch"], law["spans"])
+    section = _joined(package["files"], "Law/Title/T1/S1")
+    assert section.count(" : Law.Kernel.Clause :=") == 4
+    names = [line.split()[1] for line in section.splitlines() if " : Law.Kernel.Clause :=" in line]
+    assert len(set(names)) == 4
+    assert all(f"clause_span_theft_rule_{ordinal}" in names for ordinal in (1, 2, 3))
+    assert "stitch:span-theft:actor" not in section

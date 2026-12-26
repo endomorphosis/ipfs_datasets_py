@@ -209,3 +209,22 @@ def test_lookup_orders_exact_roles_before_labels_and_mentions() -> None:
     assert found["rows"][0]["admitted"] is False and found["formalized"] is False
     assert found["category"] == "act"
     assert found["kinds"] == ["action"]
+
+
+def test_multi_rule_term_roles_stay_with_their_own_actor_and_ordinal():
+    from ipfs_datasets_py.logic.autoformal.entity_cache import _open_stitch_slots
+    from ipfs_datasets_py.logic.autoformal.meta_ontology import occurrences_for_span, mention_for_span
+
+    first = {"modality": "O", "actor": "officer", "action": "retain", "object": "records"}
+    second = {"modality": "P", "actor": "clerk", "action": "keep", "object": "journal"}
+    row = {"source_span_id": "s", "text": "The officer, the clerk and the court.",
+           "rule": {"rules": [first, second, second]}}
+    assert _open_stitch_slots(row) == []
+    found = [item for item in occurrences_for_span(row) if item["kind"] == "actor"]
+    assert [(f["participant"], f["act"], f["rule_ordinal"], f["span_id"]) for f in found] == [
+        ("officer", "retain", 1, "s"), ("clerk", "keep", 2, "s"), ("clerk", "keep", 3, "s")]
+    assert all(f["formula"] for f in found)
+    assert mention_for_span(row, "clerk") is None
+    assert not mention_for_span(row, "court")["formula"]
+    row["rule"]["rules"][1] = {**second, "actor": ""}
+    assert _open_stitch_slots(row) == ["stitch:s#rule-2:actor"]

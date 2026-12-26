@@ -699,3 +699,44 @@ def test_evidence_preserves_both_sides_of_a_changed_decoded_duty(mode):
     assert row["source_text"] == source and row["decoded_text"] == decoded
     assert row["admitted"] is row["formalized"] is False
     assert json.loads(row["repair_json"])["census"]["replication_gap"] == "different_rules"
+
+
+@pytest.mark.parametrize("mode", ["source", "decoded"])
+def test_multi_rule_evidence_reopens_exact_ast_without_inventing_components(tmp_path, mode):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+    from ipfs_datasets_py.logic.autoformal.span_cache_exchange import compiled_rows_from_evidence, exchange_from_compiled
+
+    text = ("The officer shall retain records. The clerk shall keep the journal. "
+            "The clerk shall keep the journal.")
+    original = compile_span(AutoformalSession(), text, "sample")
+    rows = generate_span_evidence(
+        [{"id": "sample", "text": text}], compiler_input_mode=mode,
+        capture=lambda value: _scored(value, [{"op": "O", "predicate": "retain"}]),
+        lake_limit=0, lake_successes=0, code_identity="authored",
+    )
+    path = tmp_path / "rows.parquet"
+    write_span_evidence_parquet(rows, path)
+    row, = pq.read_table(path).to_pylist()
+    assert row["sealed"] is True and row["formalized"] is row["admitted"] is False
+    assert json.loads(row["rule_json"]) == {"rules": original["rules"]}
+    assert json.loads(row["repair_json"])["compiler"]["rule"] == json.loads(row["rule_json"])
+    replay, = compiled_rows_from_evidence([row])
+    assert replay["compiler_result"]["rules"] == original["rules"]
+    assert "components" not in replay["compiler_result"]
+    result = exchange_from_compiled([replay], agent_id="authored")
+    census, = result["census"]
+    assert json.loads(census["compiler_rules_json"]) == original["rules"]
+    assert census["compilation_complete"] is None
+    assert json.loads(census["compiler_components_json"]) == []
+
+
+def test_multi_rule_evidence_rejects_conflicting_aliases():
+    from ipfs_datasets_py.logic.autoformal.span_cache_exchange import compiled_rows_from_evidence
+
+    text = "The officer shall retain records. The clerk shall keep the journal."
+    row, = generate_span_evidence(
+        [{"id": "sample", "text": text}], capture=lambda text: _scored(text, []),
+        lake_limit=0, lake_successes=0, code_identity="authored",
+    )
+    with pytest.raises(SpanEvidenceError):
+        compiled_rows_from_evidence([{**row, "compiler_result": {"rules": []}}])
