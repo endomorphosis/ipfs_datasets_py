@@ -2969,6 +2969,8 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
                                quantity=False,chain=False,classes=False,nouns=False,trees=False,enumeration=False,
                                collection=False):
     """Require exact predictions, roles and argument order from the local native consumer."""
+    from . import uscode_definitions as defs
+
     script = (pairs._enumeration_reader() if enumeration else
               pairs._action_replay_source() if actions else pairs._list_replay_source())
     message = "checked action roles\n" if actions else "checked numbered roles\n"
@@ -2988,24 +2990,15 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
         script,message=pairs._collection_readback(),"checked group alternatives\n"
     result = proof["dispatch"]
     obs = _pinned(directory/"replay.json",result["process_sha256"])
-    lifecycle = obs.get("native_lifecycle")
-    pid = obs.get("pid")
-    returncode = obs.get("returncode")
+    defs._require_clean_native_observation(
+        obs, [str(executable), "--run", "Replay.lean"], "different argument replay",
+    )
     require(result["passed"] is True and result["match"] is True
             and type(result["rows"]) is type(result["expected"]) is int
             and result["rows"]==result["expected"]==expected.count(b"\n")>0
             and result["observed_sha256"]==result["expected_sha256"]==sha(expected)==file_sha(directory/"observed.tsv")
             and result["source_sha256"]==sha(script.encode())==file_sha(directory/"Replay.lean")
-            and obs["command"]==[str(executable),"--run","Replay.lean"] and obs["runtime"]=="native"
-            and type(pid) is int and pid > 0 and type(returncode) is int and returncode == 0
-            and obs["stderr"] == obs["error"] == ""
-            and all(obs.get(flag) is False for flag in (
-                "output_truncated", "workspace_limit_exceeded", "timed_out", "cancelled",
-                "unavailable", "resource_exhausted",
-            ))
-            and obs.get("workspace_cleaned") is True and type(lifecycle) is dict
-            and lifecycle.get("cleanup_confirmed") is True
-            and obs["stdout"]==message, "different argument replay")
+            and obs["stderr"] == "" and obs["stdout"] == message, "different argument replay")
 
 
 def _cached_list_policy(data, evidence, pin, *, source_partitions_sha256,

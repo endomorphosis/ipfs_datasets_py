@@ -1581,6 +1581,9 @@ def _compiled_replay(inputs, *, receipt, script_source, expected, out, executabl
 
 def _require_clean_native_observation(obs, command, message):
     """Validate a saved successful native process before reading its proof output."""
+    from .legal_corpus_definition_use_native_v2 import _reviewed_native_lifecycle_from_dict
+    from ..backends import process
+
     require(type(obs) is dict, message)
     pid, returncode, lifecycle = obs.get("pid"), obs.get("returncode"), obs.get("native_lifecycle")
     require(obs.get("command") == command and obs.get("runtime") == "native"
@@ -1591,6 +1594,15 @@ def _require_clean_native_observation(obs, command, message):
                 "unavailable", "timed_out", "workspace_limit_exceeded", "process_tree_terminated"))
             and obs.get("workspace_cleaned") is True
             and type(lifecycle) is dict and lifecycle.get("cleanup_confirmed") is True, message)
+    # The stored summary alone cannot establish cleanup or identify the child.
+    # Decode the parent's sampled observation. This does not attest containment.
+    try:
+        observed = _reviewed_native_lifecycle_from_dict(lifecycle, process)
+    except ValueError as exc:
+        raise ValueError(message) from exc
+    require(observed is not None and observed.cleanup_confirmed
+            and observed.leader.pid == pid and observed.leader.parent_pid == observed.parent_pid,
+            message)
 
 
 def _saved_native_tool(obs, binaries, tool, message):
