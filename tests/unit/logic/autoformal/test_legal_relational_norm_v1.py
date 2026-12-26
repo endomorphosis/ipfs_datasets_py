@@ -784,6 +784,16 @@ def test_mixed_rehashed_report_cannot_replace_exact_projection(mixed_retained_re
             expected_report_sha256=bridge.mixed_relational_norm_report_sha256(report))
 
 
+@pytest.mark.parametrize("operator", ["O", "P", "F"])
+def test_object_modal_requires_exact_bool_result(operator):
+    request = approval_request(operator=operator)
+    modal = next(node for _, node in _mixed_typed_nodes(request["expression"]["root"])
+                 if node["kind"] == "extension")
+    modal["sort"] = signatures.LogicSort("Bool", kind="parametric", arguments=(OBJECT,)).to_dict()
+    with pytest.raises(ValueError, match="legacy modal result must be exact Bool"):
+        prepare(_mixed_reseal_expression(request))
+
+
 def test_mixed_wrong_independent_request_pin_refuses_before_operation_imports(
         mixed_retained_reports, monkeypatch):
     def forbidden():
@@ -802,7 +812,7 @@ def mixed_installed_lean():
     if not selected:
         pytest.skip("set IPFS_DATASETS_MIXED_RELATIONAL_NATIVE_LEAN for separately admitted native checks")
     executable = Path(selected)
-    expected = Path("/home/barberb/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lean")
+    expected = Path("<LOCAL_HOME>/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lean")
     assert executable == executable.resolve(strict=True) == expected and not executable.is_symlink()
     raw = executable.read_bytes()
     assert raw.startswith(b"\x7fELF")

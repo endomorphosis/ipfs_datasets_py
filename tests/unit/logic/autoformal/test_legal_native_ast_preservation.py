@@ -1337,6 +1337,105 @@ def test_mixed_preservation_covers_full_closed_sorted_boolean_and_modal_grammar(
     assert meta["typed_ast_node_count"] == report["counts"]["nodes"] <= 512
     assert meta["support_profile"]["source_carriers_may_be_empty"] is True
 
+    domains = {"Object": (0, 1), "EventFrame": ("event",), "TimeFrame": ("authored-time",)}
+    for guarded, excepted, link_holds, expected in (
+        (False, False, False, True),
+        (False, True, False, True),
+        (True, False, False, False),
+        (True, True, False, True),
+        (True, False, True, True),
+    ):
+        def atoms(name, values, ambient):
+            if name == "Guard":
+                return guarded and values == (0,)
+            if name == "Excepted":
+                return excepted and values == (0,)
+            assert name == "Link"
+            return link_holds and values == (0, 1)
+
+        def interpretation(operator, body, ambient):
+            assert operator == modal
+            return body(ambient)
+
+        assert fixtures._mixed_typed_truth(captured["request"]["expression"]["root"],
+            domains, atoms, interpretation) is expected
+        assert fixtures._mixed_renderer_truth(report["renderer_ast"]["root"],
+            domains, atoms, interpretation) is expected
+
+
+@pytest.mark.parametrize("modal", ["O", "P", "F"])
+@pytest.mark.parametrize("sort_name", ["Object", "EventFrame", "TimeFrame", "parametric-bool"])
+def test_mixed_guarded_modal_requires_exact_bool_result(mixed_preservation_fixtures, modal, sort_name):
+    fixtures = mixed_preservation_fixtures
+    request = _mixed_sorted_request(fixtures, modal=modal)
+    node = next(node for _, node in fixtures._mixed_typed_nodes(request["expression"]["root"])
+                if node["kind"] == "extension")
+    sort = (fixtures.signatures.LogicSort("Bool", kind="parametric", arguments=(fixtures.OBJECT,))
+            if sort_name == "parametric-bool" else fixtures.signatures.LogicSort(sort_name))
+    node["sort"] = sort.to_dict()
+    with pytest.raises(ValueError, match="legacy modal result must be exact Bool"):
+        _mixed_preservation_capture(fixtures, fixtures._mixed_reseal_expression(request))
+
+
+@pytest.mark.parametrize("mutation", ["disjoined_guard", "exception_polarity",
+    "excepted_recipient", "guard_inside_modality"])
+def test_mixed_guarded_exception_rejects_resealed_semantic_mutations(mixed_preservation_fixtures, mutation):
+    from ipfs_datasets_py.logic.formalization.autoencoder.native_family_lean_emitters import sorted_relational_document
+
+    fixtures = mixed_preservation_fixtures
+    original = _mixed_preservation_capture(fixtures, _mixed_sorted_request(fixtures))
+    changed = deepcopy(original)
+    report = changed["report"]
+    renderer = report["renderer_ast"]
+    current = renderer["root"]
+    while current["formula"]["node_type"] == "QuantifiedFormula":
+        current = current["formula"]
+    rule = current["formula"]
+    guard, modal = rule["left"], rule["right"]
+    assert rule["operator"]["value"] == "→" and guard["operator"]["value"] == "∧"
+    if mutation == "disjoined_guard":
+        guard["operator"]["value"] = "∨"
+    elif mutation == "exception_polarity":
+        guard["right"] = guard["right"]["formula"]
+    elif mutation == "excepted_recipient":
+        guard["right"]["formula"]["arguments"][0]["name"] = "y"
+    else:
+        rule["right"] = modal["formula"]
+        modal["formula"] = rule
+        current["formula"] = modal
+
+    domains = {"Object": (0, 1), "EventFrame": ("event",), "TimeFrame": ("authored-time",)}
+
+    def atoms(name, values, ambient):
+        if name == "Guard":
+            return values == (0,) and (mutation != "guard_inside_modality" or ambient == 1)
+        if name == "Excepted":
+            if mutation == "guard_inside_modality":
+                return False
+            return values == ((1,) if mutation == "excepted_recipient" else (0,))
+        assert name == "Link"
+        return False
+
+    def interpretation(operator, body, ambient):
+        assert operator == "O"
+        return body(1)
+
+    expected = mutation != "excepted_recipient"
+    assert fixtures._mixed_typed_truth(original["request"]["expression"]["root"],
+        domains, atoms, interpretation) is expected
+    assert fixtures._mixed_renderer_truth(original["report"]["renderer_ast"]["root"],
+        domains, atoms, interpretation) is expected
+    assert fixtures._mixed_renderer_truth(renderer["root"], domains, atoms, interpretation) is not expected
+
+    # The substituted renderer still emits a well-formed software projection.
+    # The exact original request must refuse its newly supplied report pin.
+    report["renderer_ast_sha256"] = sha(canonical(renderer))
+    report["lean_body"], report["lowering_details"] = sorted_relational_document(
+        renderer, predicate_sorts=report["predicate_sorts"])
+    assert report["lean_body"] != original["report"]["lean_body"]
+    with pytest.raises(ValueError, match="mixed report differs from complete authoritative replay"):
+        _prepare_mixed_preservation(changed)
+
 
 @pytest.mark.parametrize("facet", ["actor_order", "quantifier_order", "exception", "modal_scope", "modality"])
 def test_mixed_preservation_retains_independent_semantic_countermodels(mixed_preservation_fixtures, facet):

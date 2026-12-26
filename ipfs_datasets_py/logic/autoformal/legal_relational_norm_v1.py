@@ -266,6 +266,7 @@ def _lower(expression, predicates, ast, native):
             extension = node.extension
             _need(extension is not None and not node.binders and not node.arguments and not node.symbol,
                   "unannotated modal extension required")
+            _need(node.sort == ast.BOOL_SORT, "legacy modal result must be exact Bool")
             identity(extension.node_id)
             _need(extension.family.value == "tdfol" and extension.profile.value == "tdfol_default" and
                   extension.family.version == extension.profile.version == "1.0.0" and
@@ -279,8 +280,8 @@ def _lower(expression, predicates, ast, native):
             _need(type(letter) is str and letter in modal_kinds and
                   payload == {"kind": modal_kinds[letter], "letter": letter,
                               "resolution": "deontic", "schema_version": "legacy.deontic/v1"} and
-                  set(extension.features) == {"legacy." + modal_kinds[letter], "legacy.classic_letter"} and
-                  node.sort.name == "Bool", "exact O/P/F payload and features required")
+                  set(extension.features) == {"legacy." + modal_kinds[letter], "legacy.classic_letter"},
+                  "exact O/P/F payload and features required")
             counters["modal_nodes"] += 1
             mapping.append({"typed_path": path + "/extension", "native_path": native_path,
                             "node_id": extension.node_id, "kind": "legacy.deontic/v1", "operator": letter})
@@ -539,6 +540,7 @@ def _mixed_lower(expression, predicates, roles, ast, emitter):
             extension = node.extension
             _need(extension is not None and not node.binders and not node.arguments and not node.symbol,
                   "closed mixed modal extension required")
+            _need(node.sort == ast.BOOL_SORT, "legacy modal result must be exact Bool")
             identity(extension.node_id)
             _need(extension.family.value == "tdfol" and extension.profile.value == "tdfol_default"
                   and extension.family.version == extension.profile.version == "1.0.0"
