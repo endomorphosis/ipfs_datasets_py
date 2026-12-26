@@ -1419,6 +1419,23 @@ the exact character-data view, and source coordinates still apply.
 Eleven local signed-fixture cases exercise both accepted source shapes,
 the wrong-provision refusal, and the original region controls.
 
+### Keep USLM outline labels out of the selected legal text
+
+LIR-02 and LIR-06 now follow the ancestry of each character in the selected
+OLRC provision. A paragraph number can label an outline or appear inside a
+reference in the text. Only the latter can supply part of the selected
+body. Returning from a child restores the parent region, so text following
+a footnote marker is eligible inside a body and stays excluded outside it.
+The review still covers the exact uncollapsed text and coordinates.
+
+Eleven of 25 signed fictional cases and six of ten direct region controls
+failed before the change. All 35 passed afterwards. The complete local
+suites passed 756 V3 cases and 225 source binding cases. Two earlier
+staging attempts each had 18 setup errors caused by linked fixture files.
+Independent copies retained the byte identities and passed the physical
+snapshot checks. Title 10 §101, §7213 and §7214 still require independent
+review of the definition, its applicability and both uses.
+
 ### Recheck pinned references before exporting rich retrieval candidates
 
 The rich candidate owner now requires each ranked row to belong to its ordered source query. Before constructing an exported TRAIN example it checks the returned endpoint against that query’s independently pinned reference exclusions. Replayed endpoint admission alone leaves the per-query exclusion decision unresolved. Signed V3 and V4 software fixtures reproduce both an excluded endpoint and a row reassigned to a different query, with permitted controls.
@@ -14442,6 +14459,22 @@ inventory with their byte counts and digests and supply no candidates.
 Two signed fictional controls reproduced the mismatched digest and the
 stale size check before the change. All 36 local replay and producer tests
 passed after the fix.
+
+### Keep the same evidence through guidance revalidation
+
+LIR-22 now checks the entire candidate before declaring it free of source
+fields, including sequence entries after index 127 and nested policy
+metadata. The audit reports at most 64 paths. Keep revalidators read-only.
+A callback that needs a mutable representation must make its own copy.
+A current signed success cannot reverse a historical copy-policy refusal.
+
+The [replay tests](../../../../tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_guidance_replay.py)
+reproduced 13 failures among 52 cases, including a callback changing a
+later candidate. All 52 passed after the fix. The combined owner,
+distillation and promotion selection passed 62 cases after the isolated
+checkout included the frontend, F-logic types and pinned accelerator router.
+Earlier attempts stopped at collection, once per missing dependency.
+These checks used software fixtures and made no change to model weights.
 
 ## Evidence575 — Checked Lean translations in legal proof-cache replay
 

@@ -117,13 +117,6 @@ _SOURCE_COLLECTION_KEYS = frozenset(
         "top_semantic_overlay_terms",
     }
 )
-_SOURCE_POLICY_KEYS = frozenset(
-    {
-        "contains_source_material",
-        "source_copy_policy_version",
-        "source_copy_valid",
-    }
-)
 
 
 class GuidanceReplayError(ValueError):
@@ -348,12 +341,22 @@ def _source_bearing_paths(value: Any, *, path: str = "$") -> tuple[str, ...]:
             if lowered in _SOURCE_COLLECTION_KEYS and bool(item):
                 found.append(child)
                 continue
-            if lowered in _SOURCE_POLICY_KEYS:
+            # A version identifier can legitimately contain "source-copy".
+            # Other values, including nested collections, still need inspection.
+            if (
+                lowered == "source_copy_policy_version"
+                and isinstance(item, str)
+                and _SAFE_IDENTIFIER_RE.fullmatch(item)
+            ):
                 continue
             found.extend(_source_bearing_paths(item, path=child))
     elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        for index, item in enumerate(value[:128]):
+        # Bound the audit output. A source-free decision requires checking
+        # the entire sequence, including entries beyond the first page.
+        for index, item in enumerate(value):
             found.extend(_source_bearing_paths(item, path=f"{path}[{index}]"))
+            if len(found) >= 64:
+                break
     elif isinstance(value, str) and _looks_source_like(value):
         found.append(path)
     return tuple(sorted(set(found))[:64])
@@ -364,6 +367,8 @@ def _report_is_contradictory(report: Mapping[str, Any]) -> bool:
         return False
     direct_conflict = (
         report.get("has_candidates") is not True
+        or report.get("contains_source_material", False) is not False
+        or report.get("source_copy_valid", True) is not True
         or str(report.get("quality_gate") or "") != "pass"
         or bool(str(report.get("promotion_block_reason") or "").strip())
         or str(report.get("recommended_mode") or "") != "promote_deterministic_rules"
@@ -488,6 +493,18 @@ class HistoricalGuidanceReport:
     _payload: Mapping[str, Any] = field(repr=False, compare=False)
     load_error: str = ""
 
+    def __post_init__(self) -> None:
+        # Revalidators share this snapshot with preflight and later replays.
+        # Freezing only the outer mapping leaves its nested evidence writable.
+        def readonly(value: Any) -> Any:
+            if isinstance(value, Mapping):
+                return MappingProxyType({key: readonly(item) for key, item in value.items()})
+            if isinstance(value, (list, tuple)):
+                return tuple(readonly(item) for item in value)
+            return value
+
+        object.__setattr__(self, "_payload", readonly(self._payload))
+
     @property
     def payload(self) -> Mapping[str, Any]:
         """In-memory input for a current revalidator.  Never place it in state."""
@@ -588,7 +605,7 @@ def load_historical_compiler_guidance_reports(
                 if not isinstance(decoded, Mapping):
                     load_error = "report_root_not_mapping"
                 else:
-                    payload = _freeze_mapping(decoded)
+                    payload = _json_ready(decoded)
             except (UnicodeDecodeError, json.JSONDecodeError, GuidanceReplayError):
                 load_error = "report_json_invalid"
         reports.append(

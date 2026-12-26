@@ -378,6 +378,137 @@ def test_every_source_field_is_reported_by_path_but_never_copied(tmp_path) -> No
         assert secret not in serialized
 
 
+@pytest.mark.parametrize("position", [127, 128, 1024])
+def test_nested_source_text_is_checked_through_the_final_list_item(tmp_path, position):
+    examples = [{"rank": i} for i in range(position)]
+    examples.append({"text_preview": RAW_DECODED})
+    policy, inventory = _inventory(
+        tmp_path, _candidate_payload(_policy(), guidance_attribution={"examples": examples})
+    )
+    result = LegalIRGuidanceReplay(policy=policy, revalidator=_receipt_mapping).run(inventory)
+
+    assert result.accepted_count == 0 and not result.feature_updates
+    assert GuidanceReplayRejection.SOURCE_BEARING.value in result.outcomes[0].rejection_reasons
+    assert result.audits[0].source_bearing_field_paths == (
+        f"$.guidance_attribution.examples[{position}].text_preview",
+    )
+    assert RAW_DECODED not in json.dumps(result.to_dict())
+
+
+@pytest.mark.parametrize("key", ["source_copy_valid", "contains_source_material", "source_copy_policy_version"])
+def test_policy_metadata_cannot_hide_a_nested_source_field(tmp_path, key):
+    policy, inventory = _inventory(
+        tmp_path, _candidate_payload(_policy(), **{key: [{"prompt": RAW_PROMPT}]})
+    )
+    result = LegalIRGuidanceReplay(policy=policy, revalidator=_receipt_mapping).run(inventory)
+
+    assert result.accepted_count == 0 and not result.feature_updates
+    assert GuidanceReplayRejection.SOURCE_BEARING.value in result.outcomes[0].rejection_reasons
+    assert f"$.{key}[0].prompt" in result.audits[0].source_bearing_field_paths
+    assert RAW_PROMPT not in json.dumps(result.to_dict())
+
+
+@pytest.mark.parametrize("field,value", [
+    ("contains_source_material", True),
+    ("source_copy_valid", False),
+])
+def test_current_receipt_cannot_override_historical_source_copy_refusal(tmp_path, field, value):
+    policy, inventory = _inventory(tmp_path, _candidate_payload(_policy(), **{field: value}))
+    result = LegalIRGuidanceReplay(policy=policy, revalidator=_receipt_mapping).run(inventory)
+    assert result.accepted_count == 0 and not result.feature_updates
+    assert GuidanceReplayRejection.CONTRADICTORY.value in result.outcomes[0].rejection_reasons
+
+
+def test_long_source_free_guidance_retains_the_same_update(tmp_path):
+    fields = {
+        "contains_source_material": False,
+        "source_copy_valid": True,
+        "source_copy_policy_version": _policy().source_copy_policy_version,
+        "guidance_attribution": {"examples": [{"rank": i} for i in range(1025)]},
+    }
+    policy, inventory = _inventory(tmp_path, _candidate_payload(_policy(), **fields))
+    replay = LegalIRGuidanceReplay(policy=policy, revalidator=_receipt_mapping)
+    first = replay.run(inventory)
+    assert first.accepted_count == 1 and not first.audits[0].source_bearing_field_paths
+    assert first.to_dict() == replay.run(inventory).to_dict()
+
+
+@pytest.mark.parametrize("change", ["count", "list", "nested"])
+def test_revalidation_cannot_change_evidence_after_preflight(tmp_path, change):
+    policy, inventory = _inventory(
+        tmp_path, _candidate_payload(_policy(), guidance_attribution={"checks": [{"rank": 1}]})
+    )
+    clean = LegalIRGuidanceReplay(policy=policy, revalidator=_receipt_mapping)
+    before = clean.run(inventory)
+    assert before.accepted_count == 1
+
+    def revise(report, context):
+        rows = report.payload["guidance_attribution"]["checks"]
+        if change == "count":
+            report.payload["top_feature_groups"]["logic_view_contract"] += 1
+        elif change == "list":
+            rows.append({"rank": 2})
+        else:
+            rows[0]["rank"] = 0
+        return _receipt_mapping(report, context)
+
+    result = LegalIRGuidanceReplay(policy=policy, revalidator=revise).run(inventory)
+    assert result.accepted_count == 0 and not result.feature_updates
+    assert GuidanceReplayRejection.REVALIDATOR_ERROR.value in result.outcomes[0].rejection_reasons
+    assert clean.run(inventory).to_dict() == before.to_dict()
+
+
+
+def test_source_audit_limits_findings_instead_of_skipping_late_input(tmp_path):
+    rows = [{"rank": i} for i in range(200)] + [{"prompt": RAW_PROMPT} for _ in range(90)]
+    policy, inventory = _inventory(
+        tmp_path, _candidate_payload(_policy(), guidance_attribution={"examples": rows})
+    )
+    result = LegalIRGuidanceReplay(policy=policy, revalidator=_receipt_mapping).run(inventory)
+
+    assert result.accepted_count == 0 and not result.feature_updates
+    paths = result.audits[0].source_bearing_field_paths
+    assert len(paths) == len(set(paths)) == 64
+    assert all(p.endswith("].prompt") for p in paths)
+    assert RAW_PROMPT not in json.dumps(result.to_dict())
+
+
+def test_an_earlier_callback_cannot_rewrite_a_queued_report(tmp_path):
+    policy = _policy(expected_report_count=2, expected_candidate_count=2)
+    for count in (1, 2):
+        _write_report(
+            tmp_path / f"{count}.compiler-guidance-distillation.json",
+            _candidate_payload(policy, top_feature_groups={"logic_view_contract": count}),
+        )
+    inventory = load_historical_compiler_guidance_reports([tmp_path])
+    first, second = inventory.reports
+    clean = LegalIRGuidanceReplay(policy=policy, revalidator=_receipt_mapping)
+    before = clean.run(inventory)
+    assert before.accepted_count == 2
+    seen = []
+
+    def revalidate(report, context):
+        seen.append(report.content_digest)
+        if report.content_digest == first.content_digest:
+            with pytest.raises(TypeError):
+                second.payload["top_feature_groups"]["logic_view_contract"] = 99
+        return _receipt_mapping(report, context)
+
+    replayed = LegalIRGuidanceReplay(policy=policy, revalidator=revalidate).run(inventory)
+    assert seen == [first.content_digest, second.content_digest]
+    assert replayed.to_dict() == clean.run(inventory).to_dict() == before.to_dict()
+
+
+def test_rebuilt_report_owns_its_nested_input(tmp_path):
+    policy, inventory = _inventory(tmp_path)
+    original = inventory.reports[0]
+    supplied = _candidate_payload(policy)
+    rebuilt = replace(original, _payload=supplied)
+    supplied["top_feature_groups"].clear()
+    assert rebuilt.payload["top_feature_groups"] == original.payload["top_feature_groups"]
+    assert rebuilt.to_dict() == original.to_dict()
+
+
 def test_stale_contradictory_and_lineage_mismatched_report_collects_all_reasons(
     tmp_path,
 ) -> None:

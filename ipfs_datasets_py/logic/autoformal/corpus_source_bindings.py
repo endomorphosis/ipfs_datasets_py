@@ -839,8 +839,18 @@ def _replay_olrc_documentary_characters(raw, text, *, source_id, provision_id):
 
     namespace = 'http://xml.house.gov/schemas/uslm/1.0'
     prefix = namespace + ' '
-    documentary = {prefix + tag for tag in ('note', 'notes', 'quotedContent', 'sourceCredit')}
-    section_labels = {prefix + tag for tag in ('num', 'heading')}
+    # Only a USLM body container can open operative text. Keep the
+    # full character-data coordinates here. The whitespace-folded view
+    # from uscode_uslm uses different positions.
+    body = {prefix + tag for tag in ('content', 'chapeau', 'continuation', 'proviso', 'p')}
+    outline = {prefix + tag for tag in (
+        'level', 'subsection', 'paragraph', 'subparagraph', 'clause', 'subclause',
+        'item', 'subitem', 'subsubitem',
+    )}
+    documentary = {
+        'note', 'notes', 'quotedContent', 'sourceCredit', 'heading', 'meta',
+        'toc', 'tocItem', 'index', 'tableOfContents', 'explanation', 'tableOfAuthorities',
+    }
     provision_tags = {prefix + tag for tag in ('section', 'courtRule')}
     parser = expat.ParserCreate(encoding='UTF-8', namespace_separator=' ')
     stack = []
@@ -858,17 +868,29 @@ def _replay_olrc_documentary_characters(raw, text, *, source_id, provision_id):
             # materialized provision does not have an identifier.
             if (attributes.get('identifier') or source_id) != provision_id:
                 _fail('USLM provision identifier differs from selected source identity')
-        stack.append(
-            (stack[-1] if stack else False) or 'status' in attributes
-            or name in documentary or (depth == 2 and name in section_labels)
-        )
+        parent = stack[-1] if stack else 'outline'
+        tag = name.rsplit(' ', 1)[-1]
+        footnote = tag == 'ref' and 'footnoteRef' in attributes.get('class', '').split()
+        if (parent == 'excluded' or 'status' in attributes or tag in documentary
+                or footnote or (depth > 1 and name in provision_tags)):
+            region = 'excluded'
+        elif depth <= 1 or name in outline:
+            region = 'outline'
+        elif name in body or parent == 'body':
+            # Preserve inline formatting and numbers inside references.
+            region = 'body'
+        else:
+            # This includes outline numbers and unclassified wrappers.
+            # A nested content tag cannot make their text operative.
+            region = 'excluded'
+        stack.append(region)
 
     def data(chunk):
         nonlocal position
         if len(stack) < 2 or not text.startswith(chunk, position):
             _fail('USLM character data differs from selected source view')
         end = position + len(chunk)
-        if stack[-1]:
+        if stack[-1] != 'body':
             excluded[position:end] = b'\x01' * len(chunk)
         position = end
 

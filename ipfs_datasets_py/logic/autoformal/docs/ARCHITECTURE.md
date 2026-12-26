@@ -1108,6 +1108,33 @@ embedded history can reuse the detached source bytes. File-backed
 history still requires a fresh read after the current review,
 even when a file retains its name, inode and length.
 
+## Select operative USLM character data
+
+The [source binding reader](../corpus_source_bindings.py) checks the
+provision identity, then replays the archived XML against the selected
+character data. It tracks outline, body and excluded regions in a stack.
+Within the supported USLM profile, content, chapeau, continuation, proviso
+and `p` can open a body. Inline markup inherits that region.
+A heading, note, status-marked element, footnote marker or nested provision
+excludes its descendants. An outline number cannot supply an obligation.
+
+For example, in `<paragraph><num>(1)</num><content>Pay <ref
+class="footnoteRef">1</ref>today.</content></paragraph>`, the label and
+footnote marker remain in the coordinate system. A span over either one
+is refused. The word after the marker belongs to the content. Selecting
+text still requires the correct edition, source and substantive reviews.
+
+## Preserve evidence across compiler guidance callbacks
+
+The [guidance reader](../../../optimizers/logic_theorem_optimizer/legal_ir_guidance_replay.py)
+detaches the candidate and freezes nested mappings and arrays before any
+callback runs. The current revalidator sees the exact report inspected
+by the historical checks. Later reports in the inventory receive the
+same protection. The reader can reject a candidate early after finding
+64 paths. A clean result requires checking every entry. A promotion request that declares source
+material or fails its copy check cannot produce a feature update. Current
+verification, holdout and lineage checks still apply to eligible reports.
+
 ## Check the time of a correction
 
 Follow the links from the replaced samples to their reviewed components.

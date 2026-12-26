@@ -4050,9 +4050,39 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
         assert report["semantic_use_eligible"] is False
 
 
+@pytest.mark.parametrize(("markup", "body"), [
+    ("<subsection><heading><content>discard</content></heading><content>keep</content></subsection>", "keep"),
+    ("<chapeau>keep</chapeau><paragraph><continuation>too</continuation></paragraph>", "keeptoo"),
+    ("<paragraph><num>¶</num><p>keep</p><proviso>too</proviso></paragraph>", "keeptoo"),
+    ("<section><content>discard</content></section><content>keep</content>", "keep"),
+    ("<content><ref class='other footnoteRef linked' idref='f'>§</ref>keep</content>", "keep"),
+    ("<content><ref class='footnoteReference'>keep</ref><xhtml:i>too</xhtml:i></content>", "keeptoo"),
+    ("<content><note>discard</note>keep<quotedContent>discard</quotedContent>too</content>", "keeptoo"),
+    ("<explanation><paragraph><content>discard</content></paragraph></explanation><p>keep</p>", "keep"),
+    ("<unknown><content>discard</content></unknown><p>keep</p>", "keep"),
+    ("<subsection status='repealed'><content>discard</content></subsection><p>keep</p>", "keep"),
+])
+def test_olrc_region_tracks_ancestry_and_restores_parent_after_child(markup, body):
+    from xml.etree import ElementTree
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    raw = (f'<section xmlns:xhtml="http://www.w3.org/1999/xhtml" identifier="fixture">'
+           f'{markup}</section>').encode()
+    text = "".join(ElementTree.fromstring(raw).itertext())
+    excluded = bindings._replay_olrc_documentary_characters(
+        raw, text, source_id="fixture", provision_id="fixture")
+    assert len(excluded) == len(text)
+    assert "".join(c for c, blocked in zip(text, excluded, strict=True) if not blocked) == body
+
+
 @pytest.mark.parametrize("region", ["body", "notes", "heading", "status-marked", "mixed-scope", "wrong-view",
                                      "notes-unreplayed-profile", "body-wrong-media", "different-identifier",
-                                     "missing-identifier", "missing-identifier-source-id"])
+                                     "missing-identifier", "missing-identifier-source-id",
+                                     "subsection-heading", "paragraph-number", "bare-outline", "toc",
+                                     "index", "tableOfContents", "explanation", "tableOfAuthorities",
+                                     "footnote-marker", "foreign-body", "outside-tail",
+                                     "nested-body", "inline-number", "after-footnote"])
 def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, region):
     from html import escape
     from xml.etree import ElementTree
@@ -4074,6 +4104,29 @@ def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, r
             markup = f"<content>Fictional statute.</content><notes><note>{target}</note></notes>"
         elif region == "heading":
             markup = f"<heading>{target}</heading><content>Fictional statute.</content>"
+        elif region == "subsection-heading":
+            markup = (f"<subsection><heading><i>{target}</i></heading>"
+                      "<content>Fictional statute.</content></subsection>")
+        elif region == "paragraph-number":
+            markup = (f"<subsection><paragraph><num>{target}</num>"
+                      "<content>Fictional statute.</content></paragraph></subsection>")
+        elif region == "bare-outline":
+            markup = f"<subsection>{target}</subsection>"
+        elif region in ("toc", "index", "tableOfContents", "explanation", "tableOfAuthorities"):
+            markup = f"<{region}><p>{target}</p></{region}><content>Fictional statute.</content>"
+        elif region == "footnote-marker":
+            markup = f'<content><ref class="footnoteRef" idref="f1">{target}</ref></content>'
+        elif region == "foreign-body":
+            markup = f'<content xmlns="urn:fictional">{target}</content>'
+        elif region == "outside-tail":
+            markup = f"<subsection><content>{escape(text[:10])}</content>{escape(text[10:])}</subsection>"
+        elif region == "nested-body":
+            markup = (f"<subsection><num>(a)</num><heading>Fictional scope.</heading>"
+                      f"<paragraph><chapeau><i>{target}</i></chapeau></paragraph></subsection>")
+        elif region == "inline-number":
+            markup = f'<content><ref href="/us/usc/t10/s99001"><num>{target}</num></ref></content>'
+        elif region == "after-footnote":
+            markup = f'<content><ref class="footnoteRef" idref="f1">1</ref>{target}</content>'
         elif region == "mixed-scope":
             lead, tail = escape(text[:10]), escape(text[10:])
             markup = f"<content>{lead}<quotedContent>{tail}</quotedContent></content>"
@@ -4118,7 +4171,7 @@ def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, r
     selected = inputs["binding_report"]["records"][2]
     assert selected["structured_source_binding_declared_under_selected_profile"] is True
     assert selected["binding_declaration_record"]["choice"]["declared_region_role"] == "operative_body"
-    if region in ("body", "missing-identifier-source-id"):
+    if region in ("body", "missing-identifier-source-id", "nested-body", "inline-number", "after-footnote"):
         bound = bindings.prepare_bound_norm_component_v2(**inputs)
         assert len(bound["context_bindings"]) == 3 and bound["semantic_use_eligible"] is False
     elif region in ("different-identifier", "missing-identifier"):
