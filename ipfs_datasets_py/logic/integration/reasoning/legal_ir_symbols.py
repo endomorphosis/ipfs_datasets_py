@@ -1208,9 +1208,20 @@ def _resolve_reference(
 ) -> LegalIRSymbolResolution:
     external_tables = tuple(_symbol_table(item) for item in external_symbol_tables)
     normalized = reference.normalized_name or normalize_legal_symbol_name(reference.name)
-    scope_path = _scope_path(
-        table, reference.scope_id, explicit_scope_id=reference.explicit_scope_id
-    )
+    explicit_scope = reference.explicit_scope_id
+    target_document = reference.explicit_target_document_id
+    if explicit_scope and target_document:
+        # Resolve a coordinated document/section across its supplied partitions.
+        # Aliases must share this view so partition boundaries cannot change
+        # name shadowing, ambiguity, or the availability of a target.
+        table = merge_legal_ir_symbol_tables([
+            partition
+            for partition in (table, *external_tables)
+            if any(scope.scope_id == explicit_scope and scope.document_id == target_document
+                   for scope in partition.scopes)
+        ])
+        external_tables = ()
+    scope_path = (explicit_scope,) if explicit_scope else _scope_path(table, reference.scope_id)
     candidates: list[tuple[LegalIRSymbolDefinition, tuple[str, ...]]] = []
     diagnostics: list[LegalIRSymbolDiagnostic] = []
 
@@ -1220,14 +1231,15 @@ def _resolve_reference(
             normalized,
             reference.symbol_kind,
             scope_id,
-            reference.explicit_target_document_id,
+            target_document,
         )
         alias_candidates, alias_diagnostics = _alias_candidates(
             table,
             normalized,
             reference.symbol_kind,
             scope_id,
-            reference.explicit_target_document_id,
+            target_document,
+            target_scope_id=explicit_scope,
             external_tables=external_tables,
         )
         diagnostics.extend(alias_diagnostics)
@@ -1236,15 +1248,12 @@ def _resolve_reference(
             candidates.extend(alias_candidates)
             break
 
-    if not candidates and reference.explicit_target_document_id:
+    if not explicit_scope and not candidates and target_document:
         candidates.extend(
             (definition, ())
             for definition in table.definitions
             if _matches_definition(
-                definition,
-                normalized,
-                reference.symbol_kind,
-                document_id=reference.explicit_target_document_id,
+                definition, normalized, reference.symbol_kind, document_id=target_document
             )
         )
         for external in external_tables:
@@ -1255,15 +1264,15 @@ def _resolve_reference(
                     definition,
                     normalized,
                     reference.symbol_kind,
-                    document_id=reference.explicit_target_document_id,
+                    document_id=target_document,
                 )
             )
             alias_candidates, alias_diagnostics = _alias_candidates(
                 external,
                 normalized,
                 reference.symbol_kind,
-                reference.explicit_scope_id or f"document:{reference.explicit_target_document_id}",
-                reference.explicit_target_document_id,
+                f"document:{target_document}",
+                target_document,
                 external_tables=external_tables,
             )
             candidates.extend(alias_candidates)
@@ -1390,6 +1399,7 @@ def _alias_candidates(
     scope_id: str,
     document_id: str = "",
     *,
+    target_scope_id: str = "",
     external_tables: Sequence[LegalIRSymbolTable] = (),
 ) -> tuple[tuple[LegalIRSymbolDefinition, tuple[str, ...]], tuple[LegalIRSymbolDiagnostic, ...]]:
     candidates: list[tuple[LegalIRSymbolDefinition, tuple[str, ...]]] = []
@@ -1410,7 +1420,14 @@ def _alias_candidates(
             table, alias, kind, external_tables=external_tables
         )
         diagnostics.extend(alias_diagnostics)
-        candidates.extend((definition, alias_path) for definition, alias_path in resolved)
+        candidates.extend(
+            (definition, alias_path)
+            for definition, alias_path in resolved
+            if not target_scope_id or (
+                definition.scope_id == target_scope_id
+                and (not document_id or definition.document_id == document_id)
+            )
+        )
     return tuple(candidates), tuple(_dedupe_diagnostics(diagnostics))
 
 
