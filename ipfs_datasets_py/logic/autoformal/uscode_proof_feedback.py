@@ -2629,11 +2629,14 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitio
 
 def _same_proof_batch(evidence, receipt, design, forecasts, attempts, inputs):
     """Compare the producer's canonical bytes, including JSON number and flag types."""
+    require(receipt["design_sha256"] == file_sha(evidence/"design.json")
+            and design["predictions_sha256"] == file_sha(evidence/"predictions.json")
+            and design["attempts_sha256"] == file_sha(evidence/"attempts.json"), "feedback evidence changed")
     return (type(receipt["imported_objects"]) is int and receipt["imported_objects"] == len(inputs)
             and wire({k: receipt[k] for k in design}) == wire(design)
-            and receipt["design_sha256"] == sha(wire(design)) == file_sha(evidence/"design.json")
-            and design["predictions_sha256"] == sha(wire(forecasts)) == file_sha(evidence/"predictions.json")
-            and design["attempts_sha256"] == sha(wire(attempts)) == file_sha(evidence/"attempts.json"))
+            and receipt["design_sha256"] == sha(wire(design))
+            and design["predictions_sha256"] == sha(wire(forecasts))
+            and design["attempts_sha256"] == sha(wire(attempts)))
 
 
 def _cached_clause_policy(read_training_data, evidence, pin, *, source_partitions_sha256):
