@@ -5116,10 +5116,12 @@ def test_reviewed_inference_v12_parent_admission_accepts_exact_copy_and_rechecks
     assert callback() == expected and len(full) == 3 and len(calls) == 4
 
 
+@pytest.mark.parametrize("copy_provider_result", [True, False], ids=["detached-provider", "live-provider"])
 @pytest.mark.parametrize("damage", ["query admission", "query bound", "checkpoint admission", "checkpoint bound",
                                       "bool", "float", "signed zero", "tuple", "nonfinite", "missing role",
                                       "nested key subclass"])
-def test_reviewed_inference_v12_parent_admission_mutation_uses_original_verifier(tmp_path, monkeypatch, damage):
+def test_reviewed_inference_v12_parent_admission_mutation_uses_original_verifier(
+        tmp_path, monkeypatch, damage, copy_provider_result):
     from copy import deepcopy
 
     fixture = _source_bound_v12_request_data(tmp_path)
@@ -5130,7 +5132,7 @@ def test_reviewed_inference_v12_parent_admission_mutation_uses_original_verifier
     calls = []
 
     def provider():
-        offered = deepcopy(live)
+        offered = deepcopy(live) if copy_provider_result else live
         calls.append(offered)
         return offered
 
