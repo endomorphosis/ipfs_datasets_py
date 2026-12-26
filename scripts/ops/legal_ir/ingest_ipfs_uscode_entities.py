@@ -439,6 +439,7 @@ def _occurrence_record(row):
         "object": str(row.get("object") or ""),
         "state": str(row.get("state") or ""),
         "span_id": str(row.get("span_id") or ""),
+        "rule_ordinal": row.get("rule_ordinal"),
         "legal_id": str(row.get("legal_id") or ""),
         "entity_id": str(row.get("entity_id") or ""),
         "section_label": str(row.get("section_label") or ""),
@@ -545,10 +546,16 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
                     if not item.get("term_id"):
                         statute_overflow = list(item.get("overflow_ids") or [])
                 verify = bool(verify_lake)
-                receipt = lake_receipt(proof["statute_lean"], previous.get(("statute", legal_id)), verify=verify, check=check)
+                receipt = lake_receipt(
+                    proof["statute_lean"], previous.get(("statute", legal_id)), verify=verify, check=check,
+                    overflow_ids=statute_overflow, unsupported_rule_ids=proof["unsupported_rule_ids"],
+                )
                 statutes.append({
                     "admitted": False,
-                    "count": min(len(clauses), 24),
+                    "count": proof["clause_count"],
+                    "span_count": proof["span_count"],
+                    "rendered_rule_count": proof["rendered_rule_count"],
+                    "unsupported_rule_ids": _cell(proof["unsupported_rule_ids"]),
                     "formalized": False,
                     "lake_error": receipt["lake_error"],
                     "lake_ok": receipt["lake_ok"],
@@ -623,9 +630,12 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
     lean_rows = list(statutes)
     for term_id, unit in sorted(terms_out.items()):
         verify = bool(verify_lake) and checked_terms < 8
-        if verify:
+        receipt = lake_receipt(
+            unit["lean"], previous.get(("term", term_id)), verify=verify, check=check,
+            overflow_ids=unit["overflow_ids"],
+        )
+        if receipt["checked"]:
             checked_terms += 1
-        receipt = lake_receipt(unit["lean"], previous.get(("term", term_id)), verify=verify, check=check)
         lean_rows.append({
             "admitted": False,
             "count": unit["count"],
@@ -659,7 +669,8 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
         })
     lean_rows.sort(key=lambda row: (row["unit_kind"], row["unit_id"]))
     occurrences.sort(key=lambda row: (
-        row["hit_kind"], row["normalized"], row["span_id"], row["kind"], row["term_id"],
+        row["hit_kind"], row["normalized"], row["span_id"], row.get("rule_ordinal") or 0,
+        row["kind"], row["term_id"],
         row["entity_id"], row["legal_id"], row["surface"],
     ))
     tables = {
@@ -691,7 +702,8 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
             ("admitted", pa.bool_()), ("count", pa.int64()), ("formalized", pa.bool_()),
             ("lake_error", pa.string()), ("lake_ok", pa.bool_()), ("lean_source", pa.string()),
             ("overflow_ids", pa.string()), ("source_sha256", pa.string()), ("unit_id", pa.string()),
-            ("unit_kind", pa.string()),
+            ("unit_kind", pa.string()), ("span_count", pa.int64()),
+            ("rendered_rule_count", pa.int64()), ("unsupported_rule_ids", pa.string()),
         ]),
         "logic-occurrences.parquet": pa.schema([
             ("admitted", pa.bool_()), ("formalized", pa.bool_()), ("surface", pa.string()),
@@ -702,7 +714,7 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
             ("entity_id", pa.string()), ("section_label", pa.string()), ("document_id", pa.string()),
             ("document_label", pa.string()), ("definition_targets", pa.string()),
             ("gap_span_ids", pa.string()), ("open_stitch_slots", pa.string()),
-            ("reasons", pa.string()), ("hit_kind", pa.string()),
+            ("reasons", pa.string()), ("hit_kind", pa.string()), ("rule_ordinal", pa.int64()),
         ]),
     }
     written = [_write_stitch_parquet(directory, name, tables[name], schemas[name]) for name in STITCH_FILES]

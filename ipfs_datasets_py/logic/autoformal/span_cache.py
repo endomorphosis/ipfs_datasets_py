@@ -2449,14 +2449,14 @@ class SpanCache:
         from .lean_units import lake_receipt, statute_lean_unit, term_lean_unit
 
         def observe(unit, previous, *, enabled):
-            if unit["overflow_ids"]:
-                return False, "lean_unit_overflow", False
-            if unit.get("unsupported_rule_ids"):
-                return False, "unsupported_rule", False
             saved = None
             if previous:
                 saved = dict(source_sha256=previous[0], lake_ok=previous[1], lake_error=previous[2])
-            result = lake_receipt(unit["lean"], saved, verify=enabled, check=check)
+            result = lake_receipt(
+                unit["lean"], saved, verify=enabled, check=check,
+                overflow_ids=unit["overflow_ids"],
+                unsupported_rule_ids=unit.get("unsupported_rule_ids", ()),
+            )
             return result["lake_ok"], result["lake_error"], result["checked"]
 
         statutes = []

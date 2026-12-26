@@ -151,7 +151,7 @@ def inconsistencies_for_section(
 ) -> list[dict[str, str]]:
     """Compare one section neighborhood with its spans. Not an admit."""
 
-    from .lean_units import MAX_CLAUSES, MAX_TERM_STATUTES, _statute_ids
+    from .lean_units import MAX_TERM_STATUTES, _statute_ids, statute_overflow_ids, statute_rule_rows
 
     legal_id = str(context.get("span_legal_id") or "")
     contained = {str(item) for item in context.get("contained_span_ids") or []}
@@ -222,9 +222,9 @@ def inconsistencies_for_section(
             )
         )
     ordered = sorted(sealed_clauses, key=lambda span: str(span.get("source_span_id") or span.get("id") or ""))
-    extra = ordered[MAX_CLAUSES:]
-    if extra:
-        overflow_ids = [str(span.get("source_span_id") or span.get("id") or "") for span in extra]
+    rows = statute_rule_rows([{**span, "rule": _span_rule(span) or {}} for span in ordered])
+    overflow_ids = statute_overflow_ids(rows)
+    if overflow_ids:
         found.append(
             _finding(
                 context,
@@ -341,6 +341,7 @@ def proof_sources_for_section(
         "admitted": False,
         "formalized": False,
         "overflow": overflows,
+        "clause_count": statute["count"],
         "span_count": statute["span_count"],
         "rendered_rule_count": statute["rendered_rule_count"],
         "unsupported_rule_ids": statute["unsupported_rule_ids"],

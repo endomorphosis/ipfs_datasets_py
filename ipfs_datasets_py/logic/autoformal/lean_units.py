@@ -9,6 +9,7 @@ refused before Lake runs.
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any, Callable, Mapping, Sequence
 
 from .span_agreement import rule_occurrence_label, span_rule_occurrences
@@ -58,7 +59,7 @@ def render_statute_lean(
 ) -> str:
     """Define one statute as a locked identity plus its sealed clause fingerprints."""
 
-    return _render_statute_rows(legal_id, _mappings(clauses)[:MAX_CLAUSES])
+    return _render_statute_rows(legal_id, statute_rule_rows(clauses)[:MAX_CLAUSES])
 
 
 def _render_statute_rows(legal_id: str, rows: Sequence[Mapping[str, Any]]) -> str:
@@ -76,8 +77,17 @@ def _render_statute_rows(legal_id: str, rows: Sequence[Mapping[str, Any]]) -> st
         "  decide",
     ]
     for index, row in enumerate(rows):
-        span = rule_occurrence_label(row, str(index))
-        clause_fp = _nat(span + "\n" + str(row.get("source_sha256") or row.get("text") or ""))
+        span = str(row.get("source_span_id") or row.get("id") or index)
+        source = str(row.get("source_sha256") or row.get("text") or "")
+        if "rule_ordinal" in row:
+            # The human label may also be a real span ID. Bind the tuple separately.
+            identity = json.dumps(
+                ["ordered-rule/v1", span, row["rule_ordinal"], source, row["rule"]],
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            clause_fp = int(_sha(identity), 16)
+        else:
+            clause_fp = _nat(span + "\n" + source)
         lines.append(f"def clauseFingerprint{index} : Nat := {clause_fp}")
         lines.append(
             f"theorem clauseDefined{index} : clauseFingerprint{index} = {clause_fp} := by"
@@ -93,9 +103,17 @@ def _render_statute_rows(legal_id: str, rows: Sequence[Mapping[str, Any]]) -> st
     return "\n".join(lines) + "\n"
 
 
-def _mappings(clauses: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+def statute_rule_rows(clauses: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return [row for item in clauses if isinstance(item, Mapping)
             for row in span_rule_occurrences(item)]
+
+
+def statute_overflow_ids(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Return the omitted occurrence labels from ordered, expanded rows."""
+    return [
+        rule_occurrence_label(row, str(index))
+        for index, row in enumerate(rows[MAX_CLAUSES:], MAX_CLAUSES)
+    ]
 
 
 def _statute_ids(statute_ids: Sequence[str]) -> list[str]:
@@ -105,12 +123,8 @@ def _statute_ids(statute_ids: Sequence[str]) -> list[str]:
 def statute_lean_unit(legal_id: str, clauses: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Render the capped statute file and keep the clause ids that did not fit."""
 
-    rows = _mappings(clauses)
-    overflow = [
-        rule_occurrence_label(row, str(index))
-        for index, row in enumerate(rows)
-        if index >= MAX_CLAUSES
-    ]
+    rows = statute_rule_rows(clauses)
+    overflow = statute_overflow_ids(rows)
     retained = rows[:MAX_CLAUSES]
     unsupported = [rule_occurrence_label(row, str(index)) for index, row in enumerate(retained)
                    if pattern_from_rule(row.get("rule")) is None]
@@ -161,6 +175,8 @@ def lake_receipt(
     previous: Mapping[str, Any] | None = None,
     *,
     verify: bool = False,
+    overflow_ids: Sequence[str] = (),
+    unsupported_rule_ids: Sequence[str] = (),
     check: Callable[[str], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Reuse an actual result for the same complete, currently permitted unit."""
@@ -174,13 +190,18 @@ def lake_receipt(
         "lake_ok": False,
         "source_sha256": digest,
     }
+    # Check coverage before either a cache hit or a new probe. The retained
+    # prefix may be byte-identical to an earlier, smaller complete unit.
+    if overflow_ids or unsupported_rule_ids:
+        result["lake_error"] = "lean_unit_overflow" if overflow_ids else "unsupported_rule"
+        return result
     refusal = source_refusal(source)
     if refusal:
         result["lake_error"] = refusal
         return result
     if isinstance(previous, Mapping) and previous.get("source_sha256") == digest:
         error = str(previous.get("lake_error") or "")
-        if error not in {"lake_not_run", "lean_unit_overflow"}:
+        if error not in {"lake_not_run", "lean_unit_overflow", "unsupported_rule"}:
             result.update(lake_ok=previous.get("lake_ok") is True and not error, lake_error=error)
             return result
     if verify:
