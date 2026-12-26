@@ -1016,13 +1016,13 @@ def _obligation_signature(value: Any) -> frozenset[str]:
                 )
                 obligations.add(
                     "structured:"
-                    + "|".join(
-                        (
+                    + _stable_hash(
+                        [
                             modality or "obligation",
                             subject,
                             action,
                             condition,
-                        )
+                        ]
                     )
                 )
             for key, child in item.items():

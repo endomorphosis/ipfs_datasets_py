@@ -1453,3 +1453,60 @@ def test_perfect_reported_scores_cannot_hide_exchanged_exceptions(distinct_field
     )
     assert not gate.accepted
     assert set(gate.family_results["deontic"].threshold_failures) == {OBLIGATION_EQUIVALENCE}
+
+
+
+def _unconditional_role_wire_case(modality, actor_field, action_field, reverse=False):
+    x, y = "Agency|Board", "Agency"
+    u, v = "file_notice", "Board|file_notice"
+    before, after = ((y, v), (x, u)) if reverse else ((x, u), (y, v))
+    reference = {
+        "rules": [dict(id="rule-" + str(index), modality=modality,
+                       **{actor_field: actor, action_field: action},
+                       proof_obligation_ids=["po-" + str(index)])
+                  for index, (actor, action) in enumerate([before, (x, v), (y, u)])],
+        "round_trip": {"decompiled": "reported normative component",
+                       "recompiled_ir": "reported normative component"},
+    }
+    candidate = deepcopy(reference)
+    candidate["rules"][0][actor_field], candidate["rules"][0][action_field] = after
+    return reference, candidate
+
+
+@pytest.mark.parametrize("modality", ["obligation", "permission", "prohibition"])
+@pytest.mark.parametrize("actor_field,action_field", [
+    ("subject", "action"), ("actor", "predicate"), ("party", "duty"),
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_unconditional_rule_role_wire_keeps_positional_fields_distinct(
+        modality, actor_field, action_field, reverse):
+    reference, candidate = _unconditional_role_wire_case(
+        modality, actor_field, action_field, reverse)
+    before = {(rule[actor_field], rule[action_field]) for rule in reference["rules"]}
+    after = {(rule[actor_field], rule[action_field]) for rule in candidate["rules"]}
+    assert before != after
+    assert {rule[actor_field] for rule in reference["rules"]} == {
+        rule[actor_field] for rule in candidate["rules"]}
+    assert {rule[action_field] for rule in reference["rules"]} == {
+        rule[action_field] for rule in candidate["rules"]}
+    result, gate = _exception_scope_compare(reference, candidate)
+    assert result.scores[OBLIGATION_EQUIVALENCE] < 1.0
+    assert gate.accepted is False
+
+
+@pytest.mark.parametrize("modality", ["obligation", "permission", "prohibition"])
+@pytest.mark.parametrize("actor_field,action_field", [
+    ("subject", "action"), ("actor", "predicate"), ("party", "duty"),
+])
+def test_unconditional_rule_role_wire_retains_normalized_reordered_control(
+        modality, actor_field, action_field):
+    reference, _ = _unconditional_role_wire_case(modality, actor_field, action_field)
+    candidate = deepcopy(reference)
+    candidate["rules"].reverse()
+    for index, rule in enumerate(candidate["rules"]):
+        rule["id"] = "renumbered-" + str(index)
+        rule[actor_field] = "  " + rule[actor_field].upper() + "  "
+        rule[action_field] = "  " + rule[action_field].upper() + "  "
+    result, gate = _exception_scope_compare(reference, candidate)
+    assert all(value == 1.0 for value in result.scores.values())
+    assert gate.accepted is True
