@@ -1,5 +1,21 @@
 # Current handoff
 
+### Reopen a checked corpus against the original archive digest
+
+The V4 reader now checks the review and compiler records against the
+fields each producer writes. Keep the original archive digest independent
+of the copy under review. In a separate 13-case replay the unchanged
+six-use fixture still opened. All 12 invalid cases failed as intended,
+including a missing live result reference and an invented approval field.
+Previously the reader accepted seven altered archives and allowed five
+invalid headers to reach the packet reader.
+
+The local release and CLI checks passed 75 distinct cases, including
+eight regressions across both review orders. Earlier runs stopped on
+an omitted test helper, a fixture timeout and an omitted CLI script.
+Those attempts remain separate. The cases use fictional inputs. They
+do not authenticate the live parent job or approve a statute.
+
 ### Keep the requested roles and the actual decoding context through replay
 
 On 2026-12-26 the combined local suites passed **2,657 distinct tests**.

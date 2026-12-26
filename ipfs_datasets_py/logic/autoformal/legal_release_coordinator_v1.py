@@ -3863,17 +3863,68 @@ def _read_retained_checked_corpus_occurrences(archive):
           and all(type(record[field]) is int and record[field] == 0 for field in ("training_mask", "evaluation_gold_mask")),
           "retained checked corpus occurrences require conditional observation scope")
 
+    # The archive contains the observer's pointer, not the live opening.
+    # Validate the two producer envelopes before reading the compiler packet.
+    commitments = {
+        "realization_sha256", "preservation_sha256", "graph_sha256", "admission_sha256",
+        "bound_component_inputs_sha256", "bound_component_identity", "physical_request_sha256",
+        "physical_context_sha256",
+    }
+    review_schema = "legal-corpus-source-bound-physical-current-review-observation/v1"
+    project_schema = "legal-corpus-source-bound-physical-checked-whole-project-observation/v1"
+    modal_premises = ("source_definition_premise_all_times", "pointwise_modal_congruence_premise_required")
+
     def linked_record(raw, schema, expected_cid):
         _need(type(raw) is bytes and len(raw) <= contracts.MAX_RECORD_BYTES, "bounded checked corpus record required")
         body = contracts.load_record_bytes(raw, expected_sha256=hashlib.sha256(raw).hexdigest())
         _need(body.get("record_cid") == expected_cid, "retained checked corpus observation CID differs")
-        return contracts.validate_record(body, schema=schema, fields=set(body) - {"schema", "record_cid", "cid_scope"})
+        if schema == review_schema:
+            fields = commitments | {
+                "registry_sha256", "policy_sha256", "reviews_sha256", "at_time_utc",
+                "caller_observation_sha256", "current_assessment_sha256", "dependency_invalidation_sha256",
+                "evaluation_clock_authenticated", "registry_freshness_authenticated",
+            }
+            if "current_source_binding_trust" in body:
+                fields.add("current_source_binding_trust")
+        else:
+            fields = commitments | {
+                "toolchain", "compiled_modules", "compiled_artifacts", "executed_source_sha256",
+                "obligations", "ordered_unit_ids", "definition_application_obligations",
+                "current_review_observation_cid", "live_result_cid", "retained_receipt_sha256",
+                "retained_packet_sha256", "compiler_binary_sha256", "native_execution_authenticated",
+                "checked_under_explicit_hypotheses", "formal_assumptions", "source_definition_premise_required",
+                "proof_receipt_issued", "proof_authority", "original_admitted_parent_custody_authenticated",
+            }
+            profile = body.get("definition_application_profile")
+            if profile == lake.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE:
+                fields.update(("definition_application_profile", *modal_premises))
+            elif profile in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES:
+                fields.update(("definition_application_profile", "definition_applications_sha256",
+                               "definition_use_record_cids", "checked_definition_applications",
+                               "definition_application_compiled_artifact", "fixture_only"))
+        return contracts.validate_record(body, schema=schema, fields=fields)
 
-    review = linked_record(archive["review_raw"], "legal-corpus-source-bound-physical-current-review-observation/v1",
-                           record["current_review_observation_cid"])
-    checked = linked_record(archive["checked_project_raw"],
-                            "legal-corpus-source-bound-physical-checked-whole-project-observation/v1",
+    review = linked_record(archive["review_raw"], review_schema, record["current_review_observation_cid"])
+    checked = linked_record(archive["checked_project_raw"], project_schema,
                             record["checked_whole_project_observation_cid"])
+    _need(all(_canonical(review[key]) == _canonical(checked[key]) for key in commitments),
+          "retained checked corpus review and project commitments differ")
+    _need(review["evaluation_clock_authenticated"] is review["registry_freshness_authenticated"] is False,
+          "retained checked corpus review authentication differs")
+    if "current_source_binding_trust" in review:
+        trust = contracts.require_keys(review["current_source_binding_trust"], {
+            "input_sha256", "registry_sha256", "policy_sha256", "evaluation_time_utc",
+            "registry_freshness_authenticated"}, "retained source binding trust")
+        _need(trust["registry_freshness_authenticated"] is False
+              and trust["evaluation_time_utc"] == review["at_time_utc"],
+              "retained source binding trust time or freshness differs")
+    live_cid = contracts.require_cid(checked["live_result_cid"], "live_result_cid", codecs=("dag-json",))
+    _need(live_cid not in (review["record_cid"], record["graph_cid"]),
+          "retained live_result_cid must identify a distinct live observation")
+    envelope_profile = checked.get("definition_application_profile", "whole-norm-definition-expansion/v1")
+    if envelope_profile == lake.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE:
+        _need(type(checked[modal_premises[0]]) is bool and checked[modal_premises[0]] is checked[modal_premises[1]],
+              "retained modal premise flags differ")
     _need(checked["current_review_observation_cid"] == review["record_cid"]
           and checked["physical_request_sha256"] == review["physical_request_sha256"] == record["physical_request_sha256"]
           and checked["graph_sha256"] == review["graph_sha256"] == record["graph_sha256"]
@@ -3883,7 +3934,7 @@ def _read_retained_checked_corpus_occurrences(archive):
           and all(checked[key] is False for key in ("proof_receipt_issued", "proof_authority",
                                                    "original_admitted_parent_custody_authenticated")),
           "retained checked corpus project or review differs from its observation")
-    multi_parent = checked.get("definition_application_profile") == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE
+    multi_parent = envelope_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE
     profile_options = ({"definition_application_profile": _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE}
                        if multi_parent else {})
     contents, inventory = native._reviewed_physical_retained_packet_v2(
@@ -3894,8 +3945,8 @@ def _read_retained_checked_corpus_occurrences(archive):
     _need(type(receipt_raw) is bytes and hashlib.sha256(receipt_raw).hexdigest() == checked["retained_receipt_sha256"],
           "retained checked corpus build receipt differs")
     receipt = native._parse(receipt_raw, native.MAX_RECEIPT_BYTES)
-    _need(multi_parent == (receipt.get("definition_application_profile") == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE),
-          "retained checked corpus multi-parent profile differs from its build receipt")
+    _need(envelope_profile == receipt.get("definition_application_profile"),
+          "retained checked corpus application profile differs from its build receipt")
     _need(native.reviewed_physical_definition_realization_receipt_bytes_v2(
         receipt, definition_application_profile=receipt.get("definition_application_profile"), source_bound=True)
         == receipt_raw, "retained checked corpus build receipt bytes differ")
@@ -3940,6 +3991,10 @@ def _read_retained_checked_corpus_occurrences(archive):
           "retained checked corpus manifest differs from the compiler observation")
     _require_retained_corpus_manifest_binding(manifest, receipt)
     application_profile = receipt["definition_application_profile"]
+    if application_profile == lake.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE:
+        _need(all(checked[key] is receipt["support_profile"].get(key)
+                  and checked[key] is manifest["support_profile"].get(key) for key in modal_premises),
+              "retained modal premise flags differ from the compiler observation")
     grouped = application_profile in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES
     companion_fields = ("selection", "theorem_bindings")
     if grouped:

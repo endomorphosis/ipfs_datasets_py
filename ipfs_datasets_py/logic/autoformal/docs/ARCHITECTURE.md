@@ -2218,6 +2218,15 @@ V7 handle before it opens the physical files. Internal V4 replay checks
 the independently selected graph and current source-bound review, then
 joins each compiled declaration to its reviewed occurrence.
 
+A record CID identifies bytes even if their author omitted a required
+field. Before opening the compiler packet, the retained reader checks
+both observation schemas, compares their shared commitments and requires
+a distinct DAG-JSON reference to the live result. Plain, modal and grouped
+definition applications each have a specific field set. The modal premise
+flags must agree with the saved build receipt and manifest. A live result
+reference alone cannot establish what ran. The archive omits that result
+body and carries no authority to issue proofs.
+
 The V4 checked-occurrence archive can reopen retained evidence after
 the live handle has closed. It validates the saved compiler packet and its
 executed companion. The plain, modal and grouped profiles each regenerate
