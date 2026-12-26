@@ -1,5 +1,32 @@
 # Current handoff
 
+### Rank checked proofs with one budget
+
+Call `validate_ranked_leanstral_proposals` with one task, a fixed list
+of required declarations and a candidate limit. For a policy, key
+the proposals by strategy. The default stops at the first checked
+success. Set `prefer_shorter=True` to spend the remaining allowance
+on strictly shorter alternatives. Use
+`score_leanstral_proof_policy_from_cache` for a separate HOLDOUT
+comparison. Training on local rejections requires explicit
+`learn_from_kernel_rejections=True`.
+
+On the first recovered build, three of six installed cases failed.
+The process runner had retained pipe byte counts only for successful
+exits. The corrected runner also measures a clean owned exit of one.
+The kernel still rejects the failed proof. Only a complete type
+mismatch inside the selected tactic can support negative feedback.
+
+All 1,397 local software checks and 16 installed Lean 4.34.1 cases
+passed. Six of those installed cases recorded 36 commands including
+six probes, 23 successful compilations and seven expected mismatches.
+On one fictional example the cached strategy order shortened two
+checked proof bodies from 56 to 18 UTF-8 bytes in total, with one
+candidate per arm. In a separate fictional comparison a learned order
+selected a valid proof where the first offered proof failed. These
+results describe the fixtures only. No statutory claim or checkpoint
+promotion follows from them.
+
 ### Constitutional byte recovery and assembly dates in IPFSLogic 0.29
 
 Use the [replay guide](guides/uscode_source_coordinates.md#check-constitutional-reconstruction-and-assembly-dates) to find the V4 proof cache, paired GPU weights and earlier library. Check the actual proposed representation on both legs, keep conflicting occurrences and report the cost of complete tapes. Retain the single CPU/GPU disagreement in the comparison. The best training score of 201/206 is the deterministic ceiling on these inputs. All 45 internal development pairs failed exact recovery at each final checkpoint. Check structural constraints and source identity before scaling up.

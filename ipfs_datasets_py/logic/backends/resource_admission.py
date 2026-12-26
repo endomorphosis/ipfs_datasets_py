@@ -371,6 +371,11 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
                     timed_out, cancelled = self._stop_flags(signal, deadline, combined)
                     if timed_out or cancelled:
                         result = refused("operation stopped after resource admission")
+                    elif (any(type(value) is not int for value in (
+                            lease.cpu_slots, lease.child_process_slots, lease.memory_mb))
+                          or (lease.cpu_slots, lease.child_process_slots, lease.memory_mb)
+                          != (cpu_slots, child_slots, memory_mb)):
+                        result = refused("managed resource grant differs from requested profile")
                     else:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
@@ -419,7 +424,9 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
             # A released lease deliberately polls as cancelled. Never consult
             # that lease signal here; only captured caller/ambient state remains.
             result = self._mark_stopped(result, signal, deadline)
-            if owned_native and result.ok:
+            # A completed compiler rejection can guide a second attempt.
+            # Reclaim its lease before returning usable diagnostics as well.
+            if owned_native and (result.ok or result.completed_exit_one):
                 _require_native_validation_release(lease, request_id=request_id, acknowledged=release_acknowledged)
                 result = self._mark_stopped(result, signal, deadline)
             return replace(result, elapsed_seconds=max(result.elapsed_seconds, time.monotonic() - started))

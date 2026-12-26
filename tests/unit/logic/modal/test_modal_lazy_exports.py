@@ -58,10 +58,18 @@ import ipfs_datasets_py.logic.modal as modal
 sha = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 # Snapshots of the historical eager API, including its nine non-__all__ exports
 # and three duplicate __all__ entries. These guard public names and origins.
-assert sha(modal.__all__) == '1fdd09fca349ee5a88525d570e32f581601f2877ca84352e05bad1b65685a103'
-assert sha(modal._LAZY_EXPORTS) == '46b03ed52af75c70bdb30132cb1c04e6a5f552bcd082d9c30fb5c31500f8f97e'
+proof_policy_exports = {
+    'LeanstralProofPolicy', 'LeanstralProofReward', 'score_leanstral_proof_policy_from_cache',
+    'train_leanstral_proof_policy', 'train_leanstral_proof_policy_from_cache',
+    'validate_ranked_leanstral_proposals',
+}
+for name in proof_policy_exports:
+    assert modal._LAZY_EXPORTS[name] == ('.leanstral', name)
+    assert modal.__all__.count(name) == 1
+assert sha([name for name in modal.__all__ if name not in proof_policy_exports]) == '1fdd09fca349ee5a88525d570e32f581601f2877ca84352e05bad1b65685a103'
+assert sha({name: value for name, value in modal._LAZY_EXPORTS.items() if name not in proof_policy_exports}) == '46b03ed52af75c70bdb30132cb1c04e6a5f552bcd082d9c30fb5c31500f8f97e'
 assert sha(modal._LAZY_MODULES) == 'ea8da185c436926d024239c771f91fd43c2c6c4cce617caa4873f127376f7f48'
-assert len(modal.__all__) == 255 and len(set(modal.__all__)) == 252
+assert len(modal.__all__) == 261 and len(set(modal.__all__)) == 258
 namespace = {}
 exec('from ipfs_datasets_py.logic.modal import *', namespace)
 for name, (module, attribute) in modal._LAZY_EXPORTS.items():

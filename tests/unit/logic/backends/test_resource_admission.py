@@ -539,6 +539,37 @@ def test_managed_lean_admits_the_original_slots_when_cancellation_observation_ed
         assert getattr(runner, change) == 1  # The caller's next selection is independent.
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("cpu_slots", 1), ("cpu_slots", 2.0), ("memory_mb", 127), ("memory_mb", 128.0),
+    ("child_process_slots", 2), ("child_process_slots", True),
+])
+def test_managed_lean_refuses_different_grant_before_dispatch(owner, tmp_path, monkeypatch, field, value):
+    from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+
+    scheduler, _, _ = owner
+    acquire = scheduler.acquire
+    grants = []
+
+    def changed_grant(*args, **kwargs):
+        lease = acquire(*args, **kwargs)
+        grants.append(lease)
+        setattr(lease, field, value)
+        return lease
+
+    monkeypatch.setattr(scheduler, "acquire", changed_grant)
+    recorder = Recorder()
+    runner = make_runner(tmp_path, owner, recorder, cpu_slots=2, child_process_slots=1)
+    tool = LeanKernelBackend(runner=runner)._tool_request(
+        "theorem wanted : True := by trivial\n", ExecutionBounds(max_memory_bytes=128 * MIB),
+    )
+    result = runner.run(tool)
+    assert result.resource_exhausted and "grant differs" in result.error
+    assert len(grants) == 1 and grants[0].released
+    assert not recorder.calls
+    assert_idle(scheduler)
+
+
 def test_managed_lean_native_request_reserves_requested_residency(owner):
     from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
     from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
@@ -1250,6 +1281,18 @@ def test_resource_observation_frozen_fields_and_fresh_serialized_nested_facts():
 def test_default_native_success_requires_validation_lease_reclamation(
     owner, tmp_path, monkeypatch, cancel_during_release,
 ):
+    _check_validation_reclamation(owner, tmp_path, monkeypatch, cancel_during_release, 0)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned native observations require Linux")
+@pytest.mark.parametrize("cancel_during_release", [False, True], ids=["rejection", "cancelled-at-release"])
+def test_default_native_rejection_requires_validation_lease_reclamation(
+    owner, tmp_path, monkeypatch, cancel_during_release,
+):
+    _check_validation_reclamation(owner, tmp_path, monkeypatch, cancel_during_release, 1)
+
+
+def _check_validation_reclamation(owner, tmp_path, monkeypatch, cancel_during_release, exit_code):
     scheduler, _, _ = owner
     acquire = scheduler.acquire
     release = scheduler.release
@@ -1287,7 +1330,7 @@ def test_default_native_success_requires_validation_lease_reclamation(
     )
 
     tool_request = lifecycle.ToolRunRequest(
-        argv=(sys.executable, "-c", "print('owned-native-completed')"),
+        argv=(sys.executable, "-c", f"print('owned-native-completed'); raise SystemExit({exit_code})"),
         limits=lifecycle.ToolRunLimits(memory_bytes=128 * MIB, timeout_seconds=2),
     )
     try:
@@ -1299,7 +1342,8 @@ def test_default_native_success_requires_validation_lease_reclamation(
             with pytest.raises(schedulers.ResourceSchedulerError, match="native validation child release is still pending"):
                 runner.run(tool_request, cancellation=cancellation)
         result, = completed
-        assert result.ok and result.stdout.strip() == "owned-native-completed"
+        assert result.returncode == exit_code and result.ok == (exit_code == 0)
+        assert result.stdout.strip() == "owned-native-completed"
         assert result.native_lifecycle.cleanup_confirmed and result.workspace_cleaned
         assert not list((tmp_path / "runs").glob("logic-tool-*"))
 
@@ -1316,4 +1360,35 @@ def test_default_native_success_requires_validation_lease_reclamation(
 
     closed = scheduler.inspect_lease(lease.lease_id, **identity)
     assert closed["status"] == "absent" and closed["descendant_count"] == 0
+    assert_idle(scheduler)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="owned native observations require Linux")
+@pytest.mark.parametrize("status", [1, 2])
+def test_owned_exit_one_preserves_complete_diagnostic_bytes_without_success(owner, tmp_path, status):
+    scheduler, _, _ = owner
+    runner = admission.ResourceAdmittedToolRunner(scheduler=scheduler, workspace_root=tmp_path / "runs")
+    request = lifecycle.ToolRunRequest(
+        argv=(sys.executable, "-c", "import os; os.write(1, bytes.fromhex('cf800a')); "
+              f"os.write(2, b'check'); raise SystemExit({status})"),
+        limits=lifecycle.ToolRunLimits(memory_bytes=128 * MIB, timeout_seconds=2),
+    )
+    result = runner.run(request)
+    assert result.returncode == status and result.ok is False
+    assert result.termination_reason == "nonzero_exit" and result.workspace_cleaned
+    assert result.native_lifecycle.cleanup_confirmed and result.stdout == "π\n" and result.stderr == "check"
+    if status == 1:
+        assert result.native_output_observation == lifecycle.NativeToolOutputObservation(3, 5, 0)
+        assert result.completed_exit_one
+        for changes in ({"returncode": True}, {"returncode": 1.0}, {"returncode": None},
+                        {"termination_reason": "completed"}, {"error": "launch failed"},
+                        {"cancelled": True}, {"timed_out": True}, {"unavailable": True},
+                        {"resource_exhausted": True}, {"process_tree_terminated": True},
+                        {"workspace_limit_exceeded": True}, {"workspace_cleaned": False},
+                        {"output_truncated": True}, {"output_truncated": 0}):
+            assert replace(result, **changes).completed_exit_one is False
+    else:
+        assert result.native_output_observation is None
+        assert not result.completed_exit_one
+    assert "native_output_observation" not in result.to_dict()
     assert_idle(scheduler)

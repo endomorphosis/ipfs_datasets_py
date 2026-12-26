@@ -531,6 +531,23 @@ class ToolRunResult:
         )
 
     @property
+    def completed_exit_one(self) -> bool:
+        """A normal native exit with status one can carry complete diagnostics.
+
+        This is neither success nor a diagnosis. A consumer must independently
+        check the request, observed lifecycle and the tool's own diagnostics.
+        """
+        return (
+            self.runtime is ToolRuntime.NATIVE
+            and type(self.returncode) is int and self.returncode == 1
+            and self.termination_reason == "nonzero_exit" and self.error == ""
+            and self.timed_out is False and self.cancelled is False
+            and self.unavailable is False and self.resource_exhausted is False
+            and self.workspace_limit_exceeded is False and self.output_truncated is False
+            and self.process_tree_terminated is False and self.workspace_cleaned is True
+        )
+
+    @property
     def outputs(self) -> Mapping[str, bytes]:
         """Compatibility spelling for callers that prefer ``outputs``."""
 
@@ -2287,7 +2304,8 @@ class BoundedToolRunner:
                         "native process, pipe or workspace cleanup is unresolved")
         if owned_observation is not None:
             result = replace(result, native_lifecycle=owned_observation, workspace_cleaned=True)
-            if (request.owned_process_observation and result.ok and not result.error and not raw.output_truncated
+            if (request.owned_process_observation and (result.ok or result.completed_exit_one)
+                    and not result.error and not raw.output_truncated
                     and owned_observation.leader.pid == raw.pid
                     and set(outputs) == set(request.output_paths)):
                 sizes = owned_handle._completed_pipe_sizes()

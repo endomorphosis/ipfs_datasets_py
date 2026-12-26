@@ -1,5 +1,24 @@
 # Architecture and owner map
 
+## Evidence for a rejected proof
+
+The runner retains the output sizes after confirmed cleanup. Before
+returning a live diagnostic it requires release of the validation lease
+for a clean exit of one as well as for success. The kernel reconciles
+the request and its limits, the observed executable, output sizes,
+diagnostic span and generated obligation report. A local type mismatch
+can permit another ranked proposal. Negative training credit additionally
+requires a managed compiler observation, the same toolchain, a TRAIN
+assignment and a checked alternative. A failed candidate never supplies
+a proof. Replaying a serialized outcome gives no live rejection credit.
+
+The ranking path shares its deadline and output budget across proposals.
+It checks the whole declaration roster. Duplicate rejected proof bodies
+are skipped. If the task or sample changes during checking, the search
+withholds acceptance. A shorter-proof search also withdraws an earlier
+acceptance on observed toolchain drift. All-rejected comparisons leave
+the policy and observed-source list unchanged.
+
 ## Selecting dated rules and reporting proof labels
 
 A temporal query that explicitly lists law versions needs a decision

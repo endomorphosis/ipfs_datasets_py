@@ -691,6 +691,18 @@ class LeanKernelOutcome:
     capability: DualPlaneCapability
     interface_version: str = LEAN_KERNEL_BACKEND_VERSION
     request: BackendRequest = field(kw_only=True, repr=False)
+    # A local tactic diagnostic can permit trying another proof. Only a
+    # completed owned invocation is eligible for negative training feedback.
+    # Neither fact survives wire replay or dataclasses.replace.
+    _mismatch_observation: str = field(default="", init=False, repr=False, compare=False)
+
+    @property
+    def proof_type_mismatch(self) -> bool:
+        return bool(self._mismatch_observation)
+
+    @property
+    def native_proof_type_mismatch(self) -> bool:
+        return self._mismatch_observation == "owned"
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -1716,8 +1728,8 @@ def _same_limit_envelope(rows: tuple, expected: tuple) -> bool:
 
 
 def _lean_resource_completion_matches(process: ToolRunResult, limits: ToolRunLimits | None,
-                                      *, require_admission: bool) -> bool:
-    """Reconcile live observations before caching a version or accepting a proof."""
+                                      *, require_admission: bool, nonzero_exit: bool = False) -> bool:
+    """Reconcile live observations against the expected exit, limits and RSS."""
     observed = process.resource_observation
     if observed is None and limits is None:
         return not require_admission
@@ -1726,7 +1738,10 @@ def _lean_resource_completion_matches(process: ToolRunResult, limits: ToolRunLim
     if observed is None:
         return not require_admission and output_bytes <= limits.max_output_bytes
     if (type(observed) is not ToolResourceObservation or observed.dispatched is not True
-            or observed.cause_known is not True or observed.observed_trigger != "completed"
+            # The process owner does not infer a cause for ordinary nonzero
+            # exits. Only the actual Lean records can establish the failure.
+            or observed.cause_known is not (not nonzero_exit)
+            or observed.observed_trigger != ("nonzero_exit" if nonzero_exit else "completed")
             or observed.trigger_stage != "process_exit" or observed.signal_number is not None):
         return False
     try:
@@ -1787,15 +1802,18 @@ def _lean_resource_completion_matches(process: ToolRunResult, limits: ToolRunLim
 
 
 def _lean_completion_matches(process: ToolRunResult, limits: ToolRunLimits | None,
-                              *, require_admission: bool, require_output_observation: bool) -> bool:
-    """Check a nominal success against the bounded runner's completion evidence."""
-    if (process.termination_reason not in ("", "completed") or process.error != ""
+                              *, require_admission: bool, require_output_observation: bool,
+                              nonzero_exit: bool = False) -> bool:
+    """Check the expected exit against bounded completion and output evidence."""
+    expected = "nonzero_exit" if nonzero_exit else "completed"
+    if (process.termination_reason not in ("", expected) or process.error != ""
             or process.timed_out is not False or process.cancelled is not False
             or process.unavailable is not False or process.resource_exhausted is not False
             or process.output_truncated is not False or process.workspace_limit_exceeded is not False
             or not isinstance(process.output_files, Mapping) or process.output_files):
         return False
-    if not _lean_resource_completion_matches(process, limits, require_admission=require_admission):
+    if not _lean_resource_completion_matches(
+            process, limits, require_admission=require_admission, nonzero_exit=nonzero_exit):
         return False
     observed = process.native_output_observation
     if observed is None:
@@ -1808,6 +1826,90 @@ def _lean_completion_matches(process: ToolRunResult, limits: ToolRunLimits | Non
         and type(observed.stderr_bytes) is int and observed.stderr_bytes == len(process.stderr.encode("utf-8"))
         and type(observed.output_file_bytes) is int and observed.output_file_bytes == 0
     )
+
+
+def _is_lean_proof_type_mismatch(
+    process: ToolRunResult, *, source: str, declaration: str, guard: str, axiom_line: int,
+    expected_limits: ToolRunLimits | None = None, require_native_lifecycle: bool = False,
+    require_resource_admission: bool = False,
+) -> bool:
+    """Identify a source-local type mismatch inside the selected tactic proof."""
+    if (
+        type(process.returncode) is not int or process.returncode != 1 or not process.command
+        or process.stderr.strip() or process.workspace_cleaned is not True
+        or process.process_tree_terminated is not False
+        or (require_native_lifecycle and process.termination_reason != "nonzero_exit")
+        or not _native_lifecycle_matches(process, required=require_native_lifecycle)
+        or not _lean_completion_matches(
+            process, expected_limits, require_admission=require_resource_admission,
+            require_output_observation=require_native_lifecycle, nonzero_exit=True,
+        )
+    ):
+        return False
+    lines = [line for line in _lean_diagnostic_lines(process.stdout) if line.strip(" \t")]
+    try:
+        records = tuple(_load_lean_json_line(line) for line in lines)
+    except (json.JSONDecodeError, ValueError):
+        return False
+    if len(records) != 2 or any(type(record) is not dict for record in records):
+        return False
+    errors = [record for record in records if record.get("severity") == "error"]
+    if len(errors) != 1:
+        return False
+    error = errors[0]
+    data = error.get("data")
+    path = process.command[-1]
+    if type(data) is not str or not data.startswith("Type mismatch\n") or error.get("fileName") != path:
+        return False
+
+    position = error.get("pos")
+    end = error.get("endPos")
+    if any(
+        type(point) is not dict or type(point.get("line")) is not int
+        or type(point.get("column")) is not int
+        for point in (position, end)
+    ) or position["line"] != end["line"]:
+        return False
+
+    offsets = [offset for name, offset in _declared_theorems(source) if name == declaration]
+    if len(offsets) != 1:
+        return False
+    offset, = offsets
+    header_line = source.count("\n", 0, offset) + 1
+    proof_line = position["line"]
+    if not header_line <= proof_line:
+        return False
+    # The proposition can contain quoted source text with its own ":= by".
+    # Mask opaque spans while retaining the compiler's source coordinates.
+    lines = _mask_lean_comments_and_strings(source).split("\n")
+    if proof_line > len(lines):
+        return False
+    header = lines[header_line - 1]
+    start = header.find(" := by")
+    if start < 0 or header.find(" := by", start + 1) >= 0:
+        return False
+    tactic_start = start + len(" := by")
+    if proof_line == header_line:
+        if header[tactic_start:tactic_start + 1] != " ":
+            return False
+        tactic_start += 1
+    else:
+        # The canonical renderer ends this declaration at the first following
+        # unindented source command, usually its closing namespace.
+        if header[tactic_start:].strip() or any(
+            line.strip() and not line.startswith("  ") for line in lines[header_line:proof_line]
+        ):
+            return False
+        proof_text = lines[proof_line - 1]
+        tactic_start = len(proof_text) - len(proof_text.lstrip(" "))
+    if not tactic_start <= position["column"] < end["column"] <= len(lines[proof_line - 1]):
+        return False
+    if not lines[proof_line - 1][position["column"]:end["column"]].strip():
+        return False
+    report = parse_lean_axiom_report(
+        process.stdout, guard, expected_source_path=path, expected_source_line=axiom_line,
+    )
+    return report is not None and report.axioms == ("sorryAx",)
 
 
 def evaluate_lean_kernel_output(
@@ -2726,6 +2828,21 @@ class LeanKernelBackend:
         )
         # Receipt, result and outcome validation all precede proof publication.
         if not outcome.receipt.accepted:
+            if (status is ResultStatus.ERROR and bound_obligation and guard
+                    and identity_unchanged and not aggregate_output_exhausted
+                    and not outcome.result.exceeded_bounds
+                    and process.command == tool_request.argv and process.runtime is tool_request.runtime
+                    and _is_lean_proof_type_mismatch(
+                        process, source=source, declaration=theorem_name, guard=guard,
+                        axiom_line=axiom_line, expected_limits=tool_request.limits,
+                        require_native_lifecycle=require_lifecycle, require_resource_admission=managed,
+                    )
+                    and time.monotonic() < request_deadline and not _tool_is_cancelled(cancellation)):
+                require_current_policy()
+                if time.monotonic() < request_deadline:
+                    owned = (managed and require_lifecycle and identity is not None
+                             and identity.observation_kind == "bounded_native_version_probe")
+                    object.__setattr__(outcome, "_mismatch_observation", "owned" if owned else "modeled")
             return outcome
         deadline_expired = time.monotonic() >= request_deadline
         cancelled = False

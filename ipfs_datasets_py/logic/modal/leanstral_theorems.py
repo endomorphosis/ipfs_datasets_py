@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ..backends.kernel.lean import LeanKernelBackend, LeanKernelOutcome
+from ..backends.kernel.wasm import CapabilityPlane
 from ..backends.process import OwnedToolCleanupError, ToolProcessError
 from ..backends.results import ResultStatus
 from ipfs_datasets_py.logic.ir_core.claims import IRClaim, ProofObligation, stable_digest
@@ -334,10 +335,13 @@ class _BoundLeanKernelRun:
 
     backend: LeanKernelBackend
     bounds: ExecutionBounds
+    allow_type_mismatch_fallback: bool = False
     deadline: float = field(init=False)
     output_bytes: int = field(default=0, init=False)
     toolchain_hash: str = field(default="", init=False)
     available: bool = field(default=False, init=False)
+    last_candidate_rejected: bool = field(default=False, init=False)
+    last_native_rejection: LeanKernelOutcome | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.deadline = time.monotonic() + self.bounds.timeout_ms / 1000
@@ -345,6 +349,8 @@ class _BoundLeanKernelRun:
     def check(
         self, prepare: Callable[[ExecutionBounds], BackendRequest], *, timeout: float
     ) -> tuple[ResultStatus, str, LeanKernelOutcome | None]:
+        self.last_candidate_rejected = False
+        self.last_native_rejection = None
         remaining_output = self.bounds.max_output_bytes - self.output_bytes
         if remaining_output < 1:
             return ResultStatus.UNAVAILABLE, "output_budget_exhausted", None
@@ -371,16 +377,50 @@ class _BoundLeanKernelRun:
         self.available = self.available or outcome.capability.native_available
         self.output_bytes += outcome.result.usage.output_bytes
         status = outcome.result.status
+        receipt = outcome.receipt
+        identity = receipt.native_identity
+        bound_native_observation = (
+            identity is not None
+            and identity.observation_kind == "bounded_native_version_probe"
+            and receipt.native_identity_checked_after_compile
+            and receipt.submitted_source == request.payload.get("source")
+            and receipt.theorem_name == request.payload.get("expected_declaration")
+            and receipt.expected_proposition == request.payload.get("expected_proposition")
+        )
+        toolchain_hash = ""
+        # A candidate failure can still establish toolchain drift when the
+        # native observation is bound to this request and rechecked.
+        if (self.allow_type_mismatch_fallback and bound_native_observation and identity is not None
+                and receipt.plane is receipt.toolchain.plane is CapabilityPlane.NATIVE
+                and receipt.toolchain.executable == identity.resolved_executable
+                and receipt.toolchain.version == identity.actual_version
+                and receipt.toolchain.metadata.get("native_identity_digest") == identity.identity_digest
+                and receipt.toolchain.metadata.get("native_library_scope") == identity.library_scope):
+            toolchain_hash = stable_digest(receipt.toolchain.to_dict())
+            if self.toolchain_hash and toolchain_hash != self.toolchain_hash:
+                return ResultStatus.ERROR, "toolchain_changed", None
         if time.monotonic() >= self.deadline or status is ResultStatus.TIMEOUT:
             return ResultStatus.TIMEOUT, "budget_timeout", None
         if self.output_bytes > self.bounds.max_output_bytes:
             return ResultStatus.UNAVAILABLE, "output_budget_exhausted", None
-        if status is not ResultStatus.PROVED or not outcome.receipt.accepted:
-            return status, "kernel_" + status.value, None
-        toolchain_hash = stable_digest(outcome.receipt.toolchain.to_dict())
-        if self.toolchain_hash and toolchain_hash != self.toolchain_hash:
+        proved = status is ResultStatus.PROVED and receipt.accepted
+        candidate_rejected = (
+            self.allow_type_mismatch_fallback and outcome.proof_type_mismatch
+            and not receipt.accepted and status is ResultStatus.ERROR
+        )
+        if candidate_rejected and outcome.native_proof_type_mismatch and not toolchain_hash:
             return ResultStatus.ERROR, "toolchain_changed", None
-        self.toolchain_hash = toolchain_hash
+        if proved or candidate_rejected:
+            toolchain_hash = toolchain_hash or stable_digest(receipt.toolchain.to_dict())
+            if self.toolchain_hash and toolchain_hash != self.toolchain_hash:
+                return ResultStatus.ERROR, "toolchain_changed", None
+            self.toolchain_hash = toolchain_hash
+        if not proved:
+            self.last_candidate_rejected = candidate_rejected
+            if (candidate_rejected and bound_native_observation and outcome.native_proof_type_mismatch
+                    and outcome.capability.native_available and toolchain_hash):
+                self.last_native_rejection = outcome
+            return status, "kernel_" + status.value, None
         return status, "", outcome
 
 
