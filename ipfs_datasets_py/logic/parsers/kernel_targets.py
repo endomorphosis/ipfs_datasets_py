@@ -62,6 +62,16 @@ TARGET_THEORY_PROFILE_ID: Final = "controlled_kernel_target"
 TARGET_ENCODING_LEAN: Final = "lean4"
 TARGET_ENCODING_ROCQ: Final = "rocq"
 TARGET_ENCODING_ISABELLE: Final = "isabelle_hol"
+LEAN_CONSTRUCTIVE_PROOF_PROFILE: Final = "lean-constructive-intro-search/v1"
+
+_LEAN_CONSTRUCTIVE_PROOF_BODY: Final = """intros
+repeat' first
+  | assumption
+  | rfl
+  | trivial
+  | constructor
+  | cases ‹_ ∧ _›
+  | solve_by_elim"""
 
 # Stable diagnostic codes.
 CODE_INVALID_THEORY: Final = "kernel_target.invalid_theory"
@@ -1694,8 +1704,9 @@ class KernelTargetGenerator:
         theorem_id: str | None = None,
         environment: EnvironmentIdentity | Mapping[str, Any] | None = None,
         proof_body: str = "",
+        proof_profile: str | None = None,
     ) -> KernelGeneratedSource:
-        """Generate one controlled kernel source for a theorem obligation."""
+        """Generate one unchecked kernel source with an optional fixed recipe."""
 
         if isinstance(theory, Mapping):
             theory = TargetTheoryModel.from_dict(theory)
@@ -1741,6 +1752,22 @@ class KernelTargetGenerator:
             )
 
         body = _text(proof_body, "proof_body", optional=True)
+        if proof_profile is not None:
+            if type(proof_profile) is not str or proof_profile != LEAN_CONSTRUCTIVE_PROOF_PROFILE:
+                raise KernelTargetError(
+                    "unknown proof profile", code=CODE_GENERATION, path="proof_profile",
+                )
+            if target is not KernelTargetKind.LEAN:
+                raise KernelTargetError(
+                    "the constructive proof profile requires Lean",
+                    code=CODE_GENERATION, path="proof_profile",
+                )
+            if body:
+                raise KernelTargetError(
+                    "provide a proof profile or an explicit proof body",
+                    code=CODE_GENERATION, path="proof_body",
+                )
+            body = _LEAN_CONSTRUCTIVE_PROOF_BODY
         if body:
             reject_trust_escapes(body, path="proof_body")
 
@@ -1762,7 +1789,11 @@ class KernelTargetGenerator:
         )
         reject_trust_escapes(source, path="generated_source")
 
-        # Bind theorem identity to the requested kernel target.
+        # Bind theorem identity to the requested kernel target and generator.
+        attributes = {**theorem.attributes.to_dict(), "generated_encoding": _KERNEL_ENCODINGS[target]}
+        attributes.pop("generated_proof_profile", None)
+        if proof_profile is not None:
+            attributes["generated_proof_profile"] = proof_profile
         bound_theorem = TheoremIdentity.bind(
             theorem_id=theorem.theorem_id,
             theorem_name=theorem.theorem_name,
@@ -1771,10 +1802,7 @@ class KernelTargetGenerator:
             source_surface=theorem.source_surface,
             kernel_target=target,
             source_maps=theorem.source_maps,
-            attributes={
-                **theorem.attributes.to_dict(),
-                "generated_encoding": _KERNEL_ENCODINGS[target],
-            },
+            attributes=attributes,
         )
 
         return KernelGeneratedSource(
@@ -3218,6 +3246,7 @@ __all__ = [
     "JoinReceipt",
     "KERNEL_GENERATED_SOURCE_SCHEMA",
     "KERNEL_TARGET_GENERATOR_INTERFACE",
+    "LEAN_CONSTRUCTIVE_PROOF_PROFILE",
     "KERNEL_TARGETS_IDENTITY_DOMAIN",
     "KERNEL_TARGETS_MODULE_VERSION",
     "KernelGeneratedSource",
