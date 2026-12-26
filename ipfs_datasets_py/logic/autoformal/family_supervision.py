@@ -35,6 +35,8 @@ def _norm(rule: Mapping[str, Any], text: str, span_id: str) -> dict[str, Any]:
         "modality": modality,
         "norm_type": {"O": "obligation", "P": "permission", "F": "prohibition"}.get(modality, modality),
         "object": str(rule.get("object") or ""),
+        **{key: rule[key] for key in ("conditions", "exceptions", "temporal", "temporal_records", "qualifiers")
+           if key in rule},
         "source_id": span_id,
         "source_text": text,
         "text": text,
@@ -117,20 +119,11 @@ def _frame_triples(span_id: str, actor: str, action: str, slots: Sequence[str]) 
     return triples
 
 
-def project_span_families(text: str, span_id: str = "span") -> dict[str, Any]:
-    """Compile one span and record only the families that fit.
-
-    An abstention still gets a fragment. A missing actor or action becomes a
-    stitch fixture. Nothing here is a Lake admit.
-    """
-
-    from .span_agreement import project_span_rules
+def _project_rule(text: str, span_id: str, rule: Mapping[str, Any]) -> dict[str, Any]:
+    """Render the local clause only. These views cannot authorize a proof."""
     from ipfs_datasets_py.logic.bridge.cec_dcec import _dcec_records
     from ipfs_datasets_py.logic.bridge.fol_tdfol import _tdfol_formula_records
 
-    outcome = project_span_rules(text, span_id)
-    rules = outcome["rules"]
-    rule = dict(rules[0]) if rules else {"action": "", "actor": "", "modality": "", "object": ""}
     selected = select_families(text, rule)
     actor, action, slots = _filled(rule, span_id)
     obj = str(rule.get("object") or "").strip()
@@ -142,13 +135,19 @@ def project_span_families(text: str, span_id: str = "span") -> dict[str, Any]:
         formula = f"{modality}({actor}, {action}, {obj})".strip()
         families["deontic"] = {"formula": formula, "present": bool(formula), "triples": []}
     if "tdfol" in selected:
+        record = {}
         try:
             records = _tdfol_formula_records([norm])
-            formula = str((records[0] if records else {}).get("formula") or "")
+            record = records[0] if records else {}
+            formula = str(record.get("formula") or "")
         except Exception as exc:
             formula = ""
             errors.append(f"tdfol:{type(exc).__name__}")
-        families["tdfol"] = {"formula": formula, "present": bool(formula), "triples": []}
+        families["tdfol"] = {
+            "formula": formula, "present": bool(formula), "triples": [],
+            "parse_ok": record.get("parse_ok"),
+            "semantic_diagnostics": list(record.get("semantic_diagnostics") or ()),
+        }
     if "tfol" in selected:
         formula = f"Always({action}({actor}))"
         families["tfol"] = {"formula": formula, "present": True, "triples": []}
@@ -184,8 +183,7 @@ def project_span_families(text: str, span_id: str = "span") -> dict[str, Any]:
     missing = [name for name in selected if not families.get(name, {}).get("present")]
     return {
         "admitted": False,
-        "available_families": list(FAMILY_NAMES),
-        **outcome,
+        "rule": dict(rule),
         "errors": errors,
         "families": families,
         "formalized": False,
@@ -198,6 +196,64 @@ def project_span_families(text: str, span_id: str = "span") -> dict[str, Any]:
             "span_id": span_id,
         },
         "stitch_rules": stitch_rules,
+    }
+
+
+def project_span_families(text: str, span_id: str = "span") -> dict[str, Any]:
+    """Group per-clause routing views while retaining every emitted occurrence.
+
+    The six views here are diagnostics. Neither a projected formula nor a
+    successful fingerprint build validates the legal reading of a clause.
+    """
+    from .span_agreement import project_span_rules, rule_occurrence_label
+
+    outcome = project_span_rules(text, span_id)
+    rules = outcome["rules"]
+    rows = []
+    families: dict[str, dict[str, Any]] = {}
+    selected, missing, lossy, errors, joins, slots, fixtures = [], [], [], [], [], [], []
+    sources = outcome["rule_sources"]
+    if not rules:
+        # A wholly unsupported input retains the original stitching fixture.
+        sources = [{"source_span_id": span_id, "source_text": text, "rule_ordinal": None}]
+    for context, rule in zip(sources, rules or [{}], strict=True):
+        label = rule_occurrence_label(context) if len(rules) > 1 else span_id
+        view = _project_rule(context["source_text"], label, rule)
+        errors.extend(view["errors"])
+        joins.extend(view["stitch"]["joins"])
+        slots.extend(view["stitch"]["open_slots"])
+        fixtures.extend(view["stitch_rules"])
+        if rules:
+            rows.append({"rule_ordinal": context["rule_ordinal"],
+                         "selected_families": view["selected_families"]})
+        for name in view["selected_families"]:
+            item = view["families"][name]
+            if name not in families:
+                selected.append(name)
+                families[name] = {"present": True, "formulas": [], "occurrences": [], "triples": []}
+            family = families[name]
+            family["occurrences"].append({
+                **context, **item, "rule": rule, "semantically_validated": False,
+                "requires_semantic_validation": True,
+            })
+            family["formulas"].append(item["formula"])
+            family["triples"].extend(item["triples"])
+            if not item["present"] or item.get("parse_ok") is False:
+                family["present"] = False
+                if name not in missing:
+                    missing.append(name)
+            if item.get("semantic_diagnostics") and name not in lossy:
+                lossy.append(name)
+    for family in families.values():
+        formulas = family["formulas"]
+        family["formula"] = formulas[0] if len(formulas) == 1 else None
+    return {
+        **outcome, "admitted": False, "formalized": False, "span_id": span_id,
+        "available_families": list(FAMILY_NAMES), "families": families, "errors": errors,
+        "selected_families": selected, "missing_families": missing,
+        "lossy_families": lossy, "rule_families": rows,
+        "stitch": {"joins": joins, "open_slots": slots, "span_id": span_id},
+        "stitch_rules": fixtures,
     }
 
 
@@ -224,6 +280,9 @@ def lake_build_projection(
         "target": "Legal",
         "theorem_count": 0,
     }
+    if projection.get("rules") and projection.get("compilation_complete") is not True:
+        receipt["error"] = "incomplete_compilation"
+        return receipt
     try:
         source, count = render_logic_batch(rules)
     except LakeProbeError as exc:
@@ -254,7 +313,7 @@ def disagreement_reason(
         return "compiler_abstain"
     if projection.get("compilation_complete") is False or projection.get("roundtrip_complete") is False:
         return "strict_roundtrip_failed"
-    if projection.get("missing_families") or projection.get("errors"):
+    if projection.get("missing_families") or projection.get("lossy_families") or projection.get("errors"):
         return "capture_not_in_decompilation"
     report = dict(autoencoder or {})
     if report.get("ok") is False and int(report.get("legal_ir_target_count") or 0) <= 0:
@@ -282,6 +341,8 @@ def family_goal_rows(
 ) -> dict[str, Any]:
     """One agreement row per span. Disagreement is a goal input, not an admit."""
 
+    from .span_agreement import compiler_rule_payload
+
     rows = []
     projections = []
     for sample in samples:
@@ -292,12 +353,17 @@ def family_goal_rows(
         projection = project_span_families(text, span_id)
         lake = lake_build_projection(projection, check=lake_check) if lake_check is not None else None
         reason = disagreement_reason(projection, autoencoder, lake)
-        projections.append({"families": projection["families"], "lake": lake, "span_id": span_id})
+        projections.append({
+            "families": projection["families"], "lake": lake, "span_id": span_id,
+            "rule_families": projection["rule_families"], "lossy_families": projection["lossy_families"],
+            "unresolved_components": projection["unresolved_components"],
+        })
         rows.append({
             "agrees": not reason,
             "canonical_citation": str(sample.get("canonical_citation") or ""),
             "decompiled": projection["decompiled"],
-            "dropped": list(projection["missing_families"]),
+            "dropped": list(dict.fromkeys(projection["missing_families"] + projection["lossy_families"])),
+            "rule": compiler_rule_payload(projection),
             "entry_cid": str(sample.get("entry_cid") or ""),
             "id": span_id,
             "legal_id": str(sample.get("legal_id") or ""),
@@ -359,9 +425,14 @@ def replication_gap(source: Mapping[str, Any], replica: Mapping[str, Any] | None
     if gap:
         return gap
     for side, projection in (("source", source), ("replica", replica)):
-        if projection["errors"] or projection["missing_families"] or projection["stitch"]["open_slots"]:
+        rows = projection.get("rule_families", ())
+        if (projection["errors"] or projection["missing_families"] or projection["stitch"]["open_slots"]
+                or len(rows) != len(projection["rules"])
+                or any(row["rule_ordinal"] != i or not row["selected_families"]
+                       for i, row in enumerate(rows, 1))):
             return side + "_fragment"
-    if source["selected_families"] != replica["selected_families"]:
+    if (source["selected_families"] != replica["selected_families"]
+            or source["rule_families"] != replica["rule_families"]):
         return "different_families"
     return ""
 
@@ -381,6 +452,8 @@ def census_autoencoder_span(
     """
 
     from ipfs_datasets_py.logic.autoformal.span_agreement import metric_misses, threshold_at_round
+
+    from .span_agreement import compiler_rule_payload
 
     source = project_span_families(text, span_id)
     replica_text = str(autoencoder_output or "").strip()
@@ -407,6 +480,8 @@ def census_autoencoder_span(
         "replicated": replicated,
         "replication_gap": gap,
         "source_rule_count": len(source["rules"]),
+        "lossy_families": list(source["lossy_families"]),
+        "rule_families": source["rule_families"],
         "replica_rule_count": len(replica["rules"]) if replica is not None else None,
         "selected_families": list(source["selected_families"]),
         "stitch": dict(source["stitch"]),
@@ -419,6 +494,7 @@ def census_autoencoder_span(
         "canonical_citation": "",
         "capture": capture,
         "decompiled": source["decompiled"],
+        "rule": compiler_rule_payload(source),
         "dropped": list(source["stitch"]["open_slots"]),
         "entry_cid": "",
         "id": span_id,

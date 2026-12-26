@@ -164,12 +164,12 @@ def _compile_projection(text: str, span_id: str) -> tuple[dict[str, Any], dict[s
         for attempt in component.get("attempts", ())
         if attempt.get("allow_partial") is True
     }
-    rules = [
-        dict(row.rule)
-        for row in session.rows
+    accepted = [
+        row for row in session.rows
         if row.status in {"compiled", "roundtrip_ok"}
         and isinstance(row.rule, dict) and row.document_id not in partial_ids
     ]
+    rules = [dict(row.rule) for row in accepted]
     complete = (
         outcome.get("compilation_complete") is True and not compilation_gap_reason(outcome)
         and not partial_ids and bool(rules) and len(rules) == len(session.rows)
@@ -177,11 +177,45 @@ def _compile_projection(text: str, span_id: str) -> tuple[dict[str, Any], dict[s
     )
     # compile_span's legacy roundtrip flag can describe just one clause.
     checked = complete and all(row.status == "roundtrip_ok" for row in session.rows)
+    # Joined clauses are local compiler documents. Locate each source piece
+    # once in input order, including failed attempts, before projecting rows.
+    offsets = {span_id or "span": 0}
+    cursor = 0
+    unresolved = []
+    for component in outcome.get("components", ()):
+        attempts = component.get("attempts", ())
+        piece = component.get("source_text", "")
+        if attempts:
+            start = text.find(piece, cursor) if piece else -1
+            if start < 0:
+                raise ValueError("unbound compiler source component")
+            cursor = start + len(piece)
+            for attempt in attempts:
+                offsets[attempt["span_id"]] = start
+        if (component.get("compilation_complete") is not True
+                or any(attempt.get("allow_partial") is True for attempt in attempts)
+                or any(row.get("status") != "roundtrip_ok" for row in component.get("rows", ()))):
+            fields = list(component.get("fields", ()))
+            for row in component.get("rows", ()):
+                fields.extend(field for field in row.get("fields", ()) if field not in fields)
+            unresolved.append({**component, "fields": fields, "admitted": False})
+    contexts = []
+    for ordinal, row in enumerate(accepted, 1):
+        start = offsets[row.document_id] + row.start
+        end = offsets[row.document_id] + row.end
+        clause = session.documents.clause(row.document_id, row.clause_id)
+        if clause is None or text[start:end] != clause.text:
+            raise ValueError("unbound compiler rule occurrence")
+        contexts.append({"source_span_id": span_id, "source_start": start, "source_end": end,
+                         "source_text": clause.text, "rule_ordinal": ordinal,
+                         "clause_id": row.clause_id, "document_id": row.document_id})
     return {
         "compiler_status": str(outcome.get("compiler_status") or ""),
         "decompiled": str(outcome.get("decompiled") or ""),
         "compilation_complete": complete,
         "roundtrip_complete": checked,
+        "rule_sources": contexts,
+        "unresolved_components": unresolved,
         "rules": rules,
     }, outcome
 
