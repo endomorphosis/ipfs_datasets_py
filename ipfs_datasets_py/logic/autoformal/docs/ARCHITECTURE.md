@@ -1,5 +1,16 @@
 # Architecture and owner map
 
+## Stable premises in retained build replay
+
+The reviewed preservation reader compares the same canonical subset
+of the saved receipt at entry and after packet and policy validation.
+This subset binds the current producers, preparation, modules,
+obligations and reviewed assumptions. The replay result takes its
+obligations, producer map and applicable realization fields from the
+detached receipt that passed both comparisons. The V3 schema still
+omits the later realization fields. See
+[replaying reviewed preservation builds](HANDOFF.md#replaying-reviewed-preservation-builds).
+
 ## Count a wrong draft even when the return trip is exact
 
 An incorrect translation can come back word for word. For example, an

@@ -4419,6 +4419,54 @@ def test_realization_native_requires_all_old_new_artifacts_and_exact_executed_so
     assert len(calls) == 1 and receipt["build_passed"] is receipt["proof_checked"] is False
 
 
+@pytest.mark.parametrize("change", ["in-place", "replacement", "producer"])
+def test_retained_realization_checks_closing_assumptions_and_producers(
+        reviewed_realization_native_control_v1, synthetic_compiler, monkeypatch, tmp_path, change):
+    c = reviewed_realization_native_control_v1
+    executable, calls = synthetic_compiler(c["preparation"], stdout=reviewed_native_stdout_v2(c["preparation"]))
+    output = tmp_path / "retained-closing-inputs"
+    receipt = reviewed_realization_native_build_v1(c, executable, output)
+    packet = reviewed_live_success_packet_v2(output)
+    options = reviewed_realization_native_arguments_v1(c) | dict(
+        expected_receipt_sha256=sha(dict(packet)["build-receipt.json"]),
+        expected_packet_sha256=native.reviewed_definition_realization_packet_sha256_v1(packet),
+        expected_binary_sha256=receipt["binary_sha256"], observation_profile=native._REVIEWED_REPLAY_FICTIONAL)
+    reviewed_retained_no_tools_v2(monkeypatch)
+    original = native._reviewed_definition_realization_native_pins
+    closing = []
+    validate = native._reviewed_definition_realization_validate_adapter
+    checks = []
+
+    def checked_entry(*args, **kwargs):
+        result = validate(*args, **kwargs)
+        checks.append(result.manifest_json)
+        if len(checks) == 2 and change == "replacement":
+            c["admission"]["formal_assumptions"] = [
+                *c["admission"]["formal_assumptions"], "another fictional premise"]
+        return result
+
+    def late_change(*args, **kwargs):
+        pins = original(*args, **kwargs)
+        # The validator reads producer pins internally. Change only the
+        # standalone read *after* both complete validations have returned.
+        if len(checks) == 2:
+            closing.append(dict(pins))
+            if change == "producer":
+                key = next(iter(pins))
+                return {**pins, key: "0" * 64 if pins[key] != "0" * 64 else "1" * 64}
+            if change == "in-place":
+                c["admission"]["formal_assumptions"].append("another fictional premise")
+        return pins
+
+    monkeypatch.setattr(native, "_reviewed_definition_realization_validate_adapter", checked_entry)
+    monkeypatch.setattr(native, "_reviewed_definition_realization_native_pins", late_change)
+    with pytest.raises(ValueError, match="closing reviewed receipt binding differs"):
+        native.load_reviewed_definition_realization_native_v1(
+            packet, c["preparation"], c["preservation"], c["graph"], c["admission"], *c["args"], **options)
+    assert len(calls) == 1 and len(closing) == 1
+    assert len(checks) == 2 and checks[0] == checks[1]
+
+
 def test_realization_retained_authored_packet_replays_without_new_execution_or_live_authority(
         reviewed_realization_native_control_v1, synthetic_compiler, monkeypatch, tmp_path):
     c = reviewed_realization_native_control_v1

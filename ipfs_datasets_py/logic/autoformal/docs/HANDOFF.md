@@ -1,5 +1,21 @@
 # Current handoff
 
+## Replaying reviewed preservation builds
+
+When inspecting a saved V3–V7 build, keep its reviewed inputs fixed
+through the last source, packet and policy checks. A caller can replace
+the assumptions or edit a nested premise while validation runs. The
+closing check reads producer identities first and then verifies the
+current premises against the saved receipt. A different producer set
+or premise invalidates the replay.
+
+Three regression cases reproduced these changes on the previous
+implementation. The unchanged control still passes. The focused local
+runs covered 301 distinct software cases, including 29 that needed
+the original test support files restored. Nine installed checks were
+skipped. Replaying saved observations leaves the original process,
+admission and legal authority unauthenticated.
+
 ## IPFSLogic 0.33 preserves ambiguous passage links
 
 [Check matches in both directions](guides/uscode_source_coordinates.md#check-passage-matches-in-both-directions)

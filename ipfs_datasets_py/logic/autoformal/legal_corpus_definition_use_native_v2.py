@@ -4379,16 +4379,21 @@ def _validate_reviewed_native_retained_domain(
     manifest = checked.to_dict(); contracts = transport.contracts
     contracts.validate_record(receipt, schema=build_schema,
         fields=set(receipt) - {"schema", "record_cid", "cid_scope"})
-    binding = receipt_binding(manifest, admission, **receipt_options)
-    binding.update(preparation_cid=manifest["record_cid"],
-        preparation_full_canonical_sha256=expected_preservation_sha256,
-        preparation_manifest_sha256=_sha(checked.manifest_json.encode("utf-8")), toolchain=toolchain,
-        expected_modules=manifest["expected_modules"], compiled_modules=manifest["expected_modules"],
-        producer_pins=pin_reader(owners, manifest, **receipt_options),
-        conditional_theorems=manifest["preservation_obligations"],
-        original_preparation_theorem_assumptions=[], theorem_assumptions=[], scope=receipt_scope)
-    _need(_wire({name: receipt[name] for name in binding}, MAX_RECEIPT_BYTES)
-          == _wire(binding, MAX_RECEIPT_BYTES),
+    def current_binding():
+        # Read producers before the caller-owned premises. The last producer
+        # check can itself run code after review and source validation.
+        pins = pin_reader(owners, manifest, **receipt_options)
+        fields = receipt_binding(manifest, admission, **receipt_options)
+        return tuple(sorted(fields)), dict(fields, preparation_cid=manifest["record_cid"],
+            preparation_full_canonical_sha256=expected_preservation_sha256,
+            preparation_manifest_sha256=_sha(checked.manifest_json.encode("utf-8")), toolchain=toolchain,
+            expected_modules=manifest["expected_modules"], compiled_modules=manifest["expected_modules"],
+            producer_pins=pins, conditional_theorems=manifest["preservation_obligations"],
+            original_preparation_theorem_assumptions=[], theorem_assumptions=[], scope=receipt_scope)
+
+    realized_keys, binding = current_binding()
+    retained = _wire({name: receipt[name] for name in binding}, MAX_RECEIPT_BYTES)
+    _need(retained == _wire(binding, MAX_RECEIPT_BYTES),
           "retained receipt differs from current whole reviewed semantics or producers")
     success_flags = {"backend_executed", "lean_compilation_verified", "proof_checked",
                      "kernel_proofs_checked", "conditional_proofs_verified"}
@@ -4507,14 +4512,19 @@ def _validate_reviewed_native_retained_domain(
     _need(_sha(Path(packets.__file__).read_bytes()) == packet_owner_pin,
           "retained-packet validator changed during replay")
     domain_policy(**receipt_options)
-    return contracts.seal_record({**dict(PARENT_FALSE_FLAGS),
-        **(receipt_binding(manifest, admission, **receipt_options) if reviewed_version in (4, 5, 6, 7) else {}), "schema": replay_schema,
+    final_fields, closing = current_binding()
+    _need(final_fields == realized_keys and _wire(closing, MAX_RECEIPT_BYTES) == retained,
+          "closing reviewed receipt binding differs from the original retained build")
+    # Publish only the detached values from the canonical bytes checked at
+    # both boundaries. V3 does not carry realization fields on replay.
+    realized = {key: receipt[key] for key in realized_keys} if reviewed_version != 3 else {}
+    return contracts.seal_record({**dict(PARENT_FALSE_FLAGS), **realized, "schema": replay_schema,
         "profile": replay_profile, **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile), "observation_profile": observation_profile,
         "retained_receipt_sha256": expected_receipt_sha256, "retained_packet_sha256": expected_packet_sha256,
         "preparation_sha256": expected_preservation_sha256, "graph_sha256": expected_graph_sha256,
         "admission_sha256": expected_admission_sha256, "retained_observations_consistent": True,
-        "current_complete_semantics_replayed": True, "obligations": list(manifest["preservation_obligations"]),
-        "packet_inventory": inventory, "producer_pins": {**pin_reader(owners, manifest, **receipt_options),
+        "current_complete_semantics_replayed": True, "obligations": list(receipt["conditional_theorems"]),
+        "packet_inventory": inventory, "producer_pins": {**receipt["producer_pins"],
             str(Path(packets.__file__).resolve()): packet_owner_pin},
         "original_success_authenticated": False, "native_execution_authenticated": False,
         "live_native_success_authenticated": False, "original_admitted_parent_custody_authenticated": False,
