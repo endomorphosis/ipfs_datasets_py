@@ -1347,7 +1347,8 @@ def test_saved_census_flags_cannot_close_a_supervisor_gap(field, value):
 
 
 @pytest.mark.parametrize("kind", ["rows", "agreement", "strict"])
-def test_saved_census_cannot_credit_a_partial_source(kind):
+@pytest.mark.parametrize("legacy_fields", [False, True])
+def test_saved_census_cannot_credit_a_partial_source(kind, legacy_fields):
     from copy import deepcopy
 
     from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
@@ -1356,7 +1357,9 @@ def test_saved_census_cannot_credit_a_partial_source(kind):
     text = "The agency shall file notice; but the clerk shall do so until further notice."
     outcome = compile_span(AutoformalSession(), text, "notice")
     assert outcome["compiler_status"] == "compiled" and outcome["compilation_complete"] is False
-    assert not outcome["fields"] and outcome["decompiled"]
+    assert outcome["fields"] == ["postposed_temporal_period"] and outcome["decompiled"]
+    if legacy_fields:
+        outcome = {**outcome, "fields": []}
     row = {**outcome, "source_span_id": "notice", "id": "notice", "text": text,
            "status": "compiled", "strict_status": "roundtrip_ok", "agrees": True, "skipped": False}
     record = {"rows": [row]}
