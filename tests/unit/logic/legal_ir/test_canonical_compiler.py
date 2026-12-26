@@ -913,3 +913,95 @@ def test_malformed_named_calendar_date_requires_temporal_abstention(phrase, trun
     assert any(item.code == "typed_deontic.unmapped_temporal"
                and item.disposition is UnsupportedDisposition.ABSTAIN
                for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("phrase", "atoms"), [
+    ("within 48 hours and within 10 days", ("within_48_hours", "within_10_days")),
+    ("within 10 days and within 48 hours", ("within_10_days", "within_48_hours")),
+    ("within two days and within 48 hours", ("within_two_days", "within_48_hours")),
+    ("within 48 hours and on or before January 1, 2030",
+     ("within_48_hours", "on_or_before_january_1_2030")),
+    ("on or after January 1, 2030 and within 48 hours",
+     ("on_or_after_january_1_2030", "within_48_hours")),
+])
+def test_typed_deontic_preserves_same_duty_deadline_conjunction(phrase, atoms):
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"The agency must file notice {phrase}.", vocabulary=_vocabulary(qualifiers=atoms))
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert (rule.actor, rule.action, rule.object) == ("agency", "file", "notice")
+    assert rule.temporal == tuple(sorted(atoms))
+
+
+def test_typed_deontic_preserves_anchor_for_a_supported_temporal_conjunction():
+    source = "Company A shall submit backup report within 10 days after sunrise and within 48 hours."
+    atoms = ("within_10_days_after_sunrise", "within_48_hours")
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=atoms))
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    assert result.canonical_ir.rules[0].temporal == atoms
+
+
+@pytest.mark.parametrize("phrase", [
+    "within 48 hours or within 10 days",
+    "within 10 days or within 48 hours",
+    "on or after January 1, 2030 or within 48 hours",
+    "within 48 hours and/or within 10 days",
+    "within 48 hours and within 10 days or within 20 days",
+    "within 10 days and within an unspecified period",
+    "within an unspecified period or within 10 days",
+    "within 48 hours, within 10 days",
+    "within 48 hours or 3 business days",
+    "within 48 hours or 3 business days whichever is earlier",
+    "within 48 hours but no later than 10 days",
+    "within 10 days after January 1, 2030 and within 48 hours",
+])
+def test_typed_deontic_refuses_unrepresentable_deadline_coordination(phrase):
+    atoms = (
+        "within_48_hours", "within_10_days", "within_20_days", "on_or_after_january_1_2030",
+        "within_10_days_after_january_1", "after_january_1_2030",
+    )
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(f"The agency must file notice {phrase}.", vocabulary=_vocabulary(qualifiers=atoms))
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unsupported_temporal_coordination"
+               for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("phrase", "code"), [
+    ("within 48 hours or within 10 days", "typed_deontic.unsupported_temporal_coordination"),
+    ("within 48 hours and within 10 days", "typed_deontic.unmapped_temporal"),
+])
+def test_typed_deontic_partial_omits_entire_affected_temporal_rule(phrase, code):
+    source = f"The agency must file notice {phrase}. Company A shall submit backup report within 3 days."
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(qualifiers=("within_10_days", "within_3_days")),
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    [rule] = result.canonical_ir.rules
+    assert rule.actor == "company_a"
+    assert rule.temporal == ("within_3_days",)
+    assert any(item.code == code and item.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+               for item in result.unsupported_semantics)
+
+
+def test_typed_deontic_keeps_conjunction_local_to_one_duty():
+    source = ("The agency must file notice within 48 hours and within 10 days. "
+              "Company A shall submit backup report within 3 days.")
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(qualifiers=("within_48_hours", "within_10_days", "within_3_days")),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir is not None
+    assert {rule.actor: rule.temporal for rule in result.canonical_ir.rules} == {
+        "agency": ("within_10_days", "within_48_hours"),
+        "company_a": ("within_3_days",),
+    }

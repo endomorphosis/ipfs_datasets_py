@@ -453,6 +453,7 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         (piece for piece in pieces if piece.strip()), ""
     )
     kind = item.get("temporal_kind") if isinstance(item, Mapping) else None
+    coordinated = isinstance(item, Mapping) and item.get("temporal_join") == "and"
     if kind == "unsupported_named_date":
         return ""
     named_date = kind in (
@@ -464,6 +465,8 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         required_prefix = kind.removesuffix("_date").replace("_", " ") + " "
     elif kind == "within_duration" or key.startswith("within "):
         required_prefix = "within "
+    elif coordinated:
+        required_prefix = ""
     else:
         return _best_atom(item, candidates)
     if not key.startswith(required_prefix):
@@ -568,6 +571,18 @@ def _project_legal_norms(
         action_atoms = vocabulary.actions
         object_atoms = vocabulary.objects
         temporal = _many_values(data.get("temporal_constraints") or ())
+        if any(isinstance(item, Mapping)
+               and item.get("temporal_kind") == "unsupported_temporal_coordination" for item in temporal):
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unsupported_temporal_coordination",
+                message="The typed deontic deadline join cannot be represented as a conjunction.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
+        coordinated_temporal = any(
+            isinstance(item, Mapping) and item.get("temporal_join") == "and" for item in temporal
+        )
         minimum_durations = [item for item in temporal if _is_minimum_duration(item)]
         minimum_atom = ""
         if minimum_durations:
@@ -669,6 +684,13 @@ def _project_legal_norms(
                     norm_index=norm_index,
                 )
             )
+
+        if coordinated_temporal and (
+            "" in temporal_atoms or (minimum_durations and not minimum_atom)
+        ):
+            # Partial mode may keep other duties, but dropping a conjunct
+            # changes the temporal scope of this duty.
+            continue
 
         projected.append(
             _ProjectedRule(
