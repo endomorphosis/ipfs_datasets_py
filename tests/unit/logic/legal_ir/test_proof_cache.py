@@ -2034,7 +2034,9 @@ def test_bound_migration_does_not_alias_distinct_receipts_with_omitted_addresses
     ("bound-v2-coherent-coverage/v11", True),
     ("bound-v2-coherent-coverage/v12", True),
     ("bound-v2-coherent-coverage/v13", True),
+    ("bound-v2-coherent-coverage/v14", True),
     ("bound-v2-coherent-coverage/v15", True),
+    ("bound-v2-coherent-coverage/v16", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -2725,10 +2727,52 @@ def test_bound_cache_checks_the_declared_translation_output_against_the_checked_
     )
 
 
-def _check_translation_replay(
-    tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees,
-    *, mismatch_cause=None,
-):
+@pytest.mark.parametrize("entry", ["issue", "cold", "shadow", "migration"])
+@pytest.mark.parametrize("pins", [
+    "both", "artifact-only", "obligation-only", "wrong-artifact", "wrong-obligation",
+    "null-artifact", "null-obligation",
+])
+def test_bound_cache_translation_binds_selected_artifact_and_obligation(tmp_path, entry, pins):
+    """Request and kernel agree, even when the translation names a different input."""
+    from ipfs_datasets_py.logic.backends.kernel.wasm import KernelTranslationBinding
+
+    artifact, original_receipt, original, context = _bound_fixture()
+    selected, = artifact.proof_obligations
+    different = _bound_fixture(extra_obligation=True)[0]
+    first, other = different.proof_obligations
+    assert first.digest == selected.digest != other.digest
+    assert selected.statement == other.statement == "True"
+    assert artifact.digest != different.digest
+    metadata = {"formal_artifact_digest": artifact.digest, "proof_obligation_digest": selected.digest}
+    if pins == "artifact-only":
+        del metadata["proof_obligation_digest"]
+    elif pins == "obligation-only":
+        del metadata["formal_artifact_digest"]
+    elif pins in ("wrong-artifact", "null-artifact"):
+        metadata["formal_artifact_digest"] = different.digest if pins == "wrong-artifact" else None
+    elif pins in ("wrong-obligation", "null-obligation"):
+        metadata["proof_obligation_digest"] = other.digest if pins == "wrong-obligation" else None
+    translation = KernelTranslationBinding(
+        translation_id="translation:fictional-proof-cache",
+        translation_digest=stable_digest({"fixture": metadata}),
+        source_family="software_verification", target_family="lean4", fidelity="exact", metadata=metadata,
+    )
+    claim = IRClaim.from_dict(original["claim"])
+    request = BackendRequest.from_dict(original["request"])
+    offered = translation.to_dict()
+    offered.update(offered.pop("metadata"))
+    request = replace(request, payload={**request.payload.to_dict(), "translation": offered})
+    kernel = replace(_fictional_kernel_receipt(request), translation=translation)
+    receipt, binding, _ = _reissue_translation_binding(
+        original_receipt, original, context, claim, request, kernel,
+    )
+    _assert_bound_proof_coverage(
+        tmp_path, entry, pins in ("both", "artifact-only", "obligation-only"),
+        artifact, receipt, binding, context, refusal="translation",
+    )
+
+
+def _reissue_translation_binding(original_receipt, original, context, claim, request, kernel):
     kernel_wire = kernel if isinstance(kernel, dict) else kernel.to_dict()
     attempt = replace(BackendAttempt.from_dict(original["attempt"]),
         request_digest=request.digest,
@@ -2752,6 +2796,16 @@ def _check_translation_replay(
             name: evidence[name].to_dict() for name in ("claim", "request", "attempt", "result")
         },
     }
+    return receipt, binding_wire, evidence
+
+
+def _check_translation_replay(
+    tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees,
+    *, mismatch_cause=None,
+):
+    receipt, binding_wire, evidence = _reissue_translation_binding(
+        original_receipt, original, context, claim, request, kernel,
+    )
     cache = LegalProofCache(root=tmp_path)
     fields = dict(profile="fictional-translation-agreement", jurisdiction="fictional",
                   theorem_receipts=(receipt,))

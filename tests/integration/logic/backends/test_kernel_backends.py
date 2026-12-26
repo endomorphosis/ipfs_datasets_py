@@ -2000,7 +2000,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the persisted proof index interface controls: ab2f93531416ca807e934925be38238ba87d703a9c998c5e51fba57b82316bdf
 # Before the bound Lean result diagnostics controls: b5d92dc7dfa471142feb1a8c5636bcaaf7e796c65fda05ad170d12c0d10cc4a0
 # Before atomic and unambiguous proof-fixture imports: d3dc13ce0fffcad7b3377632a993ec4875436f8f34406d1115a8dab641d94a35
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "4bd6d1a445e8a1827bba4974677ad0851480910f1ddbd582240af7ef4b2aa52e"
+# Before translation input identity controls: 4bd6d1a445e8a1827bba4974677ad0851480910f1ddbd582240af7ef4b2aa52e
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "11736812a59346f266b2884f399c1f79217f0f626ceb4d89a51a45d23876b4e9"
 
 
 def _load_native_proof_cache_fixture_owner():

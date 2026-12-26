@@ -785,8 +785,16 @@ stores. Either way the worker and coordinator must agree on both.
 
 For current reuse the authority configuration in the proved result must
 match the digest of the selected context. Validate and compare a single
-snapshot of the dependency revisions. The coverage projection uses
-`bound-v2-coherent-coverage/v16`. For each binding, the claim's reference
+snapshot of the dependency revisions. If the translation request declares `formal_artifact_digest` or
+`proof_obligation_digest`, each value must match the selected artifact or
+obligation respectively. Two obligations can render the same Lean proposition.
+A null or foreign digest therefore rejects the binding even when a fresh
+receipt matches the request. Requests omitting these optional fields remain
+supported. Recompute coverage from the original evidence before reusing a v16
+projection. Keep the historical record intact.
+
+The coverage projection uses
+`bound-v2-coherent-coverage/v17`. For each binding, the claim's reference
 IDs must include every source of the selected obligation and of the
 assumptions it cites. An assumption may come from another provision.
 An unused assumption imposes no such requirement. All references must
@@ -2458,7 +2466,7 @@ axioms, execution limits and existing receipt IDs unchanged.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v12 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v16`.
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v17`.
 Keep archived CIDs, policy weights and versioned directories intact.
 Refreshing the ground forecast from its original v8 inputs requires fresh
 v13 observations and a new pinned policy. The fictional v10 proof fixture

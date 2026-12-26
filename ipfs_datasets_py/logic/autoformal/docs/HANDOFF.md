@@ -1,5 +1,26 @@
 # Current handoff
 
+### 2026-12-26 — Check translation digests before proof reuse
+
+The proof cache now checks any declared artifact and obligation digests in the
+translation request against the selected binding. Sixteen negative cases had
+accepted a foreign or null digest, including a different obligation with the
+same rendered proposition. Omission remains compatible. Aggregate DuckDB
+coverage advances to `bound-v2-coherent-coverage/v17`. Read older projections
+as history and derive current coverage from the underlying proof evidence.
+
+The local runs covered 1,414 distinct passing cases after removing overlap.
+One used installed AArch64 Lean 4.34.1 for the proof-cache round trip. It ran
+one version query and two compilations. Reuse and rejection checks launched
+no further compiler commands. The integration loader pins the updated test
+fixture. The [six archived cache and evidence files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/0ad05c868915b609acb798b620fc701b210b70c3/experiments/20261226-native-lean-v13-translation-cache-6dc3e832-v1)
+passed independent anonymous byte checks.
+
+A separate diagnostic found a detached SQL coordinator handoff failure after
+a revocation. It reproduced with unchanged code. This update leaves that
+coordinator unchanged. Its managed persistence suite still needs a current
+storage binding. These checks establish no statutory meaning or model score.
+
 ## Check the proposition Hammer actually proved
 
 [Live Hammer reconstruction](ARCHITECTURE.md#verify-a-live-hammer-reconstruction)
