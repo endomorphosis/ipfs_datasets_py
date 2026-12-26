@@ -73,7 +73,7 @@ _OUTPUT_FIELDS = {"schema", "profile", "status", "inputs", "population", "refere
 _SOURCE_SPECS = (
     ('ipfs_datasets_py.logic.autoformal.legal_relational_batch_evaluation_v1', 'logic/autoformal/legal_relational_batch_evaluation_v1.py', 'a39b0c605ac63917138d7649fd6651d18e158e0a7a48a9024058a1ffed2291f4'),
     ('ipfs_datasets_py.logic.autoformal.legal_relational_norm_v1', 'logic/autoformal/legal_relational_norm_v1.py', '252514e50112de51858fbfe09d0f1d16faace8e6dd7ae15442d4c7ac1c23968a'),
-    ('ipfs_datasets_py.logic.autoformal.legal_relational_reconstruction_v1', 'logic/autoformal/legal_relational_reconstruction_v1.py', '80679cc3ad01409c8f67e343901dcf375f06ce3713e3e9880edc2434e6ad5bef'),
+    ('ipfs_datasets_py.logic.autoformal.legal_relational_reconstruction_v1', 'logic/autoformal/legal_relational_reconstruction_v1.py', '96e1e5d5931054de7e995de3dd02a08464b5a03413acd233781835a1ff9e2fde'),
     ('ipfs_datasets_py.logic.autoformal.legal_family_routes', 'logic/autoformal/legal_family_routes.py', '37cfc6e8bcd236d7fe1515f27c064c10c061abe3f1c22ee59d983069a8987224'),
     ('ipfs_datasets_py.logic.syntax_core', 'logic/syntax_core/__init__.py', '20dd418d90360cdb42c64ba8b87bedcdb640228b460ef6c6ae60312365130e81'),
     ('ipfs_datasets_py.logic.parsers', 'logic/parsers/__init__.py', 'e75f0c2ffea0f0706a3d1768a794849e6c013b6647dc59ba331f44797c233386'),

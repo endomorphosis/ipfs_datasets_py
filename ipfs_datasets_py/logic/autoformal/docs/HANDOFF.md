@@ -1,5 +1,13 @@
 # Current handoff
 
+### Constitution clause reconstruction and proof payment in IPFSLogic 0.27
+
+Start with [the reconstruction guide](guides/uscode_source_coordinates.md#check-reconstruction-before-rewarding-a-proof). Use a complete ordered interval, its wording and division, and the same proposed proof path across cold, current and stale cache cases. Check the explicit end markers in both directions. The Lean fixture `Tests/ClausePortfolioCases.lean` exercises the resulting conditions. Keep the historical scoring reports separate from the new guarded judgment.
+
+Three larger priced decoders fitted 206 of 206 training intervals and recovered zero of 45 inspected development intervals. The corresponding supervised continuations obtained the same reconstruction counts. Check source copying and interval boundaries before increasing capacity again. Preserve every failed output and price redundant proof steps only after testing completeness. No legal reading was admitted by these experiments.
+
+The source checks also follow the relational rendering snapshot and decoder configuration changes in commit `a0a07986b546b887c66638b984c796ca59854a41`. The existing compact producer tool identified 15 source hashes in 11 consumers. The updated source closure contains 192 checked references. Keep older prepared inputs, runs and checkpoints tied to their original source identities. Revalidate against the appropriate revision before resuming one.
+
 ### Recovering counted NEXT from compiled Lean
 
 To reconstruct a [finite counted model](ARCHITECTURE.md#counted-relations-on-an-ordered-trace),

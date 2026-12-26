@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check reconstruction before rewarding a proof](docs/guides/uscode_source_coordinates.md#check-reconstruction-before-rewarding-a-proof). IPFSLogic 0.27 compares generated clauses and their inverse against the complete ordered proposals. The new proof score requires both end markers and all three cache cases. Passing a byte comparison gives no legal approval.
+
 [Trace a definition through review](docs/guides/uscode_source_coordinates.md#trace-a-definition-through-review). IPFSLogic 0.26 follows references within the same source record and checks which independent replies can earn feedback. Shorter proofs and clauses earn credit only after the program and its inverse pass the same checks.
 
 [Replay the Constitution archive](docs/guides/uscode_source_coordinates.md#replay-the-constitution-archive). IPFSLogic 0.25 checks complete ordered readings and exact source reconstruction before comparing proof and clause lengths. The review guide lists the formal claims and assumptions for 40 logic families.
