@@ -4284,6 +4284,9 @@ class TorchReviewedDecoderBackend:
 
             def current():
                 execution_guard()
+                if (type(self.max_sequence_tokens) is not int or
+                        self.max_sequence_tokens != configuration["max_sequence_tokens"]):
+                    raise TrainingJobValidationError("generation context limit changed after capacity check")
                 if llama_model:
                     _reviewed_builtin_llama_rotary_buffers(model_owner)
                 if qwen2_model:
@@ -4868,13 +4871,28 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                      "population_sha256": None, "full_replays": 0,
                      "provider_checks": 0, "policy_checks": 0}
 
+    train_source_fields = ("bound_component_inputs", "expected_bound_component_inputs_sha256")
+
     def context_inputs():
         value = current_context_inputs_provider()
         context_state["provider_checks"] += 1
         fields = ({"schema", "components", "split_manifest", "query_rows", "retrieval_rows"} if aggregate_context else
                   {"binding", "training_rows", "split_manifest", "admission_inputs", "exposure_records", "query_rows", "retrieval_rows"})
+        train_source_sha256 = None
+        if not aggregate_context and _admission_version == "v3" and type(value) is dict:
+            train_binding = value.get("binding")
+            if (type(train_binding) is consumer.ReviewedSourceSpanConsumerBinding
+                    and consumer._reviewed_binding_version(train_binding) == "v3"):
+                train_source_sha256 = train_binding.receipt().get("bound_component_inputs_sha256")
+        if train_source_sha256 is not None:
+            fields.update(key for key in train_source_fields if key in value)
         need(type(value) is dict and set(value) == fields,
              "closed fresh TRAIN context consumer inputs required")
+        if train_source_sha256 is not None:
+            # The independently pinned context hash already covers this binding receipt.
+            # Authenticate the live binary inputs on lightweight provider checks as well.
+            structured._check_rich_source_replay(consumer, value.get("bound_component_inputs"),
+                value.get("expected_bound_component_inputs_sha256"), train_source_sha256)
         if aggregate_context:
             need(value["schema"] == structured.AGGREGATE_CONTEXT_V4_SCHEMA
                  and type(value["components"]) is list and 1 <= len(value["components"]) <= 32,
@@ -4942,6 +4960,8 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             else:
                 heldout_context = {"heldout_evaluation": first_review["heldout_evaluation"],
                                    "_admission_version": _admission_version} if rich_heldout else {}
+                if rich_heldout and _admission_version == "v3":
+                    heldout_context.update({key: value[key] for key in train_source_fields if key in value})
                 consume_context = structured._consume_reviewed_contexts if rich_heldout else structured.consume_reviewed_contexts_v2
                 payload = consume_context(value["binding"], value["training_rows"],
                     split_manifest=value["split_manifest"], admission_inputs=value["admission_inputs"],
