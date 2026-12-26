@@ -1902,7 +1902,8 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
                 type(commitment) is not dict or not policy_keys <= set(commitment)):
             raise ValueError("generation output must commit the explicit profiled producer policy")
         context = request.get("training_context")
-        if _reviewed_aggregate_training_context(context) and (
+        aggregate = _reviewed_aggregate_training_context(context)
+        if aggregate and (
                 commitment.get("context_profile") != context["profile"]
                 or commitment.get("context_inputs_sha256") != context["context_inputs_sha256"]
                 or commitment.get("context_transport") != context["transport"]
@@ -1910,11 +1911,13 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
                 or cycle.get("current_training_policy_admission_sha256") !=
                    _reviewed_context_policy_admission_sha256(context)):
             raise ValueError("saved aggregate TRAIN context commitments differ from the original request")
-        if approved_context_policy is not None and context is not None and _reviewed_context_projection(context):
+        projection = _reviewed_context_projection(context) if context is not None else {}
+        if approved_context_policy is not None and (aggregate or projection):
             _check_reviewed_context_transport_policy(context, approved_context_policy)
             if (commitment.get("context_records_sha256") != approved_context_policy["context_record_population_sha256"]
                     or commitment.get("rich_payload_sha256") != approved_context_policy["rich_payload_sha256"]):
-                raise ValueError("saved source-exemplar TRAIN selection differs from the approved parent policy")
+                treatment = "source-exemplar" if projection else "full aggregate"
+                raise ValueError(f"saved {treatment} TRAIN selection differs from the approved parent policy")
         if digest_omitted:
             from ...logic.autoformal import training_cycle_inputs as inputs
             if (set(commitment) != policy_keys | {"source_sha256", "exposure_sha256", "supplied_context_supported"}
@@ -2905,7 +2908,8 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                     server._guard_parent()
             # Every caller callback is finished before checking the final child bytes.
             replay_options = {"physical_corpus_handoff": physical_handoff}
-            if context is not None and _reviewed_context_projection(context):
+            if context is not None and (_reviewed_aggregate_training_context(context)
+                                        or _reviewed_context_projection(context)):
                 replay_options["approved_context_policy"] = json.loads(last_context_policy)
             evaluation_key = _check_reviewed_evaluation_outputs(cycle, request,
                                                                 **replay_options)
@@ -3020,12 +3024,13 @@ def _check_reviewed_context_transport_policy(context, policy):
     projection = _reviewed_context_projection(context)
     if projection != _reviewed_context_projection(policy):
         raise ValueError("reviewed source-exemplar projection differs from the pinned request")
-    if projection:
+    if projection or _reviewed_aggregate_training_context(context):
         import re
 
         if not all(type(policy.get(key)) is str and re.fullmatch(r"[0-9a-f]{64}", policy[key]) is not None
                    for key in ("context_record_population_sha256", "rich_payload_sha256")):
-            raise ValueError("source-exemplar policy requires complete reviewed TRAIN selection commitments")
+            treatment = "source-exemplar" if projection else "full aggregate"
+            raise ValueError(f"{treatment} policy requires complete reviewed TRAIN selection commitments")
     if "transport" in context:
         from ...logic.autoformal import training_cycle_inputs as inputs
         from . import autoencoder_training_worker as worker
