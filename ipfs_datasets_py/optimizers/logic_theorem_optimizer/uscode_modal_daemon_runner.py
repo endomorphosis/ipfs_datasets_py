@@ -1280,8 +1280,21 @@ def _codex_main_apply_file_lock(
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def row_to_sample(row: Mapping[str, Any]):
-    return USCodeParquetRecord.from_row(row).to_sample()
+def row_to_sample(
+    row: Mapping[str, Any],
+    *,
+    vector_resolver: Any = None,
+    require_provenance: bool = False,
+):
+    """Build a sample for one laws-table row.
+
+    ``vector_resolver`` (an ``UscodeReleaseVectors`` or compatible object)
+    supplies pinned release embeddings; without one the sample keeps the
+    explicitly-tagged mock fallback unless ``require_provenance`` refuses it.
+    """
+    return USCodeParquetRecord.from_row(row).to_sample(
+        vector_resolver=vector_resolver, require_provenance=require_provenance
+    )
 
 
 def _row_text_within_limit(row: Mapping[str, Any], max_text_chars: int) -> bool:
@@ -1300,6 +1313,8 @@ def _sample_one_row(
     max_attempts: int = 5000,
     corpus_inputs: Optional[VerifiedDaemonCorpusInputs] = None,
     corpus_role: Optional[str] = None,
+    vector_resolver: Any = None,
+    require_provenance: bool = False,
 ) -> tuple[int, Any, int]:
     attempts = 0
     eligible = None if corpus_inputs is None else frozenset(corpus_inputs.indices_for(corpus_role))
@@ -1312,7 +1327,11 @@ def _sample_one_row(
             row = laws_table.take([index]).to_pylist()[0]
             if not _row_text_within_limit(row, max_sample_text_chars):
                 continue
-            sample = row_to_sample(row)
+            sample = row_to_sample(
+                row,
+                vector_resolver=vector_resolver,
+                require_provenance=require_provenance,
+            )
         else:
             if index not in eligible:
                 continue
@@ -1336,6 +1355,8 @@ def sample_train_validation_rows(
     blocked_validation_sample_ids: AbstractSet[str] = frozenset(),
     max_sample_text_chars: int = 0,
     corpus_inputs: Optional[VerifiedDaemonCorpusInputs] = None,
+    vector_resolver: Any = None,
+    require_provenance: bool = False,
 ):
     corpus_kwargs = {}
     if corpus_inputs is not None:
@@ -1360,6 +1381,8 @@ def sample_train_validation_rows(
             blocked_sample_ids=blocked_train_sample_ids,
             max_sample_text_chars=max_sample_text_chars,
             max_attempts=max_train_attempts,
+            vector_resolver=vector_resolver,
+            require_provenance=require_provenance,
             **corpus_kwargs,
         )
         train_indices.append(index)
@@ -1379,6 +1402,8 @@ def sample_train_validation_rows(
             blocked_sample_ids=blocked_validation_sample_ids,
             max_sample_text_chars=max_sample_text_chars,
             max_attempts=max_attempts - attempts,
+            vector_resolver=vector_resolver,
+            require_provenance=require_provenance,
             **corpus_kwargs,
         )
         attempts += sample_attempts
