@@ -1483,7 +1483,7 @@ def test_rule_channel_mismatch_is_a_compiler_gap_before_flattening(tmp_path, rou
             tick = recensus_open_todos({"population": {"tasks": [span]}}, lambda _: result, span_cache=cache)
             receipt = cache.apply_census(tick["agreement"])
         assert receipt["sealed"] == 0
-        assert cache.pending()[0]["reason"] == "invalid_compiler_rules"
+        assert cache.list_gaps()[0]["reason"] == "invalid_compiler_rules"
     finally:
         cache.close()
 
