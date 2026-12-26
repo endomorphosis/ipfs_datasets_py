@@ -1,5 +1,96 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check passage bytes and replay proposed rules
+
+IPFSLogic 0.30 checks two places where a round trip can hide an omission.
+A passage ledger can account for the sentences a model recognized while
+losing the spaces between them. A decoder can recover a list of words while
+losing the order or multiplicity of the proposed rules. Check the source
+bytes and the chosen intermediate representation separately.
+
+### Account for every byte of a physical record
+
+Use the frozen GraphRAG release
+`91ca1838853ac82d7a12dd4ab47d9686f47667f9` and the matching
+[AP1 passage ledger](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/665cae6172658451def546ff382ecc66c1d6d87d/experiments/20261221-ipfs-uscode-passage-ledger-v1).
+The ledger index has SHA-256
+`3cfd0a54c068f5c8f5b8a5f2598ed36cbc4a5112a7da31e02bb18664ead86345`.
+Keep the edition and physical identifier with the supplied text. A repeated
+literal in a second record has a different address.
+
+The structural replay reads all 80 files across four partitions. It accounts for 62,931
+physical records in 1,020,199 nonempty pieces. The 164,349,054 body bytes
+and 666,137 padding bytes sum to 165,015,191. Every one of the 541,565
+body spans stays in the denominator.
+
+| AP1 outcome | Spans | Body bytes | Evidence |
+| --- | ---: | ---: | --- |
+| T | 187,099 | 53,741,461 | 211,397 reversible forms across these spans, including 23,372 spans with alternatives |
+| U | 354,394 | 109,653,379 | In range with no proposal under this grammar |
+| X | 72 | 954,214 | Outside the configured size limit |
+
+Of the records, 23,870 have no proposed term. Only 22 have proposals for
+all bodies. Preserve U and X verbatim, and keep every competing T form in
+order. Missing proposals earn no term credit. No proposal establishes the
+legal meaning of its text.
+
+The general theorems in `IPFSLogic/USCode/PassageCoverage.lean` are
+conditional on the packet and ledger passing `agrees`. In particular,
+`covers` gives each byte a unique covering piece, `exact_row` binds the
+literal and its location, and `all_options` checks the full proposal list.
+The reader compares literal bytes even when labels coincide. The caller
+must authenticate the source files, digest and membership independently.
+
+The native input is a targeted selection of 19 TRAIN records with 91 spans.
+They contain 27 T, 63 U and one X. Three T spans have alternatives.
+These cases exercise Unicode, padding, missing interpretations and ties.
+There is no claim of a native execution on every record or a held-out
+accuracy measurement. From the Lean project, with the four decoded
+`coverage/` files from the matching proof archive and a fresh output path,
+run the following check after building the library.
+
+```sh
+lake env lean --run Tools/InspectPassageCoverage.lean \
+    coverage/source.bin coverage/packets.bin coverage/pieces.bin recovered.bin
+cmp recovered.bin coverage/inverse.bin
+```
+
+Input fields are NUL-terminated UTF-8. The source triples give edition,
+physical ID and text. The ledger repeats both IDs, byte length and piece
+count. Each piece gives block ordinal, kind (`P` padding or `B` body),
+start, exclusive stop and literal. Ordinals and byte offsets start at zero
+inside each record. Keep Unicode spelling and line endings unchanged.
+The expected output contains 31,641 source bytes plus 19 NUL terminators
+and has SHA-256
+`34ba9f78ca1f47dfc026ee1b84500f6fdefad1db3b0210b628c7dbfa5e00b0c6`.
+
+### Check the chosen rule in both directions
+
+Use [the independent reader](#explain-a-proposed-rule-without-the-register)
+to explain the four fields of each proposed rule and parse the explanation
+back. Compare both intermediate files byte for byte. The register supplies
+410 proposals at 251 intervals, including repetitions. Its 399 distinct
+field sequences are insufficient to reproduce the ordered stream.
+The compact and controlled readings are 34,849 and 72,614 bytes.
+These are proposed readings of the supplied Constitution text. The check
+does not approve an interpretation or resolve an alternative.
+
+The library keeps the 7,820 existing declaration queries in their original
+order and appends 12 for the provision reader and 41 for the byte ledger.
+There are 3,812 named library theorems among the 7,873 queries. The 1,658
+separate fixture queries include 1,610 named test theorems. Keep those
+counts separate from the number of source spans and from the unchanged
+37,323-case modality comparison, whose report has SHA-256
+`b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`.
+
+The release checks 413 current native calls. Of 122 earlier witness calls,
+100 carry forward only after comparing all 187 reachable compiled imports.
+The other 22 run again because the reader changed. This gives 513 distinct
+current obligations. The archived originals of those 22 bring the stored
+call count to 535. Two current calls group 30 invalid passage inputs and
+eight invalid rule inputs. Neither an old result nor an expected rejection
+counts as a newly approved legal reading.
+
 ## Check constitutional reconstruction and assembly dates
 
 A decoder can return the words it saw and still have proposed the wrong rule. To test this, keep its intermediate output. IPFSLogic 0.29 requires an exact intermediate, the recovered words and both end markers before the reconstruction can count. The proof and cache checks are additional obligations. The signed examples in the learning experiment are synthetic.
@@ -4205,6 +4296,40 @@ second project without Constitution modules or transcripts. There were
 399 distinct field sets. Nine individual edits changed just the intended
 field and one duplicate retained its reading. The earlier CR1 bytes and
 the paired comparison report were unchanged.
+
+### Explain a proposed rule without the register
+
+Supply only the four tab-separated fields of each rule. The reader needs
+neither the original text nor a list of known readings. For example, this
+fictional rule prohibits voting if the bearer is not eligible.
+
+```sh
+printf 'Board\tp:eligible !\tbar\tp:vote' > proposal.tsv
+lake env lean --run Tools/ReadProvisionProse.lean explain proposal.tsv explanation.txt
+lake env lean --run Tools/ReadProvisionProse.lean explanation.txt recovered.tsv
+cmp proposal.tsv recovered.tsv
+```
+
+Separate rules with a single LF and omit the final LF. Each condition
+and content field must leave exactly one expression on its own postfix
+stack. The reader refuses the entire batch on malformed input. Use fresh
+output paths and check for a successful exit before reading them.
+
+`ProvisionTape.exact_row` checks the canonical spelling of each accepted
+row. `Prose.rows_back` preserves order and multiplicity across the two
+directions. `Prose.explain_both` recovers the temporal and bearer-relative
+formula trees for any supplied applicability key. A name such as
+`eligible` is still an uninterpreted symbol.
+
+To replay the recorded proposals, use the four columns from the previous
+example as the sole input to `explain` and compare the result to
+`controlled.txt`. The 410 rows at 251 intervals include 399 distinct
+field sequences. The 34,849-byte input has SHA-256
+`2daefbb6d404608b699857cfd02b01974957e258eb39cb7fdf7e344b7f748eba`.
+The 72,614-byte controlled reading has SHA-256
+`81c2733a4b3d45ffeef74ac045714281e26c8a61c51698cf0e5a7b54005f6cbc`.
+These checks measure preservation of a chosen rule. They give no evidence
+of agreement with the original wording or legal approval.
 
 ## Evaluate conditions with incomplete evidence
 

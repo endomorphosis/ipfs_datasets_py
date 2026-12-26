@@ -354,3 +354,4 @@ import IPFSLogic.Constitution.CopyWire
 import IPFSLogic.Constitution.CollisionBound
 import IPFSLogic.Constitution.CopyCost
 import IPFSLogic.Constitution.AssemblyTransition
+import IPFSLogic.USCode.PassageCoverage

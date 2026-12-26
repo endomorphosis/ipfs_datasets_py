@@ -1,5 +1,23 @@
 # Current handoff
 
+## IPFSLogic 0.30 reads proposed rules and checks physical byte coverage
+
+Start with [the replay instructions and denominators](guides/uscode_source_coordinates.md#check-passage-bytes-and-replay-proposed-rules).
+The merge retains the independent provision reader from
+`8d53a42db88c696e4017e8eb61f72201e00151c4` and the full 0.29 audit
+prefix. It checks the 410 ordered proposals independently of the register.
+The source replay accounts for all 541,565 spans. Lean executes the
+passage reader on 19 selected TRAIN records. Keep 354,394 unresolved
+bodies, 72 over the bound and 23,372 with alternatives explicit.
+
+The 356 modules cover 40 bounded logic profiles. Recheck the complete
+7,873 declaration and 1,658 fixture queries before reusing the build.
+Preserve the 22 superseded observations for history and compare the
+187 imports of the 100 retained witness calls before accepting the cache.
+The next coverage work is to replay additional physical records and
+independently review proposed readings. There is no new model, training
+permission, legal approval or full logic equivalence in this release.
+
 ### Finish incremental publication and preserve formula training identities
 
 A recovered incremental build could leave a cache and receipt after

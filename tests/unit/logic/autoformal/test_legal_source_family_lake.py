@@ -4375,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 7820 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 7873 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4583,6 +4583,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("Constitution/Archives", "inlineText [194,160] raw", "inlineText [32] raw"),
     ("ProvisionInverse", "if t = u then some t else none", "if t.2 = u.2 then some t else none"),
     ("ProvisionInverse", ".unary .permissible g => do return (.norm .permission,← parseTree g)", ".unary .permissible g => do return (.norm .obligation,← parseTree g)"),
+    ("ProvisionTape", "| [\"!\"] => return .deny", "| [\"!\"] => return .top"),
     ("ProvisionProse", "guard (0 < m && n ≤ m)", "guard (0 < m)"),
     ("ProvisionProse", "guard (valid a && valid d && a != d)", "guard (valid a && valid d)"),
     ("ProvisionProse", "\"the\" :: \"bearer\" :: \"lacks\" :: t => do", "\"the\" :: \"bearer\" :: \"keeps\" :: t => do"),
@@ -4808,7 +4809,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 7820
+    assert len(verified) == len(set(verified)) >= 7873
     _exercise_until_emitter(executable, run)
 
 
@@ -5144,9 +5145,17 @@ def test_lean_logic_library_replays_provision_register():
         assert re.search(rf"^theorem {regression}\b", fixture, re.MULTILINE)
         assert fixture.splitlines().count(f"#print axioms IPFSLogic.Tests.{name}.{regression}") == 1
         assert not re.search(r"^\s*(axiom|sorry|admit)\b", fixture, re.MULTILINE)
+    for module, symbols in {
+        "ProvisionTape": ("writeRule", "readRule", "exact_row", "unique_row"),
+        "Provision.Prose": ("explain", "transcribe", "explained", "explain_back", "explain_both",
+                            "rows", "rows_back", "unique_program"),
+    }.items():
+        for symbol in symbols:
+            assert checks.count(f"#print axioms IPFSLogic.{module}.{symbol}") == 1
     tools = tests.parent / "Tools"
     readers = (
         ("InspectRegister", "Constitution.Matched"),
+        ("ReadProvisionProse", "ProvisionProse"),
         ("ScoreSeparator", "USCode.Separator"),
         ("ReplaySeparator", "USCode.Separator"),
     )
@@ -7121,3 +7130,88 @@ def test_lean_logic_library_rejects_constitution_conflict_audit_substitution():
         with pytest.raises(AssertionError):
             _check_library_readback(request, {**observed, page: observed[page].replace(before, after)},
                                     original=original)
+
+
+def test_lean_logic_library_checks_passage_coverage_and_ordered_provision_inventory():
+    """Keep the entire declaration prefix before appending both groups."""
+    import hashlib
+    import re
+    import tomllib
+
+    data = gate.lean_logic_sources()
+    version = tuple(map(int, tomllib.loads(data["lakefile.toml"])["version"].split(".")))
+    assert version >= (0, 30, 0)
+    module = "IPFSLogic.USCode.PassageCoverage"
+    assert data["IPFSLogic.lean"].splitlines().count("import " + module) == 1
+    body = data[module.replace(".", "/") + ".lean"]
+    assert re.findall(r"^namespace (\S+)$", body, re.M) == [module]
+    declarations = re.findall(r"^(def|structure|theorem) (\w+)", body, re.M)
+    proofs = [name for kind, name in declarations if kind == "theorem"]
+    assert {"accepted_inverse", "accepted_partition", "covers", "exact_row", "exact_term",
+            "retains_term", "all_options", "every_fragment", "refuses_omission",
+            "no_term_credit", "gap_kind", "bounded_failure"} <= set(proofs)
+    delta = ["IPFSLogic.ProvisionTape." + n for n in ("writeRule", "readRule", "exact_row", "unique_row")]
+    delta.extend("IPFSLogic.Provision.Prose." + n for n in (
+        "explain", "transcribe", "explained", "explain_back", "explain_both",
+        "rows", "rows_back", "unique_program",
+    ))
+    delta.extend(module + "." + n for _, n in declarations)
+    audit = [n for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for n in page]
+    assert len(audit) == len(set(audit)) and set(delta) <= set(audit)
+    if version == (0, 30, 0):
+        assert len(data) == 360 and len(proofs) == 30 and len(delta) == 53
+        assert audit[7820:] == delta
+        for name, size, digest in (
+            ("IPFSLogic.lean", 13020, "6d913e79d6db8752d2499347a6da7229af54a3a2d0ca34f452ef8982ce2a461d"),
+            ("Tests/Axioms.lean", 438618, "88b8d230b4930c89360d371368a6823399ade052ceb66531c2b4292a0cfe0867"),
+        ):
+            assert hashlib.sha256(data[name].encode()[:size]).hexdigest() == digest
+
+
+def test_lean_logic_library_checks_passage_and_provision_reader_fixtures():
+    """Require separate tests of the ordered rule vector and the byte ledger."""
+    import re
+
+    root = Path(gate.__file__).parent / "lean"
+    for stem, namespace, required in (
+        ("PassageCoverageCases", "PassageCoverage",
+         {"byte_widths", "one_owner", "all_padding", "reject_duplicate", "reject_rewrite",
+          "reject_packet", "reject_partial", "reject_binding", "all_or_none"}),
+        ("ProvisionReader", "ProvisionReader", {"repeat_back", "distinct_order", "preserves_program_length"}),
+    ):
+        source = (root / "Tests" / (stem + ".lean")).read_text(encoding="utf-8")
+        names = re.findall(r"^theorem (\w+)\b", source, re.M)
+        assert len(names) == len(set(names)) and required <= set(names)
+        assert re.findall(r"^#print axioms (\S+)$", source, re.M) == [
+            "IPFSLogic.Tests." + namespace + "." + n for n in names
+        ]
+        if stem == "PassageCoverageCases":
+            assert "#guard alternativeLoss" in source
+        else:
+            assert len(re.findall(r"^#guard ", source, re.M)) >= 65
+    client = (root / "Tools" / "InspectPassageCoverage.lean").read_text(encoding="utf-8")
+    assert client.startswith("import IPFSLogic.USCode.PassageCoverage\n")
+    for check in ("!seen.contains (edition,physical)", "toString x == s",
+                  "agrees d uncheckedLabel blocks.toList table", "recovered == text.toUTF8",
+                  "p == packets.size && l == spans.size"):
+        assert check in client
+    assert client.index("let result ← verifyBatch") < client.index("IO.FS.withFile dest .writeNew")
+
+
+def test_lean_logic_library_rejects_passage_or_provision_query_loss():
+    """Reject missing, repeated and substituted queries in a staged audit page."""
+    data = gate.lean_logic_sources()
+    original = data["Tests/Axioms.lean"]
+    jobs = list(_library_audit_jobs("lake", data))
+    for query in ("IPFSLogic.Provision.Prose.rows_back", "IPFSLogic.USCode.PassageCoverage.no_term_credit"):
+        request, = [r for r, names, first in jobs if first and query in names]
+        observed = {name: value if isinstance(value, bytes) else value.encode()
+                    for name, value in request.input_files.items() if name in request.output_paths}
+        _check_library_readback(request, observed, original=original)
+        key = "ProofAudit.lean"
+        line = b"#print axioms " + query.encode() + b"\n"
+        assert observed[key].count(line) == 1
+        for replacement in (b"\n", line + line, b"#print axioms IPFSLogic.ProvisionTape.readRule\n"):
+            with pytest.raises(AssertionError):
+                _check_library_readback(request, {**observed, key: observed[key].replace(line, replacement)},
+                                        original=original)

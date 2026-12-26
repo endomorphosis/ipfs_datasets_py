@@ -117,8 +117,10 @@ def tokenOK (k : String) : Bool :=
 def joinFields (sep : Char) (xs : List String) : String :=
   String.ofList ((List.intercalate [sep.toNat] (xs.map octets)).map Char.ofNat)
 
-def splitFields (s : String) : List String :=
-  ((octets s).splitOn 32).map fun word => String.ofList (word.map Char.ofNat)
+private def separate (sep : Char) (s : String) : List String :=
+  ((octets s).splitOn sep.toNat).map fun word => String.ofList (word.map Char.ofNat)
+
+def splitFields (s : String) : List String := separate ' ' s
 
 def number (s : String) : Option Nat := do
   let digits := octets s
@@ -170,5 +172,67 @@ def ruleFields (r : Rule) : Option (List String) := do
   guard (t.body != [.top])
   return [t.bearer,joinFields ' ' (t.condition.map opString),
     forceWord t.modality,joinFields ' ' (t.body.map opString)]
+
+set_option backward.match.sparseCases false
+
+/-- The four public fields of one rule, in the same order as the register
+    export. This projection has no source coordinates or English text. -/
+def writeRule (r : Rule) : Option String :=
+  (ruleFields r).map (joinFields '\t')
+
+private def readMode (word : String) : Option Bound :=
+  [Bound.below,.atMost,.exactly,.atLeast,.above].find? fun b => mode b == word
+
+private def readForce (word : String) : Option Force :=
+  let positions : List DCEC.Position := [.right,.liberty,.power,.immunity,.supererogation]
+  let forms : List Force := [.constitutive,.purpose,.construction,
+    .norm .obligation,.norm .forbidden,.norm .permission]
+  (forms ++ positions.map Force.position ++ positions.map Force.lacks).find? fun f =>
+    forceWord f == word
+
+private def readOp (word : String) : Option Op := do
+  match separate ':' word with
+  | ["1"] => return .top
+  | ["!"] => return .deny
+  | ["&"] => return .conjoin
+  | ["|"] => return .choose
+  | ["p",k] => return .item (.fact k)
+  | ["q",k,b,n] => return .item (.quantity k (← readMode b) (← number n))
+  | ["s",x,y,b,n,d] => return .item (.share x y (← readMode b) (← number n) (← number d))
+  | _ => none
+
+private def readTape (s : String) : Option Tape := do
+  let [actor,guardWord,forceWord,content] := separate '\t' s | none
+  return ⟨actor,← (splitFields guardWord).mapM readOp,
+    ← readForce forceWord,← (splitFields content).mapM readOp⟩
+
+/-- Decode the two postfix stacks independently. The existing writer checks
+    the identifiers, the ratio bounds and the nontrivial body. Re-encoding
+    also rejects noncanonical spellings such as a padded decimal. -/
+def readRule (s : String) : Option Rule :=
+  match (readTape s).bind decode with
+  | none => none
+  | some r => if writeRule r = some s then some r else none
+
+theorem exact_row {s : String} {r : Rule} (h : readRule s = some r) :
+    writeRule r = some s := by
+  unfold readRule at h
+  cases e : (readTape s).bind decode with
+  | none => rw [e] at h; cases h
+  | some q =>
+    rw [e] at h
+    change (if writeRule q = some s then some q else none) = some r at h
+    split at h
+    · next p => cases h; exact p
+    · cases h
+
+theorem unique_row {s t : String} {r : Rule}
+    (h : readRule s = some r) (k : readRule t = some r) : s = t :=
+  Option.some.inj ((exact_row h).symm.trans (exact_row k))
+
+#guard readRule "Board\tp:eligible !\tbar\tp:vote" ==
+  some ⟨"Board",.opposite (positive "eligible"),.norm .forbidden,positive "vote"⟩
+#guard (readRule "Board\t1\tduty\tq:days:ge:03").isNone
+#guard (readRule "Board\tp:eligible !\tbar\tp:vote p:sign").isNone
 
 end IPFSLogic.ProvisionTape
