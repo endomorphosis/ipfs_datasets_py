@@ -102,8 +102,19 @@ def build_us_code_sample(
     parser: Optional[LegalModalParser] = None,
     frame_selector: Optional[BM25FrameSelector] = None,
     top_k_frames: int = 3,
+    require_provenance: bool = False,
 ) -> LegalSample:
-    """Build a deterministic U.S. Code-style sample."""
+    """Build a deterministic U.S. Code-style sample.
+
+    When ``require_provenance`` is true, a missing ``embedding_vector``
+    raises instead of falling back to the explicitly-tagged mock embedding;
+    training inputs must never silently train on mock vectors.
+    """
+    if require_provenance and embedding_vector is None:
+        raise LegalSampleValidationError(
+            "require_provenance refuses the mock embedding fallback: "
+            "supply embedding_vector from a verified release"
+        )
     resolved_citation = citation or f"{title} U.S.C. {section}"
     resolved_parser = parser or LegalModalParser()
     normalized_text = resolved_parser.normalize_text(text)
