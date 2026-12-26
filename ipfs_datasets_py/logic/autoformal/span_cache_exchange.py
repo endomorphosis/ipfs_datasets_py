@@ -176,7 +176,7 @@ def _number(value):
         return None
     try:
         result = float(value)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
     return result if result == result and abs(result) != float("inf") else None
 
@@ -235,8 +235,14 @@ def _autoencoder_text(item):
             if key in block and (type(block[key]) is not type(item[key]) or block[key] != item[key]):
                 raise SpanEvidenceError("conflicting decoder evidence for " + key)
             block[key] = item[key]
+    if explicit is not None and not isinstance(explicit, str):
+        raise SpanEvidenceError("decoder text must be a string")
+    if explicit and block.get("decoded_text") and explicit not in (
+        block["decoded_text"], block.get("decoded_text_measured")
+    ) and not (block.get("decoded_truncated") is True and "decoded_text_measured" not in block):
+        raise SpanEvidenceError("conflicting decoder evidence for autoencoder_text")
     if "decoded_text_measured" not in block and "decoded_truncated" not in block:
-        return str(explicit or item.get("decoded_text") or block.get("decoded_text") or "")
+        return explicit or measured_decode(block)
     if explicit and "decoded_text_measured" not in block:
         block["decoded_text_measured"] = explicit
     return measured_decode(block)
@@ -488,8 +494,19 @@ def _strict(item):
 
 
 def _partial_compilation(compiler):
-    """Distinguish incomplete emitted output from an ordinary full abstention."""
-    if not isinstance(compiler, Mapping) or compiler.get("compilation_complete") is not False:
+    """Distinguish an explicit coverage loss from a full abstention or unknown legacy status."""
+    if not isinstance(compiler, Mapping):
+        return False
+    if compiler.get("fields") or compiler.get("unsupported_fields"):
+        if compiler.get("compilation_complete") is not False:
+            return True
+    elif compiler.get("compilation_complete") is not False and not any(
+        isinstance(component, Mapping) and (
+            component.get("compilation_complete", True) is not True
+            or component.get("unsupported_fields") or component.get("fields")
+            or component.get("compiler_status", component.get("status")) in {"abstain", "abstained"}
+        ) for component in compiler.get("components") or []
+    ):
         return False
     if isinstance(compiler.get("rule"), Mapping) or any(
         isinstance(rule, Mapping) for rule in compiler.get("rules") or []
@@ -510,12 +527,8 @@ def _row_hash(row):
     return _sha(canonical_bytes({k: v for k, v in row.items() if k != "census_sha256"}))
 
 
-def _verified_metadata_only_comparison(item, outputs, compared):
-    """Recheck full ASTs before omitting work for redundant temporal sidecars."""
-    if (compared.get("method") != "exact_ast_and_validated_canonical_core/v2"
-            or compared.get("difference_kind") != "validated_temporal_metadata_only"
-            or compared.get("canonical_core_agrees") is not True):
-        return False
+def _compare_observed_formulas(item, outputs):
+    """Recompute ordered equality from the two complete, retained outputs."""
     from .paired_span_census import _formal, compare_formal_outputs
     compiler = item.get("compiler_result") or {}
     left = {
@@ -532,9 +545,36 @@ def _verified_metadata_only_comparison(item, outputs, compared):
             "syntax_status": "compiler_accepted"}, origin="deterministic_compiler")
             for rule in json.loads(outputs["compiler_rules_json"])],
     }
-    verified = compare_formal_outputs(left, right)
-    return (verified["comparable"] is True and verified["canonical_core_agrees"] is True
-            and verified["difference_kind"] == "validated_temporal_metadata_only")
+    return compare_formal_outputs(left, right)
+
+
+def _validated_metadata_only(compared, verified):
+    return (compared.get("method") == "exact_ast_and_validated_canonical_core/v2"
+            and compared.get("difference_kind") == "validated_temporal_metadata_only"
+            and compared.get("canonical_core_agrees") is True
+            and verified.get("comparable") is True and verified.get("canonical_core_agrees") is True
+            and verified.get("difference_kind") == "validated_temporal_metadata_only")
+
+
+def _bound_census_fields(item, ae_text, scores):
+    """Queryable observations must be reproducible without invoking a model or a new compiler."""
+    strict = _strict(item)
+    compiler = item.get("compiler_result")
+    return {
+        "legal_id": str(item.get("legal_id") or ""),
+        "autoencoder_text": ae_text,
+        "compiler_decompiled": str(item.get("decompiled") or item.get("decompiled_text")
+                                   or (compiler.get("decompiled") if isinstance(compiler, Mapping) else "") or ""),
+        "autoencoder_compiled": str(item.get("autoencoder_compiled") or ""),
+        "compiler_roundtrip": strict,
+        "strict_compiler_agreement": strict,
+        "consensus": (str(item["census"].get("consensus") or "")
+                      if isinstance(item.get("census"), Mapping) else ""),
+        "holdout_scores_json": _json(scores),
+        "cosine_similarity": _number(scores["cosine_similarity"]),
+        "cross_entropy_loss": _number(scores["cross_entropy_loss"]),
+        "reconstruction_loss": _number(scores["reconstruction_loss"]),
+    }
 
 
 def _fingerprint(census_rows, goal_rows):
@@ -559,6 +599,7 @@ def exchange_from_compiled(
     round_index=0,
 ):
     from .family_supervision import census_autoencoder_span, supervisor_repair_goals
+    from .span_agreement import checked_scores
     from .supervisor_queue import approved_edit_scope, RepairQueueError
 
     if not all(
@@ -574,7 +615,10 @@ def exchange_from_compiled(
     for item in rows:
         if not isinstance(item, Mapping):
             raise SpanEvidenceError("every census input must be a mapping")
-        original_bytes = canonical_bytes(dict(item))
+        try:
+            original_bytes = canonical_bytes(dict(item))
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise SpanEvidenceError("census input must be finite JSON") from exc
         input_bytes += len(original_bytes)
         original = json.loads(original_bytes)
         if len(original_bytes) > _MAX_ROW_BYTES or input_bytes > _MAX_BYTES:
@@ -589,7 +633,12 @@ def exchange_from_compiled(
             raise SpanEvidenceError(
                 "every census input needs full source text and span identity"
             )
+        if item.get("source_text", text) != text:
+            raise SpanEvidenceError("conflicting source text channels")
         ae_text, scores = _autoencoder_text(item), _scores(item)
+        _, invalid = checked_scores(scores)
+        if invalid or (isinstance(item.get("census"), Mapping) and item["census"].get("invalid_scores")):
+            raise SpanEvidenceError("invalid census scores")
         explicit_outputs = _explicit_outputs(item, ae_text)
         formula_provenance = json.loads(explicit_outputs["autoencoder_formula_provenance_json"])
         supplied = item.get("comparison")
@@ -601,6 +650,11 @@ def exchange_from_compiled(
             )
         )
         original_comparison = json.loads(canonical_bytes(compared))
+        if (formula_provenance is None and isinstance(supplied, Mapping)
+                and supplied.get("agrees") is True):
+            # Keep the reported label verbatim. Recheck positive text claims
+            # before allowing them to remove a repair or a score miss.
+            compared = census_autoencoder_span(text, span_id, ae_text, scores, round_index=round_index)
         compared.update(
             legal_id=str(item.get("legal_id") or ""),
             text=text,
@@ -627,9 +681,18 @@ def exchange_from_compiled(
             if formula_provenance is not None
             else not ae_text or any(value is None for value in scores.values())
         )
-        metadata_only = (formula_provenance is not None and strict is not False
-                         and not partial_compilation
-                         and _verified_metadata_only_comparison(item, explicit_outputs, compared))
+        verified = {}
+        if (formula_provenance is not None and strict is not False and not partial_compilation
+                and not missing_autoencoder_evidence and (
+                    compared.get("agrees") is True
+                    or compared.get("difference_kind") == "validated_temporal_metadata_only"
+                )):
+            verified = _compare_observed_formulas(item, explicit_outputs)
+            if compared.get("agrees") is True and verified.get("agrees") is not True:
+                capture["observed_formula_comparison_reason"] = str(compared.get("reason") or "")
+                capture["formula_recheck_reason"] = verified.get("reason")
+                compared.update(agrees=False, comparable=True, reason="strict_roundtrip_failed")
+        metadata_only = _validated_metadata_only(compared, verified)
         if partial_compilation:
             # A historical per-component roundtrip can be true while another
             # component abstains. Retain that original observation and route the
@@ -655,7 +718,7 @@ def exchange_from_compiled(
             # A paired AST census uses descriptive comparison reasons rather
             # than the closed repair-scope names. Preserve its exact result in
             # comparison_json and translate only the deferred work routing.
-            capture["observed_formula_comparison_reason"] = str(compared.get("reason") or "")
+            capture.setdefault("observed_formula_comparison_reason", str(compared.get("reason") or ""))
             compared["reason"] = ("strict_roundtrip_failed"
                                   if compared.get("comparable") is True
                                   else "inference_still_failing")
@@ -674,40 +737,17 @@ def exchange_from_compiled(
             "repository_id": repository_id,
             "agent_id": _safe_agent(agent_id),
             "source_span_id": span_id,
-            "legal_id": str(item.get("legal_id") or ""),
             "source_text": text,
             "source_text_sha256": _sha(text.encode()),
-            "autoencoder_text": ae_text,
-            "compiler_decompiled": str(
-                item.get("decompiled")
-                or item.get("decompiled_text")
-                or (
-                    compiler_result.get("decompiled")
-                    if isinstance(compiler_result, Mapping)
-                    else ""
-                )
-                or ""
-            ),
-            "autoencoder_compiled": str(item.get("autoencoder_compiled") or ""),
+            **_bound_census_fields(item, ae_text, scores),
             "agrees": False if compared.get("agrees") is not True else None,
             "reason": str(compared.get("reason") or ""),
-            "compiler_roundtrip": strict,
-            "strict_compiler_agreement": strict,
-            "consensus": (
-                str((item.get("census") or {}).get("consensus") or "")
-                if isinstance(item.get("census"), Mapping)
-                else ""
-            ),
             "replicated": capture.get("replicated") is True,
             "round_index": int(round_index),
             "selected_families_json": _json(capture.get("selected_families") or []),
             "stitch_json": _json(capture.get("stitch") or {}),
-            "holdout_scores_json": _json(scores),
             "threshold_json": _json(capture.get("threshold") or {}),
             "below_threshold_json": _json(capture.get("below_threshold") or []),
-            "cosine_similarity": _number(scores["cosine_similarity"]),
-            "cross_entropy_loss": _number(scores["cross_entropy_loss"]),
-            "reconstruction_loss": _number(scores["reconstruction_loss"]),
             "export_error": "",
             "input_json": _json(original),
             "comparison_json": _json(original_comparison),
@@ -1279,6 +1319,11 @@ def load_exchange_bundle(
                 if (row["source_span_id"] != original.get("source_span_id")
                         or row["source_text"] != (original.get("text") or original.get("source_text"))):
                     raise SpanEvidenceError("census source binding differs from original observation")
+                bound = _bound_census_fields(original, _autoencoder_text(original), _scores(original))
+                if (any(row[key] != value for key, value in bound.items())
+                        or (isinstance(original.get("comparison"), Mapping)
+                            and row["comparison_json"] != _json(original["comparison"]))):
+                    raise SpanEvidenceError("census fields differ from original observation")
                 provenance = json.loads(row["autoencoder_formula_provenance_json"])
                 if provenance is not None and row["model_identity"] != provenance["model_identity"]:
                     raise SpanEvidenceError("census model identity differs from learned formula observation")
