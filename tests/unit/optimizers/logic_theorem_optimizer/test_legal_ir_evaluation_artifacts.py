@@ -5133,3 +5133,109 @@ def test_reviewed_source_only_retention_keeps_returned_all_error_outputs():
     assert report["baseline_exact"] == report["denominator"] == len(rows)
     assert report["after_exact"] == 0
     assert report["after_outcome_counts"]["error"] == len(rows)
+
+
+@pytest.mark.parametrize("encoding", ["typed-expression", "full-canonical-ir", "nested-expression", "unrelated-json"])
+def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
+    import json
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+
+    _, original, _, _, _ = _rich_v3_heldout_case()
+    reference = original["rows"][2]["canonical_ir"]
+    if encoding == "full-canonical-ir":
+        payload = reference
+    elif encoding == "nested-expression":
+        payload = {"authored_context": [reference["typed_expression"]]}
+    elif encoding == "unrelated-json":
+        payload = {"authored_context": ["Read independently reviewed TRAIN examples.", 1, True, None]}
+    else:
+        payload = reference["typed_expression"]
+    text = json.dumps(payload, ensure_ascii=False,
+        **({"indent": 2} if encoding == "full-canonical-ir" else {"separators": (",", ":")}))
+    actual_fixture = mixed.fixture.reviewed_norm_fixture_v2
+
+    def fixture_with_JSON_source(*args, **kwargs):
+        if kwargs.get("fixture_namespace") == "rich-mixed-t":
+            texts = list(kwargs["source_texts"])
+            texts[2] = text
+            kwargs["source_texts"] = texts
+        return actual_fixture(*args, **kwargs)
+
+    # Real fixture signatures and current source/admission checks are replayed
+    # over these exact bytes. No admission or target-screen owner is mocked.
+    monkeypatch.setattr(mixed.fixture, "reviewed_norm_fixture_v2", fixture_with_JSON_source)
+    calls = []
+
+    def producer(arguments):
+        calls.append(deepcopy(arguments))
+        assert all(any(entry["content"]["source_text"] == text
+                       for entry in row["context"]["retrieved"]) for row in arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    if encoding == "unrelated-json":
+        _, options, _, _, _ = _rich_v3_heldout_case()
+        result = _producer_evaluate(options, producer)
+        assert len(calls) == 1
+        assert result.to_dict()["metrics"]["complete_norm_payload"]["outcome_counts"]["abstained"] == 3
+    else:
+        with pytest.raises(ValueError, match="query target subtree|heldout reference identity"):
+            _, options, _, _, _ = _rich_v3_heldout_case()
+            _producer_evaluate(options, producer)
+        assert calls == []
+
+
+@pytest.fixture(scope="module")
+def reviewed_rich_JSON_screen_inputs():
+    _, options, _, _, _ = _rich_v3_heldout_case()
+    return options["binding"].receipt()["heldout_evaluation"], options["rows"]
+
+
+@pytest.mark.parametrize("encoding, refused", [
+    ("duplicate-member", True), ("quoted-target", True),
+    ("quoted-identity", True), ("quoted-digest", True),
+    ("nested-quoted-target", True), ("array-whitespace", True),
+    ("deep-container", True), ("nonfinite-container", True),
+    ("ordinary-prose", False), ("malformed-container-prose", False),
+    ("unrelated-container", False), ("quoted-unrelated-prose", False),
+])
+def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards(reviewed_rich_JSON_screen_inputs, encoding, refused):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, references = reviewed_rich_JSON_screen_inputs
+    target = references[2]["canonical_ir"]["typed_expression"]
+    target_text = json.dumps(target, sort_keys=True, separators=(",", ":"))
+    if encoding == "duplicate-member":
+        text = '{"answer":' + target_text + ',"answer":null}'
+    elif encoding == "quoted-target":
+        text = json.dumps(target_text)
+    elif encoding == "quoted-identity":
+        text = json.dumps(heldout["dependency_group"]["component_id"])
+    elif encoding == "quoted-digest":
+        text = json.dumps("sha256:" + _producer_digest(target))
+    elif encoding == "nested-quoted-target":
+        text = json.dumps({"authored_context": target_text})
+    elif encoding == "array-whitespace":
+        text = " \t\n[" + target_text + "]\n "
+    elif encoding == "deep-container":
+        text = "[" * 42 + "null" + "]" * 42
+    elif encoding == "nonfinite-container":
+        text = '{"unbounded":1e999}'
+    elif encoding == "ordinary-prose":
+        text = "Independent TRAIN text retains {ordinary braces} without query references."
+    elif encoding == "malformed-container-prose":
+        text = "{Independent TRAIN annotation, not a JSON object."
+    elif encoding == "unrelated-container":
+        text = json.dumps({"notes": ["Independent TRAIN-only annotation.", 1, True, None]})
+    else:
+        text = json.dumps("Independent quoted TRAIN-only annotation.")
+    context = {"source_text": text}
+    before = deepcopy(context)
+    if refused:
+        with pytest.raises(ValueError):
+            structured._screen_reviewed_heldout_context(context,
+                heldout_evaluation=heldout, reference_rows=references)
+    else:
+        structured._screen_reviewed_heldout_context(context,
+            heldout_evaluation=heldout, reference_rows=references)
+    assert context == before

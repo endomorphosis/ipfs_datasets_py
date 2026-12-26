@@ -452,14 +452,36 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     digests.update(pin["sha256"] for pin in group["legal_dependency_pins"] if pin["sha256"] is not None)
     digests.update(unit["source_raw_sha256"] for unit in group["source_units"])
 
-    def screen(item):
+    import json
+
+    def distinct_object(pairs):
+        result = {}
+        for key, child in pairs:
+            _require(key not in result, "duplicate member in rich producer context JSON text")
+            result[key] = child
+        return result
+
+    def screen(item, depth=0):
+        _require(depth <= bound.MAX_DEPTH, "rich producer context JSON depth bound exceeded")
         if type(item) is str:
             _require(item not in identities and item.lower().removeprefix("sha256:") not in digests,
                      "heldout reference identity in rich producer context")
+            # Context remains byte-for-byte unchanged. Inspect JSON text as
+            # well as ordinary containers so serialization cannot hide a target.
+            if item.lstrip().startswith(("{", "[", '\"')):
+                try:
+                    decoded = json.loads(item, object_pairs_hook=distinct_object)
+                except json.JSONDecodeError:
+                    pass  # Ordinary prose may begin with a JSON delimiter.
+                except RecursionError as error:
+                    raise ValueError("rich producer context JSON nesting exceeds bound") from error
+                else:
+                    bound._preflight(decoded)
+                    screen(decoded, depth + 1)
         elif type(item) in (dict, list):
             _require(bound._guard(item).sha256 not in targets, "query target subtree in rich producer context")
             for child in (*item.keys(), *item.values()) if type(item) is dict else item:
-                screen(child)
+                screen(child, depth + 1)
 
     screen(value)
 
