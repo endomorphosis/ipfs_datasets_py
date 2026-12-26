@@ -289,9 +289,12 @@ def test_parented_native_wait_retains_full_disk_claim_until_explicit_original_cl
     assert caught.value.resource_admission_cleanup_pending is False
     assert owner._entered and owner._lease is None
     row = _ledger(private)['reservations'][owner.reservation_id]
-    assert row['status'] in {'reserved', 'retained'}
+    # Admission expired, but the original native cleanup clock still permits
+    # retention. The entire claim stays charged until explicit release.
+    assert row['status'] == 'retained'
+    assert row['retention_reason'] == 'scheduler_admission_failed'
     assert row['storage_bytes'] == 16384 and row['artifacts_durable_asserted'] is False
-    assert owner._cleanup_error == 'ResourceAdmissionDeadlineError'
+    assert owner._cleanup_error is None
     assert _state(private)['waiters'] == {}
     assert set(_state(private)['leases']) == {private['root'].lease_id, private['phase'].lease_id, competitor.lease_id}
     with sdk.resource_cleanup_deadline(native_deadline_monotonic=private['native_deadline']):
@@ -353,3 +356,43 @@ def test_parented_context_failure_retains_charge_after_native_child_stops(privat
     with sdk.resource_cleanup_deadline(native_deadline_monotonic=private['native_deadline']):
         owner.release(artifacts_durable=True)
     assert _ledger(private)['reservations'][owner.reservation_id]['status'] == 'released'
+
+
+@pytest.mark.parametrize("consumer_alive", [False, True])
+def test_parented_failure_uses_cleanup_grace_without_revoking_consumers(
+        private_parented, consumer_alive):
+    private = private_parented
+    failure = RuntimeError("fictional worker missed its work deadline")
+    child = None
+    try:
+        with _work(private, 0.4) as deadline:
+            original = sdk.resource_operation_deadline()
+            owner = _owner(private)
+            with pytest.raises(RuntimeError) as caught:
+                with owner:
+                    lease = owner.native_lease
+                    if consumer_alive:
+                        child = _remember(private, lease.acquire_child(
+                            cpu_slots=1, memory_mb=1, child_process_slots=1, timeout=0))
+                    _wait_until(deadline)
+                    raise failure
+            assert caught.value is failure
+            assert sdk.resource_operation_deadline() is original
+        row = _ledger(private)["reservations"][owner.reservation_id]
+        assert row["status"] == "retained" and row["retention_reason"] == "context_failed"
+        assert row["storage_bytes"] == 16384 and row["artifacts_durable_asserted"] is False
+        assert owner._cleanup_error is None
+        assert lease.released is (not consumer_alive)
+        with sdk.resource_cleanup_deadline(native_deadline_monotonic=private["native_deadline"]):
+            if consumer_alive:
+                assert not child.cancelled and not child.released
+                with pytest.raises(disk.DaemonResourceError, match="consumers must finish"):
+                    owner.release(artifacts_durable=True)
+    finally:
+        if child is not None and not child.released:
+            with sdk.resource_cleanup_deadline(native_deadline_monotonic=private["native_deadline"]):
+                assert child.release()
+    with sdk.resource_cleanup_deadline(native_deadline_monotonic=private["native_deadline"]):
+        owner.release(artifacts_durable=True)
+    assert lease.released and not private["root"].released and not private["phase"].released
+    assert _ledger(private)["reservations"][owner.reservation_id]["status"] == "released"
