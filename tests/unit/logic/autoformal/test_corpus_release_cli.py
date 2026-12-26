@@ -44,14 +44,14 @@ def snapshot_input(tmp_path):
     return path, hashlib.sha256(raw).hexdigest(), snapshot
 
 
-def run_cli(arguments, *, cwd, direct=False):
+def run_cli(arguments, *, cwd, direct=False, timeout=45):
     environment = dict(os.environ)
     environment["IPFS_DATASETS_PY_MINIMAL_IMPORTS"] = "1"
     environment["PYTHONPATH"] = str(ROOT)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     entrypoint = [str(SCRIPT)] if direct else ["-m", MODULE]
     result = subprocess.run([sys.executable, *entrypoint, *arguments], cwd=cwd,
-        env=environment, capture_output=True, text=True, timeout=45)
+        env=environment, capture_output=True, text=True, timeout=timeout)
     lines = result.stdout.splitlines()
     assert len(lines) == 1, (result.stdout, result.stderr)
     receipt = json.loads(lines[0])
@@ -4413,13 +4413,13 @@ def test_source_bound_physical_closure_reopens_a_managed_kernel_replay(
     receipt_pin = hashlib.sha256(receipt_raw).hexdigest()
     assert hashlib.sha256((archive / "probe-input.json").read_bytes()).hexdigest() == (
         args[args.index("--probe-input-sha256") + 1])
-    status = cli.main([*args, "--managed-kernel-replay", str(archive),
-                       "--managed-kernel-receipt-sha256", receipt_pin,
-                       "--managed-kernel-preparation-sha256", preparation_pin])
-    captured = capsys.readouterr()
-    assert captured.err == ""
-    result = json.loads(captured.out)
-    assert status == 0, result
+    # Reopen the signed fixture with clean loaded owners after the authored
+    # compiler and observation callbacks have finished.
+    completed, result = run_cli([*args, "--managed-kernel-replay", str(archive),
+        "--managed-kernel-receipt-sha256", receipt_pin,
+        "--managed-kernel-preparation-sha256", preparation_pin], cwd=tmp_path, timeout=300)
+    assert completed.stderr == ""
+    assert completed.returncode == 0, result
     assert (archive / "build-receipt.json").read_bytes() == receipt_raw
     assert events == ["observe", "compile-fixture", "observe"]
 
@@ -4428,6 +4428,8 @@ def test_source_bound_physical_closure_reopens_a_managed_kernel_replay(
     assert result["retained_type_eligibility"] == first["retained_type_eligibility"]
     assert result["planned_kernel_request_sha256"] == body_request.digest
     assert result["managed_kernel_replay_packet"]["receipt_sha256"] == receipt_pin
+    assert result["managed_kernel_replay_packet"]["fresh_native_execution_performed"] is False
+    assert result["managed_kernel_replay_packet"]["live_admission_revalidated"] is False
     observed = json.loads((archive / "kernel-replay-observation.json").read_bytes())
     assert observed["theorem"] == body_request.declaration_id == source_request.declaration_id
     assert (observed["start"], observed["end"], observed["steps"]) == (123, 223, 100)
