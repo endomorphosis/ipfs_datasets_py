@@ -4375,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 7584 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 7820 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4808,7 +4808,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 7584
+    assert len(verified) == len(set(verified)) >= 7820
     _exercise_until_emitter(executable, run)
 
 
@@ -7023,6 +7023,101 @@ def test_lean_logic_library_rejects_definition_scope_readback_substitution():
     before = b"#print axioms " + query.encode() + b"\n"
     assert observed[page].count(before) == 1
     for after in (b"\n", before + before, before.replace(b"iff_paid", b"no_grant")):
+        with pytest.raises(AssertionError):
+            _check_library_readback(request, {**observed, page: observed[page].replace(before, after)},
+                                    original=original)
+
+
+def test_lean_logic_library_checks_constitution_copy_and_assembly_inventory():
+    """Preserve the preceding inventory and every new named dependency report."""
+    import hashlib
+    import re
+    import tomllib
+
+    data = gate.lean_logic_sources()
+    version = tuple(map(int, tomllib.loads(data["lakefile.toml"])["version"].split(".")))
+    assert version >= (0, 29, 0)
+    modules = {
+        "SourceCopy": {"copy_at", "out_of_bounds", "omission", "exact_reversal"},
+        "CopyPortfolio": {"paid_iff", "wrong_intermediate", "unfinished", "strict_iff"},
+        "CopyWire": {"boundary_unique", "decode_serialize", "reject_suffix"},
+        "CollisionBound": {"both_bytes", "split_cap", "masked_total", "payment_iff"},
+        "CopyCost": {"tape_length", "copy_cheaper", "cheaper_in_context", "omitted_bytes"},
+        "AssemblyTransition": {"necessary_measurements", "no_revival", "day_iff", "conflicting"},
+    }
+    imports = data["IPFSLogic.lean"].splitlines()
+    audit = [name for _, names in _library_audit_parts(data["Tests/Axioms.lean"]) for name in names]
+    exports = []
+    proofs = []
+    for leaf, required in modules.items():
+        module = "IPFSLogic.Constitution." + leaf
+        assert imports.count("import " + module) == 1
+        body = data[module.replace(".", "/") + ".lean"]
+        assert re.findall(r"^namespace (\S+)$", body, re.M) == [module]
+        declarations = re.findall(r"^(def|theorem|abbrev|inductive|structure) ([\w.]+)", body, re.M)
+        names = [name for kind, name in declarations if kind == "theorem"]
+        assert required <= set(names)
+        proofs.extend(module + "." + name for name in names)
+        for is_theorem in (True, False):
+            exports.extend(module + "." + name for kind, name in declarations
+                           if (kind == "theorem") == is_theorem)
+    assert len(audit) == len(set(audit)) and set(exports) <= set(audit)
+    if version == (0, 29, 0):
+        assert len(data) == 359 and len(audit) == 7820
+        assert audit[7584:] == exports and len(proofs) == 134
+        for path, size, digest in (
+            ("IPFSLogic.lean", 12763, "b318a2dcc753c3e584c1a31b2cd5fc40ce2c2800638948bdcfc5824114af1520"),
+            ("Tests/Axioms.lean", 424173, "4b4a5bcb9b08ad3b30c657c112727ada4f16db4c97c5a422d8bf7b5c68c7ee5c"),
+        ):
+            assert hashlib.sha256(data[path].encode()[:size]).hexdigest() == digest
+
+
+def test_lean_logic_library_checks_constitution_copy_fixtures_and_inspector():
+    """Check both the malformed tapes and the distinct assembly evidence cases."""
+    import re
+
+    root = Path(gate.__file__).parent / "lean"
+    for leaf, count, required in (
+        ("SourceCopy", 10, {"split_utf8", "changed_copy"}),
+        ("CopyPortfolio", 10, {"incomplete_eos", "exact_return_wrong_rule"}),
+        ("CopyWire", 11, {"zero_length_preserved", "leading_zero_rejected", "third_leg_rejected"}),
+        ("CollisionBound", 12, {"reject_bad_groups", "held_even_if_exact", "ambiguous_even_if_equal"}),
+        ("TrainingCollisions", 4, {"overlap", "cleared", "raw_count", "eligible"}),
+        ("CopyCost", 13, {"qualifier_deleted", "missing_or_unfinished_reverse", "absent_or_rejected_proof"}),
+        ("AssemblyTransition", 22, {"late_vote", "opposing_reports", "duplicate_does_not_supply_quorum",
+                                    "previous_era_cannot_fill_new_slot", "content_cannot_establish_absence"}),
+    ):
+        body = (root / "Tests" / (leaf + "Cases.lean")).read_text(encoding="utf-8")
+        namespace = "IPFSLogic.Tests." + leaf + ("" if leaf == "TrainingCollisions" else "Cases")
+        assert re.findall(r"^namespace (\S+)$", body, re.M) == [namespace]
+        proved = re.findall(r"^theorem (\w+)\s", body, re.M)
+        queried = re.findall(r"^#print axioms (\S+)$", body, re.M)
+        assert len(proved) == len(set(proved)) == count and required <= set(proved)
+        assert queried == [namespace + "." + key for key in proved]
+
+    client = (root / "Tools" / "InspectCopyCycle.lean").read_text(encoding="utf-8")
+    assert 'check (refs.size == all.length) "incomplete register"' in client
+    assert 'check (u16 data pos == k && u16 data (pos+2) == i) "row order"' in client
+    assert 'check (cost == raw.size) "footprint"' in client
+    assert 'check (ClausePortfolio.checked source out == (f*r == 1)) "hit agreement"' in client
+    assert 'check (pos == data.size) "trailing bytes"' in client
+    assert 'replayPanel refs 2 (← readPanel file 2)' in client
+    assert client.index("let rows ← replayPanel") < client.index("IO.FS.withFile output .writeNew")
+
+
+def test_lean_logic_library_rejects_constitution_conflict_audit_substitution():
+    """Withholding an ambiguous input and bounding its score are distinct obligations."""
+    data = gate.lean_logic_sources()
+    query = "IPFSLogic.Constitution.CollisionBound.masked_total"
+    request, = [r for r, goals, first in _library_audit_jobs("lake", data) if first and query in goals]
+    observed = {key: value if isinstance(value, bytes) else value.encode()
+                for key, value in request.input_files.items() if key in request.output_paths}
+    original = data["Tests/Axioms.lean"]
+    _check_library_readback(request, observed, original=original)
+    page = "ProofAudit.lean"
+    before = b"#print axioms " + query.encode() + b"\n"
+    assert observed[page].count(before) == 1
+    for after in (b"\n", before + before, before.replace(b"masked_total", b"split_cap")):
         with pytest.raises(AssertionError):
             _check_library_readback(request, {**observed, page: observed[page].replace(before, after)},
                                     original=original)

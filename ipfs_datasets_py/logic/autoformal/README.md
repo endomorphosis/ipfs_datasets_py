@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check constitutional reconstruction and assembly dates](docs/guides/uscode_source_coordinates.md#check-constitutional-reconstruction-and-assembly-dates). IPFSLogic 0.29 checks both legs of byte recovery, counts ambiguous rows and prices complete proofs and clauses. A separate conditional model keeps the annual assembly rule, commencement and evidence of an exception distinct.
+
 [Check definition scope and recovery](docs/guides/uscode_source_coordinates.md#check-definition-scope-and-recovery). IPFSLogic 0.28 checks each predicted heading, all directly attached readings and their inverse. Proof and clause costs apply only after exact recovery and a separate evidence check. Copied bytes carry no semantic credit.
 
 [Check reconstruction before rewarding a proof](docs/guides/uscode_source_coordinates.md#check-reconstruction-before-rewarding-a-proof). IPFSLogic 0.27 compares generated clauses and their inverse against the complete ordered proposals. The new proof score requires both end markers and all three cache cases. Passing a byte comparison gives no legal approval.

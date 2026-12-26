@@ -348,3 +348,9 @@ import IPFSLogic.USCode.DefinitionScopeFormula
 import IPFSLogic.USCode.DefinitionScopeReturn
 import IPFSLogic.USCode.DefinitionScopeMeaning
 import IPFSLogic.USCode.DefinitionScopeMargin
+import IPFSLogic.Constitution.SourceCopy
+import IPFSLogic.Constitution.CopyPortfolio
+import IPFSLogic.Constitution.CopyWire
+import IPFSLogic.Constitution.CollisionBound
+import IPFSLogic.Constitution.CopyCost
+import IPFSLogic.Constitution.AssemblyTransition

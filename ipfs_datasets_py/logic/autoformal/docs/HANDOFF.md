@@ -1,5 +1,11 @@
 # Current handoff
 
+### Constitutional byte recovery and assembly dates in IPFSLogic 0.29
+
+Use the [replay guide](guides/uscode_source_coordinates.md#check-constitutional-reconstruction-and-assembly-dates) to find the V4 proof cache, paired GPU weights and earlier library. Check the actual proposed representation on both legs, keep conflicting occurrences and report the cost of complete tapes. Retain the single CPU/GPU disagreement in the comparison. The best training score of 201/206 is the deterministic ceiling on these inputs. All 45 internal development pairs failed exact recovery at each final checkpoint. Check structural constraints and source identity before scaling up.
+
+The six additional Lean modules include a conditional model of the annual assembly provision. Keep independently supplied calendar, filing and signed exception evidence distinct from transcription. The 22 synthetic assembly fixtures include stale, conflicting and missing evidence. No real appointment, official interpretation, exhaustive legal coverage or trained text-to-Lean translation has been established.
+
 ### Recover the strict parser and witness checks
 
 The strict TDFOL reader now disables compatibility fallback while parsing.
