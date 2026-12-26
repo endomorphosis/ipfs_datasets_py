@@ -549,3 +549,146 @@ def test_reconstruction_keeps_a_direct_source_check_separate_from_codec_failure(
     assert item["agrees"] is True
     assert item["census"]["agree"] is False and item["census"]["consensus"] == "disagree"
     assert item["census"]["admitted"] is item["census"]["formalized"] is False
+
+
+def _score_observation(**overrides):
+    captured = {"decoded_text": "The agency shall keep the record.",
+                "formulas": [{"op": "O", "predicate": "record"}]}
+    return {"agrees": True, "decompiled": "Agency must keep the record.",
+            "repair": {"autoencoder": captured}, **overrides}
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("cosine_similarity", True), ("cosine_similarity", 1.01), ("cosine_loss", -0.1),
+    ("cosine_loss", 2.1), ("cosine_similarity", float("nan")), ("cosine_loss", "0.1"),
+    ("reconstruction_loss", False), ("reconstruction_loss", -1), ("ir_compression_loss", -1),
+    ("cross_entropy_loss", float("inf")), ("view_cross_entropy_loss", -1),
+    ("cross_entropy_loss", 10 ** 400),
+])
+def test_malformed_score_cannot_count_or_trigger_training(name, value):
+    row = _score_observation(**{name: value})
+    decision = decide_span(row, lake_ok=True)
+    assert decision["agrees"] is True  # direct compiler observation is independent
+    census = decision["census"]
+    assert census["agree"] is census["train"] is False
+    assert census[name] is None and name in census["invalid_scores"]
+    assert census["consensus"] == "disagree"
+    assert consensus_summary([row])["agree"] == 0
+
+
+@pytest.mark.parametrize("name", ["cosine_loss", "cosine_similarity", "reconstruction_loss"])
+def test_inconsistent_score_is_never_cherry_picked(name):
+    row = _score_observation(**{name: 0.1})
+    row["repair"]["autoencoder"][name] = 0.3
+    census = decide_span(row, lake_ok=True)["census"]
+    assert census["train"] is census["agree"] is False
+    assert name in census["invalid_scores"]
+    assert census[name] is None
+
+
+def test_inconsistent_score_complement_and_valid_roundoff():
+    row = _score_observation(cosine_loss=0.1, cosine_similarity=0.93)
+    assert decide_span(row)["census"]["agree"] is False
+    row["cosine_similarity"] = 0.899999999
+    assert decide_span(row)["census"]["agree"] is True
+
+
+@pytest.mark.parametrize("formulas", [
+    True, 42, {"predicate": "record"}, ["record"], [{"op": "O", "predicate": "record"}, None],
+    [{"op": "O", "predicate": "record"}, {"op": "P", "predicate": 4}],
+    [{"op": "O", "predicate": "record", "arguments": 1}],
+    [{"op": "O", "predicate": "record", "arguments": ["actor:a", "actor:b"]}],
+])
+def test_malformed_formula_never_yields_positive_consensus_or_a_partial_probe(formulas):
+    row = _score_observation()
+    row["repair"]["autoencoder"]["formulas"] = formulas
+    annotated, = annotate_compiled_batch([row], lake_successes=1,
+                                         lake_check=lambda _: pytest.fail("partial formula accepted"))
+    assert annotated["census"]["lake_ok"] is False
+    assert annotated["census"]["agree"] is annotated["census"]["train"] is False
+    assert annotated["census"]["consensus"] != "agree"
+    assert encoding_consensus(row) != "agree"
+
+
+@pytest.mark.parametrize("repair", [1, [], "unknown", {"autoencoder": True}, {"autoencoder": []}])
+def test_invalid_capture_cannot_request_training_or_crash_the_batch(repair):
+    row = _score_observation(repair=repair)
+    annotated, = annotate_compiled_batch([row], lake_successes=1,
+                                         lake_check=lambda _: pytest.fail("invalid capture"))
+    assert annotated["census"]["agree"] is annotated["census"]["train"] is False
+    assert annotated["census"]["consensus"] != "agree"
+
+
+@pytest.mark.parametrize("change", ["skipped", "incomplete", "missing", "flag", "omitted", "compiler"])
+def test_stale_consensus_does_not_override_current_evidence(change):
+    row = decide_span(_score_observation(), lake_ok=True)
+    assert row["census"]["consensus"] == "agree"
+    if change == "skipped":
+        row.update(skipped=True, compiled=True)
+    elif change == "incomplete":
+        row.update(compilation_complete=False)
+    elif change == "missing":
+        row.pop("repair")
+    elif change == "flag":
+        row.update(agrees=1, compiled=True)
+    elif change == "omitted":
+        row.update(formulas_omitted=1)
+    else:
+        row.update(agrees=False, compiled=True)
+    assert consensus_summary([row])["agree"] == 0
+    assert encoding_consensus(row) != "agree"
+
+
+@pytest.mark.parametrize(("stage", "damage"), [
+    ("before", {"cosine_similarity": True}), ("before", {"cross_entropy_loss": -0.2}),
+    ("after", {"cosine_similarity": float("nan")}), ("after", {"reconstruction_loss": -0.1}),
+    ("after", {"reconstruction_loss": None}), ("after", {"cross_entropy_loss": None}),
+    ("after", {"cosine_similarity": None}), ("after", {"ir_compression_loss": None}),
+])
+def test_canary_malformed_score_or_disappearing_measurement_earns_no_credit(stage, damage):
+    class Model:
+        fits = 0
+
+        def measure_canary(self, texts):
+            scores = {"cosine_similarity": 0.2, "reconstruction_loss": 0.6, "ir_compression_loss": 0.6,
+                      "cross_entropy_loss": 1.5}
+            if self.fits:
+                scores.update(cosine_similarity=0.93, reconstruction_loss=0.1,
+                              ir_compression_loss=0.1, cross_entropy_loss=0.1)
+            if stage == ("after" if self.fits else "before"):
+                scores.update(damage)
+            return scores
+
+        def fit_train(self, texts, rate):
+            self.fits += 1
+
+    model = Model()
+    data = [{"text": "Span " + str(i), "source_span_id": str(i)} for i in range(10)]
+    receipt = train_until_canary_improves(model, spans=data, seed=4, rounds=3)
+    assert receipt["improved"] is False
+    assert receipt["weight_update"]["uploaded"] is False
+    assert model.fits == (0 if stage == "before" else 1)
+    assert receipt["history"][-1]["invalid_scores"] == list(damage)
+
+
+@pytest.mark.parametrize("change", ["repeat", "same_text", "same_id", "only_one_text"])
+def test_canary_split_excludes_duplicate_id_and_exact_text_across_sides(change):
+    from ipfs_datasets_py.logic.autoformal.span_agreement import split_train_holdout
+
+    data = [{"text": "Span " + str(i), "source_span_id": str(i)} for i in range(6)]
+    if change == "repeat":
+        data += [dict(row) for row in data]
+    elif change == "same_text":
+        data += [dict(row, source_span_id="other" + row["source_span_id"]) for row in data]
+    elif change == "same_id":
+        data.append(dict(data[0], text="Conflicting content"))
+    else:
+        data = [dict(row, text="Only one text") for row in data]
+    if change in ("same_id", "only_one_text"):
+        with pytest.raises(ValueError):
+            split_train_holdout(data, seed=2)
+        return
+    holdout, train = split_train_holdout(data, seed=2)
+    assert {row["text"] for row in holdout}.isdisjoint(row["text"] for row in train)
+    assert {row["source_span_id"] for row in holdout}.isdisjoint(row["source_span_id"] for row in train)
+    assert len(holdout) + len(train) == len(data)

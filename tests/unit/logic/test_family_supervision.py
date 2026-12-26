@@ -450,3 +450,24 @@ def test_multi_rule_family_compares_every_role_and_reports_stable_ordinals():
     assert replication_gap(projection, lost) == "replica_fragment"
     assert replication_gap(lost, projection) == "source_fragment"
     assert replication_gap(projection, projection) == ""
+
+
+@pytest.mark.parametrize("value", [True, "1.0", {"count": 1}, float("nan"), float("inf"), -0.1])
+def test_malformed_score_cannot_satisfy_a_family_view(value):
+    from ipfs_datasets_py.logic.autoformal.family_supervision import disagreement_reason
+
+    report = _covered()
+    report["view_distribution"]["deontic"] = value
+    assert disagreement_reason(project_span_families(_DUTY, "case"), report, None)
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("cosine_similarity", 2.0), ("reconstruction_loss", -0.1), ("cross_entropy_loss", -0.1),
+    ("cosine_similarity", True), ("cosine_similarity", float("nan")), ("cross_entropy_loss", "0.2"),
+])
+def test_malformed_score_cannot_reward_even_an_exact_family_projection(name, value):
+    row = census_autoencoder_span(_DUTY, "case", _DUTY, {**_HIGH, name: value})
+    assert row["agrees"] is False
+    assert row["capture"]["replicated"] is True
+    assert row["capture"]["invalid_scores"] == [name]
+    assert row["capture"]["holdout_scores"][name] is None
