@@ -150,7 +150,8 @@ def main():
     ap.add_argument("--data-root", required=True)
     ap.add_argument("--config", required=True)
     ap.add_argument("--tokenizer", required=True)
-    ap.add_argument("--init-weights", required=True)
+    ap.add_argument("--init-weights", default=None)
+    ap.add_argument("--init-hf", default=None)
     ap.add_argument("--init-sha256", required=True)
     ap.add_argument("--output-dir", required=True)
     ap.add_argument("--max-steps", type=int, default=50)
@@ -161,7 +162,13 @@ def main():
     ap.add_argument("--max-len", type=int, default=2048)
     args = ap.parse_args()
 
-    assert sha256_file(args.init_weights) == args.init_sha256, "init weights hash mismatch"
+    if args.init_hf:
+        import glob as _glob
+        sfs = sorted(_glob.glob(os.path.join(args.init_hf, "*.safetensors")))
+        assert len(sfs) == 1, f"expected one safetensors file in {args.init_hf}"
+        assert sha256_file(sfs[0]) == args.init_sha256, "init weights hash mismatch"
+    else:
+        assert args.init_weights and sha256_file(args.init_weights) == args.init_sha256, "init weights hash mismatch"
     random.seed(args.seed)
     torch.manual_seed(args.seed)
     torch.cuda.manual_seed_all(args.seed)
@@ -180,10 +187,14 @@ def main():
                                   eos_token="<|im_end|>", pad_token="<|im_end|>")
     cfg = LlamaConfig.from_json_file(args.config)
     cfg.attn_implementation = "sdpa"
-    model = LlamaForCausalLM(cfg).to("cuda", torch.bfloat16)
-    ckpt = torch.load(args.init_weights, map_location="cpu", weights_only=True)
-    missing, unexpected = model.load_state_dict(ckpt["state"])
-    assert not missing and not unexpected, f"load gaps: {missing[:3]} {unexpected[:3]}"
+    if args.init_hf:
+        from transformers import LlamaForCausalLM as _Llama
+        model = _Llama.from_pretrained(args.init_hf, config=cfg, dtype=torch.bfloat16).to("cuda")
+    else:
+        model = LlamaForCausalLM(cfg).to("cuda", torch.bfloat16)
+        ckpt = torch.load(args.init_weights, map_location="cpu", weights_only=True)
+        missing, unexpected = model.load_state_dict(ckpt["state"])
+        assert not missing and not unexpected, f"load gaps: {missing[:3]} {unexpected[:3]}"
     model.train()
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.01)
 

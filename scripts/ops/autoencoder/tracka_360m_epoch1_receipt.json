@@ -1,0 +1,40 @@
+{
+ "run": "track-a 360M bilateral epoch1 (from upstream SmolLM2-360M-Instruct)",
+ "hub": "Publicus/legal-ir-autoencoder:experiments/20261226-smollm2-360m-bilateral-epoch1-tracka-v1 (model.pt, receipt.json, lineage.json; repo at file cap)",
+ "local_backup": "/home/barberb/lift_coding/.checkpoints/tracka-360m-epoch1/{model.pt,optimizer.pt}",
+ "init": "HuggingFaceTB/SmolLM2-360M-Instruct",
+ "init_sha256": "e6bffe7435d7ddc10fd3b9a9efd429dafbacb1cb17015fb5562664e7532bf86e",
+ "params": 409007040,
+ "train_examples": 220104,
+ "val_examples": 12030,
+ "steps": 13757,
+ "first_loss": 1.9663923978805542,
+ "final": {
+  "step": 13757,
+  "loss": 0.006536146625876427,
+  "val_loss": 0.0019368886969459709,
+  "probe_exact": 0.9375,
+  "probe_len_ratio": 0.9988425925925926,
+  "probe_by_direction": {
+   "formalize": {
+    "exact": 0.9,
+    "len_ratio": 0.9981481481481481
+   },
+   "verbalize": {
+    "exact": 1.0,
+    "len_ratio": 1.0
+   }
+  }
+ },
+ "final_sha256": {
+  "model.pt": "095f492d010c8737363e59c66dd0317191064401b84b8d20e6e24bf58280e1cc",
+  "optimizer.pt": "2dcf5a7fc65e3e738f615cb49f3e58aadc9b0d43017dd8db7324c43d9eb881ae"
+ },
+ "torch": "2.14.1+cu130",
+ "device": "NVIDIA GB10",
+ "heldout_verify": {
+  "formalize": "15/16",
+  "verbalize": "16/16",
+  "seed": 999
+ }
+}
