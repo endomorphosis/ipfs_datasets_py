@@ -2097,6 +2097,31 @@ def test_strategy_policy_rejects_numeric_aliases_before_any_reward(tmp_path, fie
                             source_partitions_sha256=partitions, bodies=pr.pairs._LIST_BODIES)
 
 
+@pytest.mark.parametrize("change", [
+    "build", "readback", "diagnostics-null", "diagnostics-zero", "diagnostics-false", "diagnostics-object",
+])
+def test_numbered_proof_policy_rejects_ambiguous_native_records(tmp_path, monkeypatch, change):
+    import json
+
+    data, _, partitions = _numbered_proof_fixture(tmp_path)
+    path = tmp_path / "receipt.json"
+    receipt = json.loads(path.read_bytes())
+    if change in {"build", "readback"}:
+        native = tmp_path / ("process.json" if change == "build" else "replay.json")
+        raw = b'{"cancelled":true,' + native.read_bytes()[1:]
+        native.write_bytes(raw)
+        record = receipt if change == "build" else receipt["dispatch"]
+        record["process_sha256"] = pr.sha(raw)
+    else:
+        receipt["diagnostics"] = {"null": None, "zero": 0, "false": False,
+                                  "object": {}}[change.split("-")[-1]]
+    path.write_bytes(pr.wire(receipt))
+    pin = pr.sha(path.read_bytes())
+    monkeypatch.setattr(pr, "_strategy_policy", lambda *a, **kw: pytest.fail("reached reward"))
+    with pytest.raises(ValueError):
+        pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=partitions)
+
+
 @pytest.mark.parametrize("change", ["attempt", "forecast", "design", "ambiguous_receipt"])
 def test_strategy_batch_compares_exact_typed_inputs(tmp_path, change):
     data, pin, partitions = _numbered_proof_fixture(tmp_path)
