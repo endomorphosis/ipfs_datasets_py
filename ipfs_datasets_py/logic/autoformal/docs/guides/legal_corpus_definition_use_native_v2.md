@@ -1,5 +1,38 @@
 # Conditional native execution for V2 definition use
 
+## Signed source history with a physical request
+
+For LIR-14 use `validate_reviewed_physical_definition_realization_native_v2`
+on the V3 preparation from the shared Lake owner. Supply the physical
+packet and its independent digest as `physical_request_raw` and
+`expected_physical_request_sha256`. Supply the original historical
+inputs separately as `bound_component_inputs` and
+`expected_bound_component_inputs_sha256`. Always supply both history
+arguments together. The legacy physical profile still takes neither.
+The nonphysical signed profile remains separate.
+
+Use `build_verified_reviewed_physical_definition_realization_native_v2`
+only with the existing execution authorization and bounds. The new
+signed physical profile uses whole-norm expansion and reviewed
+source-use identities. It refuses a legacy planned request. Preserve
+the exact V3 build receipt, packet, physical request, signed inputs
+and their independent commitments for replay.
+
+`load_reviewed_physical_definition_realization_native_v2` rechecks the
+retained evidence. To authenticate a live success, pass the original
+handle to `load_verified_reviewed_physical_definition_realization_native_v2`
+in its issuing process and native thread. A packet alone cannot restore
+the handle. Missing history, a crossed digest or a legacy receipt fails
+the signed physical check.
+
+The local installed Lean 4.34.1 test used one fictional definition and
+two distinct uses in a 16-node, 21-edge graph. The build checked 30
+conditional theorems with empty axiom reports, including four definition
+application obligations. All 93 retained files and the original handle
+were checked. The native lease closed. Resource observations are sampled.
+The results concern preservation under explicit assumptions. Release,
+legal admission, training and evaluation remain disabled.
+
 ## CLI4 physical-R controls preserve native and corpus gates — 2026-11-15
 
 The explicit CLI4 profile uses exactly 15 physical-R bodies, one real backends namespace metadata record, original Source42 mapping and the unchanged source-exact importer. Guarded real-parent imports, memory-only pregrant evidence, strict actual child frames and request/plan/profile/guard/PID-birth health joins retain legacy refusals and resource authority.

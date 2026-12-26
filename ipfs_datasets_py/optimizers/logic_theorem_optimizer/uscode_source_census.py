@@ -80,6 +80,7 @@ def _tokenizer(path: str | None, sha256: str | None, producer_id: str | None,
     pin = intake._file_identity(path, sha256, max_bytes=64 * 1024 * 1024)
     from tokenizers import Tokenizer
     tokenizer = Tokenizer.from_file(pin["path"])
+    intake._unchanged(pin)
     if tokenizer.truncation is not None:
         raise intake.SpanIntakeError("complete-span token census forbids configured truncation")
     tokenizer.no_truncation()
@@ -89,7 +90,69 @@ def _tokenizer(path: str | None, sha256: str | None, producer_id: str | None,
                        "add_special_tokens": True, "padding": False, "truncation": False}
 
 
-def _initialize(connection, progress, *, max_row_group_bytes: int) -> intake.ProgressIndex:
+def _hash_occurrence(digest, row: dict) -> None:
+    """Hash one stored occurrence in source order, independently of page size."""
+    payload = {**row, "occurrence_id": row["occurrence_id"].hex()}
+    digest.update(_json(payload).encode("ascii"))
+    digest.update(b"\n")
+
+
+def _scan_commitment(manifest_sha256, cursor, done, counts, occurrences):
+    return _digest({
+        "manifest_sha256": manifest_sha256, "next_section": cursor, "done": done,
+        "intake_counts": counts, "occurrences_sha256": occurrences.hexdigest(),
+    })
+
+
+def _resume_committed_scan(connection, manifest_sha256, total_sections):
+    """Replay the local inventory before trusting the cursor or replacing exports."""
+    state = dict(connection.execute("SELECT key,value FROM census_state").fetchall())
+    invalid = intake.SpanIntakeError("committed census population or cursor differs")
+    try:
+        cursor = int(state["next_section"])
+        counts = json.loads(state["intake_counts"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise invalid from exc
+    done = state.get("done") == "true"
+    if (state.get("initialized") != "true" or state.get("done") not in ("true", "false")
+            or state.get("manifest_sha256") != manifest_sha256
+            or state["next_section"] != str(cursor) or not 0 <= cursor <= total_sections
+            or (done and cursor != total_sections) or (not done and cursor == total_sections != 0)
+            or type(counts) is not dict or any(type(n) is not int or n < 0 for n in counts.values())):
+        raise invalid
+
+    digest = hashlib.sha256()
+    count = 0
+    result = connection.execute(
+        "SELECT * FROM source_occurrences "
+        "ORDER BY source_section_offset, historical_span_ordinal, occurrence_id"
+    )
+    columns = tuple(field[0] for field in result.description)
+    while rows := result.fetchmany(256):
+        for values in rows:
+            row = dict(zip(columns, values, strict=True))
+            offset = row["source_section_offset"]
+            if type(offset) is not int or not 0 <= offset < cursor:
+                raise invalid
+            _hash_occurrence(digest, row)
+            count += 1
+    if count != counts.get("candidate_span_count", 0) or state.get("committed_scan_sha256") != (
+        _scan_commitment(manifest_sha256, cursor, done, counts, digest)
+    ):
+        raise invalid
+    return cursor, done, counts, digest
+
+
+def _initialize(connection, progress, *, manifest_sha256: str,
+                max_row_group_bytes: int) -> intake.ProgressIndex:
+    tables = {table for (table,) in connection.execute("SHOW TABLES").fetchall()}
+    if tables and (
+        tables != {"census_state", "source_occurrences"}
+        or connection.execute(
+            "SELECT value FROM census_state WHERE key='manifest_sha256'"
+        ).fetchall() != [(manifest_sha256,)]
+    ):
+        raise intake.SpanIntakeError("database generation does not match this census manifest")
     parquet = intake._parquet(progress["path"], max_rows=2_000_000,
                               max_row_group_bytes=max_row_group_bytes)
     required = {"record_kind", "dataset_id", "source_span_id", "source_sha256", "legal_id"}
@@ -98,7 +161,6 @@ def _initialize(connection, progress, *, max_row_group_bytes: int) -> intake.Pro
     import pyarrow as pa
     if any(not pa.types.is_string(parquet.schema_arrow.field(n).type) for n in required):
         raise intake.SpanIntakeError("progress identity columns must be strings")
-    connection.execute("CREATE TABLE IF NOT EXISTS census_state (key VARCHAR PRIMARY KEY, value VARCHAR)")
     # The immutable queue is already durable. Rebuild inexpensive TEMP indexes
     # instead of persisting duplicate identity/hash strings on every generation.
     connection.execute("CREATE TEMP TABLE ledger_rows AS SELECT row_number() OVER ()-1 AS ledger_row, "
@@ -112,16 +174,23 @@ def _initialize(connection, progress, *, max_row_group_bytes: int) -> intake.Pro
         "count(*) FILTER (WHERE NOT coalesce((" + VALID + "),FALSE)) AS invalid_rows, "
         "count(DISTINCT coalesce(source_sha256,''))>1 OR count(DISTINCT coalesce(legal_id,''))>1 AS conflict "
         "FROM ledger_rows WHERE record_kind='span' GROUP BY source_span_id")
-    if connection.execute("SELECT count(*) FROM census_state WHERE key='initialized'").fetchone()[0] == 0:
+    intake._unchanged(progress)
+    if not tables:
         connection.execute("BEGIN")
         try:
+            connection.execute("CREATE TABLE census_state (key VARCHAR PRIMARY KEY, value VARCHAR)")
             connection.execute("CREATE TABLE source_occurrences (occurrence_id BLOB PRIMARY KEY, "
                 "source_span_id VARCHAR, source_sha256 VARCHAR, legal_id VARCHAR, entry_cid VARCHAR, "
                 "title VARCHAR, section VARCHAR, citation VARCHAR, source_section_offset BIGINT, "
                 "historical_document_batch_index BIGINT, historical_span_ordinal BIGINT, "
                 "utf8_bytes BIGINT, unicode_characters BIGINT, token_count BIGINT, "
                 "byte_cohort VARCHAR, token_cohort VARCHAR, source_join_disposition VARCHAR)")
-            connection.execute("INSERT INTO census_state VALUES ('initialized','true'),('next_section','0'),('done','false'),('intake_counts','{}')")
+            connection.execute(
+                "INSERT INTO census_state VALUES ('manifest_sha256',?),('initialized','true'),"
+                "('next_section','0'),('done','false'),('intake_counts','{}'),"
+                "('committed_scan_sha256',?)",
+                [manifest_sha256, _scan_commitment(manifest_sha256, 0, False, {}, hashlib.sha256())],
+            )
             connection.execute("COMMIT")
         except Exception:
             connection.execute("ROLLBACK")
@@ -230,6 +299,8 @@ def _report(connection, directory, manifest, completed, *, storage_max_bytes, ex
     stats["largest_occurrences"] = [dict(zip(("source_span_id","source_sha256","source_section_offset","legal_id",
         "utf8_bytes","unicode_characters","token_count"),r)) for r in largest]
     report = {"schema":SCHEMA, "manifest_sha256":_digest(manifest), "complete_source_scan":completed,
+        "committed_scan_sha256":connection.execute(
+            "SELECT value FROM census_state WHERE key='committed_scan_sha256'").fetchone()[0],
         "scope":"Exact historical extraction/source joins only; no model, training, admission, or imported remote completion authority",
         "admitted":False, "formalized":False, "training_executed":False, "inference_executed":False,
         "token_counts_measured":manifest["tokenizer"] is not None, "statistics":stats, "exports":exports,
@@ -305,10 +376,16 @@ def run_source_census(*, progress_parquet: str, progress_sha256: str, progress_r
             spill_mb = max(1,min(128,storage_max_bytes//(4*1024*1024)))
             connection.execute(f"SET max_temp_directory_size='{spill_mb}MB'")
             connection.execute("SET checkpoint_threshold='8MB'")
-            index = _initialize(connection,progress,max_row_group_bytes=max_row_group_bytes)
+            manifest_sha256 = _digest(manifest)
+            index = _initialize(connection, progress, manifest_sha256=manifest_sha256,
+                                max_row_group_bytes=max_row_group_bytes)
             _storage(directory,storage_max_bytes)
-            cursor = int(connection.execute("SELECT value FROM census_state WHERE key='next_section'").fetchone()[0])
-            completed = connection.execute("SELECT value FROM census_state WHERE key='done'").fetchone()[0] == "true"
+            with intake._parquet(source["path"], max_rows=2_000_000,
+                                 max_row_group_bytes=max_row_group_bytes) as parquet:
+                total = parquet.metadata.num_rows
+            cursor, completed, cumulative, occurrences = _resume_committed_scan(
+                connection, manifest_sha256, total,
+            )
             batches = 0
             if not completed:
                 iterator = intake.iter_joined_section_batches(index,source["path"],expected_laws_sha256=source_sha256,
@@ -342,19 +419,31 @@ def run_source_census(*, progress_parquet: str, progress_sha256: str, progress_r
                                 connection.execute("INSERT INTO source_occurrences SELECT * FROM census_occurrence_batch")
                             finally:
                                 connection.unregister("census_occurrence_batch")
-                        connection.execute("UPDATE census_state SET value=? WHERE key='next_section'",[str(batch["next_section"])])
-                        connection.execute("UPDATE census_state SET value=? WHERE key='done'",["true" if batch["done"] else "false"])
-                        cumulative = json.loads(connection.execute("SELECT value FROM census_state WHERE key='intake_counts'").fetchone()[0])
-                        for key,value in batch["counts"].items():
-                            cumulative[key] = cumulative.get(key,0) + value
-                        connection.execute("UPDATE census_state SET value=? WHERE key='intake_counts'",[_json(cumulative)])
+                        # Use the values committed by this transaction even if
+                        # the interruption hook edits its caller-owned batch.
+                        next_cursor, batch_done = batch["next_section"], batch["done"]
+                        for row in rows:
+                            _hash_occurrence(occurrences, row)
+                        for key, value in batch["counts"].items():
+                            cumulative[key] = cumulative.get(key, 0) + value
+                        commitment = _scan_commitment(
+                            manifest_sha256, next_cursor, batch_done, cumulative, occurrences,
+                        )
+                        connection.executemany("UPDATE census_state SET value=? WHERE key=?", [
+                            (str(next_cursor), "next_section"),
+                            ("true" if batch_done else "false", "done"),
+                            (_json(cumulative), "intake_counts"),
+                            (commitment, "committed_scan_sha256"),
+                        ])
                         if _before_commit:
                             _before_commit(batch)
+                        intake._unchanged(source)
+                        intake._unchanged(progress)
                         connection.execute("COMMIT")
                     except Exception:
                         connection.execute("ROLLBACK")
                         raise
-                    completed = batch["done"]
+                    completed = batch_done
                     batches += 1
                     _storage(directory,storage_max_bytes)
                     if completed or (max_batches is not None and batches >= max_batches):

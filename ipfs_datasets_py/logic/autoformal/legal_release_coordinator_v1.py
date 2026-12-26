@@ -75,6 +75,9 @@ def _artifact_directory(root: Path | int, parts=(), *, create=False):
             if create:
                 with suppress(FileExistsError):
                     os.mkdir(part, dir_fd=fd)
+                # An existing entry may have been created by an interrupted or
+                # concurrent writer. Sync its parent before publishing below it.
+                os.fsync(fd)
             try:
                 child = os.open(part, flags, dir_fd=fd)
             except OSError as error:
@@ -107,14 +110,16 @@ def _entry_exists(directory: int, name: str) -> bool:
     return True
 
 
-def _entry_matches(directory: int, name: str, identity: os.stat_result) -> bool:
+def _entry_matches(directory: int | None, name: str | Path, identity: os.stat_result) -> bool:
     try:
         return os.path.samestat(os.stat(name, dir_fd=directory, follow_symlinks=False), identity)
     except FileNotFoundError:
         return False
 
 
-def _publish_immutable_bytes(directory: int, name: str, payload: bytes, *, exists_message: str) -> None:
+def _publish_immutable_bytes(
+    directory: int, name: str, payload: bytes, *, exists_message: str, check_references=None,
+) -> None:
     """Verify staged bytes and publish them under a new name without replacement."""
     staged = f".release-{uuid4().hex}.tmp"
 
@@ -123,6 +128,7 @@ def _publish_immutable_bytes(directory: int, name: str, payload: bytes, *, exist
 
     with open(staged, "x+b", opener=open_stage) as stream:
         identity = os.fstat(stream.fileno())
+        linked = False
         try:
             if stream.write(payload) != len(payload):
                 raise OSError("incomplete release file write")
@@ -132,27 +138,47 @@ def _publish_immutable_bytes(directory: int, name: str, payload: bytes, *, exist
             if stream.read(len(payload) + 1) != payload:
                 raise OSError("staged release file bytes differ")
 
+            if check_references is not None:
+                check_references()
             _need(_entry_matches(directory, staged, identity), "staged release entry changed")
             try:
                 os.link(staged, name, src_dir_fd=directory, dst_dir_fd=directory,
                         follow_symlinks=False)
             except FileExistsError as error:
                 raise ReleaseCoordinatorError(exists_message) from error
+            linked = True
+            if _entry_matches(directory, staged, identity):
+                os.unlink(staged, dir_fd=directory)
+            os.fsync(directory)
+            if check_references is not None:
+                check_references()
+            _need(_entry_matches(directory, name, identity), "publication entry changed")
+            _verify_published_artifact(directory, name, len(payload), hashlib.sha256(payload).hexdigest())
+            _need(_entry_matches(directory, name, identity), "publication entry changed")
+        except BaseException as error:
+            if linked:
+                try:
+                    if _entry_matches(directory, name, identity):
+                        os.unlink(name, dir_fd=directory)
+                        os.fsync(directory)
+                except OSError as rollback_error:
+                    error.add_note(f"publication rollback could not complete: {rollback_error}")
             try:
                 if _entry_matches(directory, staged, identity):
                     os.unlink(staged, dir_fd=directory)
-                os.fsync(directory)
-                _need(_entry_matches(directory, name, identity), "publication entry changed")
-            except BaseException:
-                if _entry_matches(directory, name, identity):
-                    os.unlink(name, dir_fd=directory)
-                raise
-        finally:
-            if _entry_matches(directory, staged, identity):
-                os.unlink(staged, dir_fd=directory)
+            except OSError as rollback_error:
+                error.add_note(f"staged publication cleanup could not complete: {rollback_error}")
+            raise
 
 
-def _verify_published_artifact(directory: int, name: str, length: int, digest: str) -> None:
+def _artifact_generation(info: os.stat_result) -> tuple[int, ...]:
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_nlink, info.st_uid,
+        info.st_gid, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+def _verify_published_artifact(directory: int, name: str, length: int, digest: str) -> tuple[int, ...]:
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         with os.fdopen(fd, "rb") as stream:
@@ -162,11 +188,11 @@ def _verify_published_artifact(directory: int, name: str, length: int, digest: s
             payload = stream.read(length + 1)
             _need(len(payload) == length and hashlib.sha256(payload).hexdigest() == digest,
                   "published artifact bytes differ")
-            fields = ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns", "st_ctime_ns")
-            after = os.fstat(fd)
-            linked = os.stat(name, dir_fd=directory, follow_symlinks=False)
-            _need(all(getattr(before, field) == getattr(after, field) == getattr(linked, field)
-                      for field in fields), "published artifact changed during verification")
+            generation = _artifact_generation(before)
+            after = _artifact_generation(os.fstat(fd))
+            linked = _artifact_generation(os.stat(name, dir_fd=directory, follow_symlinks=False))
+            _need(generation == after == linked, "published artifact changed during verification")
+            return generation
     except OSError as error:
         raise ReleaseCoordinatorError("referenced artifact is not published") from error
 
@@ -182,10 +208,25 @@ def publish_referenced_artifact(
     *parents, name = _artifact_parts(relative_path)
     _need(name != RECEIPT_NAME, "coordinator receipt cannot be published as a referenced artifact")
     with _publication_root(directory, sealing=False) as root_fd:
+        root_identity = os.fstat(root_fd)
         _need(not _entry_exists(root_fd, RECEIPT_NAME), "artifact published after the coordinator receipt")
         with _artifact_directory(root_fd, parents, create=True) as parent_fd:
+            parent_identity = os.fstat(parent_fd)
             _need(not _entry_exists(parent_fd, name), "referenced artifact path already exists")
-            _publish_immutable_bytes(parent_fd, name, payload, exists_message="referenced artifact path already exists")
+
+            def check_location():
+                message = "release directory changed before artifact published"
+                try:
+                    with _artifact_directory(root_fd, parents) as current_fd:
+                        current_parent = os.fstat(current_fd)
+                    root_matches = _entry_matches(None, directory, root_identity)
+                except (OSError, ReleaseCoordinatorError) as error:
+                    raise ReleaseCoordinatorError(message) from error
+                _need(root_matches and os.path.samestat(current_parent, parent_identity), message)
+
+            _publish_immutable_bytes(parent_fd, name, payload,
+                                     exists_message="referenced artifact path already exists",
+                                     check_references=check_location)
     return {
         "relative_path": relative_path,
         "sha256": hashlib.sha256(payload).hexdigest(),
@@ -200,12 +241,19 @@ def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> 
 
     directory = _root(root)
     with _publication_root(directory, sealing=True) as root_fd:
+        root_identity = os.fstat(root_fd)
         _need(not _entry_exists(root_fd, RECEIPT_NAME), "coordinator receipt already sealed")
-        _need(type(artifacts) is list and 1 <= len(artifacts) <= 64, "bounded referenced artifact list required")
+        _need(type(artifacts) is list, "bounded referenced artifact list required")
+        selection = artifacts[:65]
+        _need(1 <= len(selection) <= 64, "bounded referenced artifact list required")
+        selected_records = []
+        for artifact in selection:
+            _need(type(artifact) is dict and len(artifact) == 5, "closed artifact record required")
+            selected_records.append(artifact.copy())
         seen: set[str] = set()
         sealed: list[dict[str, object]] = []
-        for artifact in artifacts:
-            _need(type(artifact) is dict, "closed artifact record required")
+        generations = []
+        for artifact in selected_records:
             _need(set(artifact) == {"relative_path", "sha256", "byte_length", "status", "published"},
                   "closed artifact record required")
             _need(artifact["published"] is True, "referenced artifact is not published")
@@ -213,7 +261,8 @@ def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> 
             _need(type(relative) is str and relative not in seen, "duplicate referenced artifact")
             seen.add(relative)
             _need(relative != RECEIPT_NAME, "coordinator receipt cannot list itself")
-            _need(artifact["status"] in STATUSES, "artifact status is not a separate release selector")
+            status = artifact["status"]
+            _need(type(status) is str and status in STATUSES, "artifact status is not a separate release selector")
             digest = artifact["sha256"]
             _need(type(digest) is str and len(digest) == 64 and all(character in "0123456789abcdef" for character in digest),
                   "artifact sha256 required")
@@ -221,13 +270,26 @@ def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> 
             _need(type(length) is int and 0 < length <= _MAX_ARTIFACT_BYTES, "artifact byte length required")
             *parents, name = _artifact_parts(relative)
             with _artifact_directory(root_fd, parents) as parent_fd:
-                _verify_published_artifact(parent_fd, name, length, digest)
+                generation = _verify_published_artifact(parent_fd, name, length, digest)
+            generations.append((parents, name, generation))
             sealed.append({
                 "relative_path": relative,
                 "sha256": digest,
                 "byte_length": length,
-                "status": artifact["status"],
+                "status": status,
             })
+
+        def check_references():
+            for parents, name, generation in generations:
+                try:
+                    with _artifact_directory(root_fd, parents) as parent_fd:
+                        linked = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                except (OSError, ReleaseCoordinatorError) as error:
+                    raise ReleaseCoordinatorError("artifact changed before receipt sealed") from error
+                _need(_artifact_generation(linked) == generation, "artifact changed before receipt sealed")
+            _need(_entry_matches(None, directory, root_identity),
+                  "release directory changed before receipt sealed")
+
         receipt = {
             "schema": SCHEMA,
             "artifacts": sorted(sealed, key=lambda item: str(item["relative_path"])),
@@ -239,7 +301,8 @@ def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> 
         }
         _need(_COMMIT_KEYS.isdisjoint(receipt), "coordinator receipt includes its own commit hash")
         _publish_immutable_bytes(root_fd, RECEIPT_NAME, _canonical(receipt) + b"\n",
-                                 exists_message="coordinator receipt already sealed")
+                                 exists_message="coordinator receipt already sealed",
+                                 check_references=check_references)
     return receipt
 
 def coordinator_commit_sha256(receipt: dict[str, object]) -> str:
@@ -327,6 +390,59 @@ def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph, *, revie
                     if family == "graph_nodes" and expected["node_type"] == "scope" and legal_id:
                         _need(legal_id == reviewed_instrument_id, error + ": scope instrument label differs")
     _need(not any(remaining.values()), error)
+
+
+def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources):
+    """Match selected default-viewer rows to literal captured law text."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from . import corpus_contracts as contracts, legal_corpus_definition_use_lake_v2 as wire
+    from ...processors.legal_data import uscode_hf_release as hf
+    from ...processors.legal_data.uscode_release_schema import AdmissionStatus
+
+    # The opening byte closure already validated the complete package and
+    # joined its metadata to the independent coordinate request.
+    package = wire.decode_parent_replay_value_v1(package_row["payload"],
+        expected_payload_sha256=package_row["sha256"], max_bytes=MAX_CLOSURE_REQUEST_BYTES)
+    artifacts = {row["relative_path"]: row for row in package["artifacts"]}
+    manifest_raw = artifacts[hf.MANIFEST_FILENAME]["content"]
+    manifest = contracts.load_json_bytes(manifest_raw, expected_sha256=hashlib.sha256(manifest_raw).hexdigest())
+    error = "HF corpus rows differ from the reviewed source"
+    selected_ids = {legal_id for legal_id, _ in reviewed_sources}
+    remaining = set(reviewed_sources)
+    for path in manifest["wire_metadata"]["data_files"][0]["path"]:
+        artifact = artifacts[path]
+        if artifact["family"] != "corpus":
+            continue
+        with pq.ParquetFile(pa.BufferReader(artifact["content"])) as reader:
+            _need(reader.metadata.num_rows == artifact["row_count"], error)
+            for batch in reader.iter_batches(batch_size=128, use_threads=False):
+                for row in batch.to_pylist():
+                    record_json = row["record_json"]
+                    _need(type(record_json) is str, error)
+                    raw = record_json.encode("utf-8")
+                    body = _reviewed_json_artifact_v3(raw)
+                    _need(type(body) is dict, error)
+                    # Older corpus rows can omit a disposition. An explicit
+                    # disposition must agree with the admitted-only family.
+                    _need(body.get("admission_status", AdmissionStatus.ADMITTED.value) == AdmissionStatus.ADMITTED.value,
+                          "HF default corpus row has a nonadmitted disposition")
+                    payload_id = body.get("legal_id")
+                    # A row claiming a reviewed source in either view must
+                    # satisfy the complete selected-row binding.
+                    if row["legal_id"] not in selected_ids and (
+                        type(payload_id) is not str or payload_id not in selected_ids
+                    ):
+                        continue
+                    _need(row["family"] == body.get("family") == "corpus"
+                          and hashlib.sha256(raw).hexdigest() == row["record_sha256"]
+                          and body.get("entry_cid") == row["entry_cid"]
+                          and payload_id == row["legal_id"]
+                          and type(body.get("source_cid")) is str, error)
+                    key = (row["legal_id"], body["source_cid"])
+                    _need(key in remaining and body.get("text") == reviewed_sources[key], error)
+                    remaining.remove(key)
+    _need(not remaining, error)
 
 
 def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
@@ -681,7 +797,7 @@ def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_sele
 
 def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_request_sha256: str, reviewed_version: int, _captured_native_context=None,
         _native_transport="chunk-index/v1", original_parent_handle=None, _original_parent_context=None,
-        _retained_paired_cache_files=None, _dual_view_join_id=None) -> dict:
+        _retained_paired_cache_files=None, _dual_view_join_id=None, _bound_source_options=None) -> dict:
     """Replay exact local package, source/IR/graph/dependency/Lean-text custody.
 
     The request uses the existing bounded plain-value replay codec, including
@@ -722,6 +838,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
           "explicit supported native transport required")
     direct = _native_transport == "direct-packet/v1"
     _need(not direct or reviewed_version in (3, 4), "direct packet requires its explicit V3 domain")
+    source_bound = _bound_source_options is not None
+    if source_bound:
+        _need(reviewed_version == 4 and direct and parent_context is None and _captured_native_context is None,
+              "signed source history requires source-only physical V4 replay")
     if direct:
         _release_direct_v3_policy()
     if reviewed_version in (3, 4):
@@ -737,6 +857,9 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         graph_validator = graphs.validate_reviewed_norm_graph_v3
         preparation_validator = native.validate_reviewed_norm_preservation_native_v3
         receipt_validator = native.validate_reviewed_norm_preservation_native_receipt_v3
+        if source_bound:
+            graph_validator = graphs.validate_reviewed_source_bound_norm_graph_v4
+            preparation_validator = shared.validate_reviewed_source_bound_norm_preservation_corpus_v4
     else:
         from . import legal_norm_content_adjudication_v1 as admissions
         request_schema, report_schema, profile = CLOSURE_REQUEST_SCHEMA, CLOSURE_SCHEMA, CLOSURE_PROFILE
@@ -753,8 +876,11 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
                 _release_v4_policy()
             if direct:
                 _release_direct_v3_policy()
-            current = (admissions.validate_reviewed_norm_admission_v3, graphs.validate_reviewed_norm_graph_v3,
-                native.validate_reviewed_norm_preservation_native_v3, native.validate_reviewed_norm_preservation_native_receipt_v3)
+            current = (admissions.validate_reviewed_norm_admission_v3,
+                graphs.validate_reviewed_source_bound_norm_graph_v4 if source_bound else graphs.validate_reviewed_norm_graph_v3,
+                shared.validate_reviewed_source_bound_norm_preservation_corpus_v4 if source_bound
+                else native.validate_reviewed_norm_preservation_native_v3,
+                native.validate_reviewed_norm_preservation_native_receipt_v3)
             _release_callback_fence_v3(current, callback_states)
         if parent_context is not None:
             _release_callback_fence_v3((_release_original_parent_context_v3,
@@ -774,6 +900,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     _need(type(request) is dict and set(request) == keys, "closed closure request required")
     _need(request["schema"] == request_schema and request["profile"] == profile,
           "unsupported closure schema/profile; explicit compatible consumer required")
+    if source_bound:
+        _need(request["native"] is None, "signed source history replay cannot acquire Native authority")
     datasets = request["datasets"]
     _need(type(datasets) is list and len(datasets) == 3, "exact law/span/entity revision population required")
     for row, role, repository in zip(datasets, _CLOSURE_ROLES, _CLOSURE_REPOSITORIES):
@@ -878,8 +1006,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     graph = ordinary(component["graph"], "graph")
     if reviewed_version in (3, 4):
         version_fence()
-    graph_validator(graph, admission, *args,
-        expected_graph_sha256=pins["graph"], expected_admission_sha256=pins["admission"], **kwargs)
+    # Source-bound preservation regenerates and checks the same graph below.
+    if not source_bound:
+        graph_validator(graph, admission, *args,
+            expected_graph_sha256=pins["graph"], expected_admission_sha256=pins["admission"], **kwargs)
     preparation_raw = payload(component["preservation"], "preservation")
     saved = wire.decode_parent_replay_value_v1(preparation_raw,
         expected_payload_sha256=hashlib.sha256(preparation_raw).hexdigest(), max_bytes=MAX_CLOSURE_REQUEST_BYTES)
@@ -893,7 +1023,8 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     preparation_validator(preparation, graph, admission, *args,
         expected_preservation_sha256=pins["preservation"], expected_graph_sha256=pins["graph"],
         expected_admission_sha256=pins["admission"], toolchain=replay["toolchain"], **kwargs,
-        **({"instance_identity_profile": selected_profiles["instance_identity_profile"]} if selected_profiles else {}))
+        **({"instance_identity_profile": selected_profiles["instance_identity_profile"]} if selected_profiles else {}),
+        **(_bound_source_options or {}))
     join_id = component["source_span_entity_join"]
     if _dual_view_join_id is not None:
         join = _load_dual_view_join(payload(join_id, "source_span_entity_join"), materials[join_id]["sha256"])
@@ -1034,6 +1165,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         "source_metadata_arrow_bytes_verified": False, "original_native_parent_custody_verified": False,
         "remote_readback_verified": False,
         "model_or_compiler_execution_performed": False}
+    if source_bound:
+        bound = graph["admission_record"]
+        report.update(bound_component_identity=bound["bound_component_identity"],
+            bound_component_inputs_sha256=bound["bound_component_inputs_sha256"])
     if reviewed_version in (3, 4):
         blockers.append("statutory_meaning_and_full_corpus_qualification_not_established")
         manifest = json.loads(preparation.manifest_json)
@@ -1107,25 +1242,28 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
     version, occurrence = unit["source_version"], unit["occurrence"]
     source_view, raw, raw_artifact = version["extracted_view"], source["raw_bytes"], version["raw_artifact"]
     edition = version["edition"]
+    normalized_official = (source_view["extraction_profile"] == physical_views.PARSER_PROFILE
+                           and source_view["normalization_profile"] == physical_views.NORMALIZATION_PROFILE)
+    reviewed_html = (version["release_id"] == "sha256:" + raw_artifact["sha256"]
+                     and source_view["extraction_profile"] == review_views.SCHEMA
+                     and source_view["normalization_profile"] == review_views.NORMALIZATION_PROFILE)
     _need(type(edition) is str and len(edition) == 4 and edition.isascii() and edition.isdecimal()
-          and raw_artifact["media_type"] == "text/html"
-          and version["release_id"] == "sha256:" + raw_artifact["sha256"]
-          and source_view["extraction_profile"] == review_views.SCHEMA
-          and source_view["normalization_profile"] == review_views.NORMALIZATION_PROFILE,
+          and raw_artifact["media_type"] == "text/html" and (reviewed_html or normalized_official),
           "explicit reviewed official HTML source profile required")
     descriptor = expected["descriptor"]
     _need(type(descriptor) is dict
           and (descriptor.get("url"), descriptor.get("edition"), descriptor.get("legal_id"))
-               == (version["source_id"], int(edition), document["legal_id"])
-          and document["source_url"] == version["source_id"]
+               == (document["source_url"], int(edition), document["legal_id"])
+          and (normalized_official or document["source_url"] == version["source_id"])
           and raw_artifact["sha256"] == document["raw_html_sha256"]
           and descriptor.get("raw_sha256") == document["raw_html_sha256"],
           "reviewed HTML and retained physical law identity differ")
-    reviewed = review_views.extract_document(raw, url=version["source_id"], edition=int(edition),
-                                             legal_id=document["legal_id"])
-    _need(reviewed["document_text"] == source["extracted_text"]
-          and reviewed["document_text_sha256"] == source_view["sha256"],
-          "original reviewed HTML extraction differs")
+    if reviewed_html:
+        reviewed = review_views.extract_document(raw, url=version["source_id"], edition=int(edition),
+                                                 legal_id=document["legal_id"])
+        _need(reviewed["document_text"] == source["extracted_text"]
+              and reviewed["document_text_sha256"] == source_view["sha256"],
+              "original reviewed HTML extraction differs")
     report = physical_views.prepare_official_document_view(raw, descriptor=descriptor,
         expected_descriptor_sha256=expected["descriptor_sha256"],
         expected_raw_sha256=raw_artifact["sha256"], expected_raw_bytes=descriptor["raw_bytes"],
@@ -1134,22 +1272,31 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
           and report["status"] == "comparison_view_extracted"
           and report["document"]["document_text"] == document["text"],
           "pinned full physical HTML view differs from the retained law row")
+    if normalized_official:
+        regenerated, reviewed_text = _official_alignment_corpus._comparison_source_version(raw, descriptor, report)
+        _need(_canonical(regenerated) == _canonical(version), "normalized official source version differs")
+        _need(reviewed_text == source["extracted_text"], "original normalized reviewed HTML extraction differs")
     physical_views.occurrence_region_intersections(report, selector)
     _need(selector["text"] == occurrence["span_text"] and selector["text_sha256"] == occurrence["span_sha256"],
           "physical occurrence text differs from the reviewed source occurrence")
-    quotation = occurrence["span_text"]
-    for text, start in ((reviewed["document_text"], occurrence["start_char"]),
-                        (document["text"], selector["char_start"])):
-        _need(quotation and text.find(quotation) == start and text.find(quotation, start + 1) == -1,
-              "reviewed quotation requires one unambiguous occurrence in each complete HTML view")
-    return {"start_char": selector["char_start"], "end_char": selector["char_end"],
-            "start_utf8": selector["utf8_byte_start"], "end_utf8": selector["utf8_byte_end"]}
+    if reviewed_html:
+        quotation = occurrence["span_text"]
+        for text, start in ((reviewed["document_text"], occurrence["start_char"]),
+                            (document["text"], selector["char_start"])):
+            _need(quotation and text.find(quotation) == start and text.find(quotation, start + 1) == -1,
+                  "reviewed quotation requires one unambiguous occurrence in each complete HTML view")
+    coordinates = {"start_char": selector["char_start"], "end_char": selector["char_end"],
+                   "start_utf8": selector["utf8_byte_start"], "end_utf8": selector["utf8_byte_end"]}
+    if normalized_official:
+        _need(all(occurrence[key] == value for key, value in coordinates.items()),
+              "normalized reviewed occurrence geometry differs")
+    return coordinates
 
 
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
         reviewed_version: int, _observe_checked_context=None, _native_transport="chunk-index/v1",
         original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
-        _observe_law_viewer=None) -> dict:
+        _observe_law_viewer=None, _bound_source_options=None) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -1159,6 +1306,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     are read through their existing owners while independent open descriptors
     retain byte/stat custody. This is no remote, native or corpus admission.
     """
+    if _bound_source_options is not None:
+        _need(reviewed_version == 4 and original_parent_handle is None
+              and _observe_checked_context is None and _observe_law_viewer is None,
+              "signed source history requires source-only physical V4 replay")
     parent_context = None
     parent_callback_states = None
     if original_parent_handle is not None:
@@ -1249,7 +1400,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         paths = (Path(__file__), Path(law_owner.__file__), Path(identity_owner.__file__),
                  Path(coordinates.__file__), Path(entity_owner.__file__))
         if dual_view:
-            paths += tuple(Path(owner.__file__) for owner in (parent_pages, review_views, physical_views))
+            paths += tuple(Path(owner.__file__) for owner in _DUAL_VIEW_OWNER_MODULES)
         for source_path in paths:
             source_path = source_path.resolve(strict=True)
             info = source_path.lstat()
@@ -1268,7 +1419,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     def selected_physical_callbacks():
         callbacks = (law_owner.capture_uscode_source_documents_from_parquet,
             identity_owner.parse_legal_id, coordinates.validate_uscode_source_coordinates,
-            entity_owner.iter_observed_rows, selected_core(), _validate_uscode_release_byte_closure)
+            entity_owner.iter_observed_rows, selected_core(), _validate_uscode_release_byte_closure,
+            _require_hf_reviewed_graph_v4, _require_hf_reviewed_corpus_v4)
         if dual_view:
             retained_callbacks = _dual_view_callbacks()
             _release_callback_fence_v3(retained_callbacks, _DUAL_VIEW_CALLBACK_STATES)
@@ -1316,6 +1468,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         "expected_unit_ids", "component", "pins", "native", "physical_inputs"}, "physical closure request")
     _need(request["schema"] == request_schema and request["profile"] == profile,
           "unsupported physical closure schema/profile")
+    if _bound_source_options is not None:
+        _need(request["native"] is None, "signed source history replay cannot acquire Native authority")
     physical_inputs = request["physical_inputs"]
     keys(physical_inputs, {"law_path", "entity_path"}, "retained physical inputs")
     if replay_retained_artifacts:
@@ -1329,7 +1483,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     extra_roles = {"reviewed_crosswalk", "entity_parquet"}
     if dual_view:
         _need(reviewed_version == 4, "official dual-view crosswalk requires V4")
-        parent_pages, review_views, physical_views = _DUAL_VIEW_OWNER_MODULES
+        parent_pages, review_views, physical_views = _retained_law_pages, _review_html_views, _physical_html_views
         extra_roles.add("retained_law")
     physical_generation = physical_owner_snapshot()
     physical_callbacks = selected_physical_callbacks()
@@ -1452,6 +1606,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     core_sha = hashlib.sha256(core_raw).hexdigest()
 
     join_transport = {"_dual_view_join_id": dual_view_join_id} if dual_view else {}
+    if _bound_source_options is not None:
+        join_transport["_bound_source_options"] = _bound_source_options
 
     def core_replay(capture=None):
         if parent_context is not None:
@@ -1600,9 +1756,23 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             else:
                 join = ordinary("source_span_entity_join", "source_span_entity_join")
             graph = ordinary("graph", "graph")
+            # V4 already joins the graph inside its byte replay. The older
+            # byte validators establish package integrity only. At the physical
+            # boundary the viewer must also match the signed component.
+            if reviewed_version in (2, 3):
+                intake = join["source_metadata_intake"]
+                _require_hf_reviewed_graph_v4(
+                    release, intake["primary_manifest_selection"]["descriptors"], graph["graph"],
+                    reviewed_instrument_id=declaration["governing_context"]["instrument_id"])
             _need(join["source_repository"] == {key: request["datasets"][0][key] for key in ("repository_id", "revision")}
                   and same(join["entity_metadata"]["declared_rows"], entity_selection["rows"]),
                   "actual law/entity selection differs from selected namespace metadata")
+            if dual_view:
+                descriptor = retained_parent["descriptor"]
+                law_dataset = join["source_repository"]
+                _need(type(descriptor) is dict and descriptor.get("repository") == law_dataset["repository_id"]
+                      and descriptor.get("revision") == law_dataset["revision"],
+                      "retained law descriptor repository/revision differs from the selected law dataset")
             bundles = join["paired_bundles"]
             _need(type(bundles) is list and len(bundles) == 1, "one complete existing coordinate bundle required")
             carrier = bundles[0]["payload_intake"]["source_coordinates"]
@@ -1635,6 +1805,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             unit_inputs = kwargs["preparation_inputs"]["source_inputs"]
             document_use = set()
             unit_lookup, unit_bindings = {}, []
+            reviewed_corpus_sources = {}
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
                 unit_fields = {"unit_id", "source_version_cid", "source_occurrence_cid", "document_revision",
                                "input_document_ordinal", "law_row_ordinal"}
@@ -1664,9 +1835,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         raise ReleaseCoordinatorError("invalid U.S. Code provision or physical law row identity") from error
                     _need(reviewed_identity == physical_identity,
                           "reviewed U.S. Code provision identity differs from the captured law row")
-                elif reviewed_version == 4:
+                else:
                     _need(not dual_view and declaration["provenance_kind"] == "fictional_fixture",
-                          "canonical U.S. Code provision identity required for physical V4")
+                          f"canonical U.S. Code provision identity required for physical V{reviewed_version}")
                     _need(provision_id == document["entry_cid"],
                           "fictional reviewed provision identity differs from the captured law row")
                 source_input = unit_inputs[unit["unit_id"]]
@@ -1684,12 +1855,18 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 # Preserve reviewed coordinates in the public binding; coverage is physical.
                 unit_lookup[unit["unit_id"]] = (ordinal, physical_occurrence)
                 document_use.add(ordinal)
+                # Two distinct normative spans may select the same law row.
+                key = (document["legal_id"], version["raw_artifact"]["cid"])
+                literal = document["text"]
+                _need(reviewed_corpus_sources.setdefault(key, literal) == literal,
+                      "conflicting captured law text for one reviewed source")
                 unit_bindings.append({**selected, "legal_id": document["legal_id"],
                     "source_witness": witness, "start_char": occurrence["start_char"],
                     "end_char": occurrence["end_char"], "start_utf8": occurrence["start_utf8"],
                     "end_utf8": occurrence["end_utf8"]})
             _need(document_use == set(range(len(captured["documents"]))),
                   "selected physical law row omitted from complete reviewed unit population")
+            _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources)
             selected_spans, span_bindings = set(), []
             span_maps = crosswalk["span_rows"]
             physical_rows = join["physical_rows"]
@@ -2521,23 +2698,30 @@ def _release_v4_policy():
 
 def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sha256,
         _captured_native_context=None, _native_transport="direct-packet/v1", _retained_paired_cache_files=None,
-        _dual_view_join_id=None):
+        _dual_view_join_id=None, _bound_source_options=None):
     _release_v4_policy()
     _need(_native_transport == "direct-packet/v1", "physical V4 direct transport required")
     return _validate_uscode_release_byte_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _captured_native_context=_captured_native_context, _native_transport=_native_transport,
-        _retained_paired_cache_files=_retained_paired_cache_files, _dual_view_join_id=_dual_view_join_id)
+        _retained_paired_cache_files=_retained_paired_cache_files, _dual_view_join_id=_dual_view_join_id,
+        _bound_source_options=_bound_source_options)
 
 
-def _physical_v4_current_review_selection(current_review):
+def _physical_v4_current_review_selection(current_review, *, source_bound=False):
     from . import corpus_contracts as contracts, legal_graph_review as review
 
     required = {"registry_sha256", "policy_sha256", "at_time_utc", "observed_artifact_sha256s", "observed_pins"}
-    _need(type(current_review) is dict and set(current_review) - {"current_trust"} == required,
+    optional = {"current_trust"}
+    if source_bound:
+        optional.add("current_source_binding_trust")
+    _need(type(current_review) is dict and set(current_review) - optional == required,
           "closed current review observation required")
     _need("current_trust" not in current_review or type(current_review["current_trust"]) is dict,
           "current endpoint trust must be a mapping")
+    _need("current_source_binding_trust" not in current_review
+          or type(current_review["current_source_binding_trust"]) is dict,
+          "current source binding trust must be a mapping")
     selection = contracts.clone_json(current_review)
     for field in ("registry_sha256", "policy_sha256"):
         contracts.require_sha256(selection[field], "current review " + field)
@@ -3034,26 +3218,103 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     return report
 
 
+def _source_bound_nested_observation(request, compiled, fixture_only):
+    """Join a regenerated request to exactly one declaration in the live check."""
+    from . import corpus_contracts as contracts
+
+    payload = request.to_dict()["payload"]
+    context = payload["kernel_context"]
+    theorem = request.declaration_id
+    _need(payload["fixture_only"] is fixture_only
+          and payload["retained_capture_provenance"]["toolchain"] == compiled["toolchain"]
+          and context["realization_sha256"] == compiled["realization_sha256"]
+          and context["reviewed_graph_sha256"] == compiled["graph_sha256"]
+          and context["reviewed_admission_sha256"] == compiled["admission_sha256"]
+          and context["bound_component_inputs_sha256"] == compiled["bound_component_inputs_sha256"],
+          "nested request differs from the checked source component")
+    _need(compiled["definition_application_obligations"].count(theorem) == 1
+          and [row["axiom_dependencies"] for row in compiled["obligations"]
+               if row["declaration"] == theorem] == [[]],
+          "one checked nested declaration with no axiom dependencies required")
+    return contracts.seal_record({
+        "schema": "legal-corpus-source-bound-nested-fol-request-observation/v1",
+        "checked_whole_project_cid": compiled["record_cid"],
+        "current_review_observation_cid": compiled["current_review_observation_cid"],
+        "request_digest": request.digest, "claim_digest": request.claim_digest,
+        "obligation_digest": request.obligation_digest, "declaration": theorem,
+        "kernel_projection_sha256": payload["kernel_projection_sha256"],
+        "kernel_statement_sha256": payload["kernel_statement_sha256"],
+        "kernel_context_sha256": payload["kernel_context_sha256"],
+        "norm_unit_id": payload["norm_unit_id"],
+        "source_definition_unit_ids": payload["source_definition_unit_ids"],
+        "source_refs": payload["source_refs"], "fixture_only": fixture_only,
+        "premises_remain_quantified": True, "type_capture_execution_authenticated": False,
+        "request_dispatched": False, "proof_receipt_issued": False, "proof_authority": False,
+        "training_mask": 0, "evaluation_gold_mask": 0,
+    })
+
+
+def _assess_release_source_bound_current_review(args, kwargs, admission, selection, *,
+        bound_component_inputs, expected_bound_component_inputs_sha256, expected_bound_component_identity):
+    from inspect import signature
+
+    from . import corpus_source_bindings as sources
+    from . import legal_graph_review as review, legal_reviewed_norm_admission_v3 as admissions
+
+    assessed = _assess_release_current_review(args, kwargs, admission, selection)
+    # The original Native replay independently validates the source at the
+    # original admission time. A new observation time must also satisfy the
+    # separately signed source-binding reviews.
+    current_source_trust = selection.get("current_source_binding_trust")
+    if assessed["at_time_utc"] != kwargs["at_time_utc"] or current_source_trust is not None:
+        current = signature(admissions.assess_reviewed_norm_admission_v3).bind(*args, **kwargs)
+        current.arguments["at_time_utc"] = assessed["at_time_utc"]
+        identity, digest = sources.validate_bound_norm_component_for_admission_v1(
+            bound_component_inputs, dict(current.arguments), admission_version="v3",
+            current_source_binding_trust=current_source_trust)
+        _need(digest == expected_bound_component_inputs_sha256 and identity == expected_bound_component_identity,
+              "current source binding differs from the independently pinned component")
+        if current_source_trust is not None:
+            assessed["current_source_binding_trust"] = {
+                "input_sha256": review.digest(current_source_trust),
+                "registry_sha256": current_source_trust["expected_registry_sha256"],
+                "policy_sha256": current_source_trust["expected_policy_sha256"],
+                "evaluation_time_utc": assessed["at_time_utc"],
+                "registry_freshness_authenticated": False,
+            }
+    return assessed
+
+
 def observe_reviewed_source_bound_native_component_v1(
         handle, packet_files, realization, preservation, graph, admission, *args,
         current_review, expected_compiled_artifact_sha256s, expected_receipt_sha256,
         expected_packet_sha256, expected_binary_sha256, expected_realization_sha256,
         expected_preservation_sha256, expected_graph_sha256, expected_admission_sha256,
         toolchain, bound_component_inputs, expected_bound_component_inputs_sha256,
-        instance_identity_profile=None, definition_application_profile=None, **kwargs):
+        instance_identity_profile=None, definition_application_profile=None,
+        nested_fol_target=None, expected_nested_request_sha256=None,
+        physical_request_raw=None, expected_physical_request_sha256=None, **kwargs):
     """Join a complete source-bound component to its original conditional Lean check.
 
     Current review observations, source-history and output pins are supplied
-    independently. The original Native owner verifies the issued same-process
+    independently. A current_source_binding_trust selection in current_review
+    may veto the original source-binding reviews under a newer pinned registry
+    and policy. The caller still supplies registry freshness and the clock.
+    The combined physical route also requires the original
+    request bytes and their independent pin. The Native owner verifies the issued same-process
     handle and replays the source, review, graph and project. The result reports
     checked conditional declarations and declared views without granting
     statutory, proof, training, corpus or release authority.
+
+    Optionally supply the nested planner's keyword inputs and an independent
+    request digest. Only the whole project has live execution custody here.
+    The separately retained type is a proposed target for a future proof.
     """
-    from . import corpus_contracts as contracts, corpus_qualification as qualification
+    from . import corpus_contracts as contracts, corpus_qualification as qualification, corpus_source_bindings as sources
     from . import legal_corpus_definition_use_native_v2 as native
 
     _joined_release_guard()
-    selection = _physical_v4_current_review_selection(current_review)
+    selection = _physical_v4_current_review_selection(current_review, source_bound=True)
     _need(type(expected_compiled_artifact_sha256s) is dict
           and 0 < len(expected_compiled_artifact_sha256s) <= native.MAX_REVIEWED_PRESERVATION_MODULES,
           "whole-project requires bounded independent compiled artifact pins")
@@ -3065,44 +3326,99 @@ def observe_reviewed_source_bound_native_component_v1(
         contracts.require_sha256(digest, "independent compiled artifact")
     profiles = dict(instance_identity_profile=instance_identity_profile,
                     definition_application_profile=definition_application_profile)
-    native._live_entry_guard(6)
-    entry = native._live_handle_entry(handle, reviewed_version=6, **profiles)
+    _need((physical_request_raw is None) == (expected_physical_request_sha256 is None),
+          "physical request bytes and independent pin must be paired")
+    physical = physical_request_raw is not None
+    reviewed_version = 7 if physical else 6
+    physical_options = (dict(physical_request_raw=physical_request_raw,
+        expected_physical_request_sha256=expected_physical_request_sha256) if physical else {})
+    native._live_entry_guard(reviewed_version)
+    entry = native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles)
     _need(instance_identity_profile == "reviewed-source-use/v1"
-          and definition_application_profile == "whole-norm-definition-expansion/v1",
+          and definition_application_profile in (
+              "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1"),
           "source-bound component requires the joint source-use whole-norm profile")
     binary_pins = contracts.clone_json(expected_binary_sha256)
-    contents, inventory = native._reviewed_retained_packet(packet_files)
+    packet_reader = native._reviewed_physical_retained_packet_v2 if physical else native._reviewed_retained_packet
+    contents, inventory = packet_reader(packet_files)
     offered_artifacts = {row["path"]: row["sha256"] for row in inventory if row["path"].startswith("compiled/")}
     _need(artifact_pins == offered_artifacts, "whole-project compiled artifacts differ from the independent pins")
     packet = tuple(contents.items())
 
-    def original_inputs():
-        return native._live_original_inputs(realization, graph, admission, args, kwargs,
+    def original_inputs(selected_admission):
+        return native._live_original_inputs(realization, graph, selected_admission, args, kwargs,
             realization_preservation=preservation, expected_upstream_preservation_sha256=expected_preservation_sha256,
             definition_application_profile=definition_application_profile, bound_component_inputs=bound_component_inputs,
-            expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
+            expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, **physical_options)
+
+    _need((nested_fol_target is None) == (expected_nested_request_sha256 is None),
+          "nested FOL target and independent request digest required together")
+    if nested_fol_target is not None:
+        from . import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+        contracts.require_sha256(expected_nested_request_sha256, "selected nested kernel request")
+        _need(definition_application_profile == "nested-whole-norm-definition-expansion/v1",
+              "nested request requires the nested application profile")
+
+    def nested_request():
+        _need(type(nested_fol_target) is dict and all(type(k) is str for k in nested_fol_target)
+              and set(nested_fol_target) == {
+                  "projection", "stdout_raw", "stderr_raw", "bounds", "expected_projection_sha256",
+                  "expected_realization_sha256", "expected_stdout_sha256", "expected_stderr_sha256",
+                  "theorem", "expected_unit_id", "expected_definition_unit_ids"},
+              "exact nested FOL planner inputs required")
+        planned = planner.prepare_source_bound_nested_fol_kernel_request_v2(realization, **nested_fol_target)
+        _need(planned.digest == expected_nested_request_sha256,
+              "nested kernel request differs from independent selection")
+        return planned
 
     def callbacks():
-        return (native.load_verified_reviewed_source_bound_definition_realization_native_v2,
-                _assess_release_current_review, _reviewed_native_whole_project_coverage)
+        loader = (native.load_verified_reviewed_physical_definition_realization_native_v2 if physical
+                  else native.load_verified_reviewed_source_bound_definition_realization_native_v2)
+        reader = native._reviewed_physical_retained_packet_v2 if physical else native._reviewed_retained_packet
+        base = (loader, _assess_release_source_bound_current_review, _reviewed_native_whole_project_coverage,
+                _assess_release_current_review, sources.validate_bound_norm_component_for_admission_v1, reader)
+        if nested_fol_target is None:
+            return base
+        return (*base, planner.prepare_source_bound_nested_fol_kernel_request_v2,
+                _source_bound_nested_observation)
 
-    pinned_inputs = original_inputs()
+    # Bind the fixture label to the very admission checked by current review.
+    # Native replay and both subsequent comparisons still inspect the caller's inputs.
+    _need(type(admission) is dict, "ordinary source-bound admission required")
+    reviewed_admission = admission.copy()
+    pinned_inputs = original_inputs(reviewed_admission)
     delegates = callbacks()
     states = _release_callback_states_v3(delegates)
     input_pins = dict(expected_realization_sha256=expected_realization_sha256,
         expected_preservation_sha256=expected_preservation_sha256,
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
-    assessed = delegates[1](args, kwargs, admission, selection)
+    if nested_fol_target is not None:
+        nested_request()
+        _release_callback_fence_v3(callbacks(), states)
+        _need(original_inputs(admission) == pinned_inputs, "source-bound component changed during nested planning")
+    # Authenticate the source and admission review owners before the selected
+    # time assessment. Replaying the original time later cannot cover this check.
+    native._live_entry_guard(reviewed_version)
+    owners = native._owners()
+    native._live_integrity_checker(owners, reviewed_version=reviewed_version)
+    assessed = delegates[1](args, kwargs, reviewed_admission, selection,
+        bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        expected_bound_component_identity=graph["admission_record"]["bound_component_identity"])
+    native._live_entry_guard(reviewed_version)
+    native._live_integrity_checker(owners, reviewed_version=reviewed_version)
     _release_callback_fence_v3(callbacks(), states)
-    _need(original_inputs() == pinned_inputs, "source-bound component changed during current review")
+    _need(original_inputs(admission) == pinned_inputs, "source-bound component changed during current review")
 
     opened = delegates[0](handle, packet, realization, preservation, graph, admission, *args,
         expected_receipt_sha256=expected_receipt_sha256, expected_packet_sha256=expected_packet_sha256,
         expected_binary_sha256=binary_pins, toolchain=toolchain, bound_component_inputs=bound_component_inputs,
-        **input_pins, **profiles, **kwargs)
+        **input_pins, **profiles, **physical_options, **kwargs)
     _release_callback_fence_v3(callbacks(), states)
-    _need(opened["schema"] == native.REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_NATIVE_LIVE_SUCCESS_SCHEMA
+    live_schema = ("legal-reviewed-source-bound-physical-definition-realization-live-success/v3" if physical
+                   else native.REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_NATIVE_LIVE_SUCCESS_SCHEMA)
+    _need(opened["schema"] == live_schema
           and opened["live_native_success_authenticated"] is opened["native_execution_authenticated"] is True
           and opened["retained_observations_consistent"] is opened["current_complete_semantics_replayed"] is True,
           "source-bound component requires the original complete conditional Native result")
@@ -3132,13 +3448,22 @@ def observe_reviewed_source_bound_native_component_v1(
     _need(coverage["toolchain"] == toolchain and receipt["binary_sha256"] == binary_pins,
           "whole-project compiler differs from the independent pins")
     commitments = {key.removeprefix("expected_"): value for key, value in input_pins.items()}
+    if physical:
+        _need(opened["physical_context"]["physical_request_sha256"] == expected_physical_request_sha256
+              and opened["physical_context"]["bound_component_inputs_sha256"] == expected_bound_component_inputs_sha256
+              and opened["physical_context"]["bound_component_identity"] == opened["bound_component_identity"],
+              "physical observation differs from the exact original request and source binding")
+        commitments.update(physical_request_sha256=expected_physical_request_sha256,
+                           physical_context_sha256=opened["physical_context_sha256"])
     review = contracts.seal_record({
-        "schema": "legal-corpus-source-bound-current-review-observation/v1",
+        "schema": ("legal-corpus-source-bound-physical-current-review-observation/v1" if physical
+                   else "legal-corpus-source-bound-current-review-observation/v1"),
         **commitments, **assessed,
         "bound_component_identity": opened["bound_component_identity"],
     })
     compiled = contracts.seal_record({
-        "schema": "legal-corpus-source-bound-checked-whole-project-observation/v1",
+        "schema": ("legal-corpus-source-bound-physical-checked-whole-project-observation/v1" if physical
+                   else "legal-corpus-source-bound-checked-whole-project-observation/v1"),
         **commitments, **coverage,
         "bound_component_identity": opened["bound_component_identity"],
         "ordered_unit_ids": [row["unit_id"] for row in opened["units"]],
@@ -3150,7 +3475,7 @@ def observe_reviewed_source_bound_native_component_v1(
         "compiler_binary_sha256": binary_pins,
         "native_execution_authenticated": True,
         "checked_under_explicit_hypotheses": True,
-        "formal_assumptions": admission["formal_assumptions"],
+        "formal_assumptions": receipt["formal_assumptions"],
         "source_definition_premise_required": True,
         "proof_receipt_issued": False,
         "proof_authority": False,
@@ -3167,22 +3492,30 @@ def observe_reviewed_source_bound_native_component_v1(
         "native_translation": ("passed", work),
         "lean_compilation": ("passed", work),
     }
-    scope = {"artifact_cid": graph["record_cid"], "profile": "reviewed-source-bound-conditional-component/v1"}
+    scope = {"artifact_cid": graph["record_cid"], "profile": (
+        "reviewed-source-bound-physical-conditional-component/v1" if physical
+        else "reviewed-source-bound-conditional-component/v1")}
     declaration = qualification.prepare_qualification(**scope, theorem_requested=True,
         dimensions={name: {"status": status, "evidence_cids": [evidence]}
                     for name, (status, evidence) in dimensions.items()})
     eligible = qualification.derive_eligibility(declaration, **scope)
+    extra = {}
+    if nested_fol_target is not None:
+        extra["nested_fol_request_observation"] = delegates[-1](
+            nested_request(), compiled, reviewed_admission["fixture_only"])
     _release_callback_fence_v3(callbacks(), states)
-    _need(original_inputs() == pinned_inputs and native._live_handle_entry(handle, reviewed_version=6, **profiles) is entry,
+    _need(original_inputs(admission) == pinned_inputs
+          and native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles) is entry,
           "source-bound component or original handle changed during release observation")
     _joined_release_guard()
     return {
+        **extra,
         "current_review_observation": review,
         "checked_whole_project_observation": compiled,
         "declared_qualification": declaration,
         "declared_eligibility": eligible,
         "native_opening": opened,
-        "fixture_only": admission["fixture_only"],
+        "fixture_only": reviewed_admission["fixture_only"],
         "release_ready": False,
         "admitted": False,
         "Lean_admitted": False,
@@ -3245,27 +3578,60 @@ def qualify_retained_physical_type_capture_v4(
 
 
 def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
-        expected_request_sha256: str) -> dict:
+        expected_request_sha256: str, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None) -> dict:
     """Replay the physical evidence dependency before a future compiler profile.
 
     This report is a provenance contract, not a capability or a realization
     preparation. A consumer must replay the original request and bind its own
     complete inputs; accepting a serialized report alone is insufficient.
     Existing realization V1 still refuses all declared cross references.
+
+    A source-bound graph requires its complete signed history and independent
+    pin as separate inputs. They use the existing norm snapshot bounds rather
+    than the physical wire's artifact quota.
     """
     from . import corpus_contracts as contracts
     from . import legal_corpus_definition_use_lake_v2 as wire
-    callbacks = (validate_uscode_release_closure_v4, _reviewed_json_artifact_v3,
-        wire.decode_parent_replay_value_v1, wire.encode_parent_replay_value_v1,
-        contracts.seal_record, contracts.load_json_bytes, _canonical)
-    states = _release_callback_states_v3(callbacks)
+    source_options = None
+    if bound_component_inputs is not None or expected_bound_component_inputs_sha256 is not None:
+        from . import corpus_norm_definition_adapter as graphs
+        from . import legal_corpus_shared_lake as shared
+        from . import legal_norm_interpretation_review_v1 as norm
+
+        _need(type(bound_component_inputs) is dict, "complete bound component inputs required")
+        contracts.require_sha256(expected_bound_component_inputs_sha256, "expected bound component inputs SHA256")
+        bound_snapshot, bound_pin = norm._snapshot(bound_component_inputs)
+        _need(bound_pin == expected_bound_component_inputs_sha256, "independent bound component inputs pin differs")
+        source_options = {"bound_component_inputs": bound_snapshot,
+            "expected_bound_component_inputs_sha256": bound_pin}
+
+    def callbacks():
+        current = (validate_uscode_release_closure_v4, _reviewed_json_artifact_v3,
+            wire.decode_parent_replay_value_v1, wire.encode_parent_replay_value_v1,
+            contracts.seal_record, contracts.load_json_bytes, _canonical)
+        if source_options is not None:
+            current += (_validate_uscode_release_physical_closure, norm._snapshot,
+                graphs.validate_reviewed_source_bound_norm_graph_v4,
+                shared.validate_reviewed_source_bound_norm_preservation_corpus_v4)
+        return current
+
+    states = _release_callback_states_v3(callbacks())
 
     def fence():
         _release_v4_policy()
-        _release_callback_fence_v3((validate_uscode_release_closure_v4,
-            _reviewed_json_artifact_v3, wire.decode_parent_replay_value_v1,
-            wire.encode_parent_replay_value_v1, contracts.seal_record,
-            contracts.load_json_bytes, _canonical), states)
+        _release_callback_fence_v3(callbacks(), states)
+        if source_options is not None:
+            _need(norm._snapshot(bound_component_inputs)[1] == bound_pin
+                  and norm._snapshot(bound_snapshot)[1] == bound_pin,
+                  "bound component inputs changed during physical realization context validation")
+
+    def replay_physical():
+        if source_options is None:
+            return validate_uscode_release_closure_v4(request_raw, expected_request_sha256=expected_request_sha256)
+        return _validate_uscode_release_physical_closure(request_raw,
+            expected_request_sha256=expected_request_sha256, reviewed_version=4,
+            _native_transport="direct-packet/v1", _bound_source_options=source_options)
 
     fence()
     request = wire.decode_parent_replay_value_v1(request_raw,
@@ -3275,8 +3641,7 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         "explicit physical V3 request without native authority required")
     # The existing owner checks the complete population, signed reviews,
     # dependency manifest and every physical source/cache/graph selector.
-    physical = validate_uscode_release_closure_v4(request_raw,
-        expected_request_sha256=expected_request_sha256)
+    physical = replay_physical()
     fence()
     opening_physical_raw = _canonical(physical)
     physical = contracts.load_json_bytes(opening_physical_raw,
@@ -3306,9 +3671,18 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
             and ref["version"] == physical["physical_crosswalk"]["profile"] for ref in references),
         "only the complete ordered physical evidence dependencies are supported")
     admission = _reviewed_json_artifact_v3(rows[component["admission"]]["payload"])
+    source_custody = {}
+    schema = "legal-reviewed-physical-realization-context/v2"
+    profile = "source-use-whole-norm-physical-crosswalk-evidence-only/v1"
+    if source_options is not None:
+        _need(physical.get("bound_component_inputs_sha256") == bound_pin,
+              "physical replay does not bind the independently pinned source history")
+        schema = "legal-reviewed-source-bound-physical-realization-context/v3"
+        profile = "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1"
+        source_custody = {"bound_component_identity": physical["bound_component_identity"],
+            "bound_component_inputs_sha256": bound_pin}
     context = contracts.seal_record(dict(
-        schema="legal-reviewed-physical-realization-context/v2",
-        profile="source-use-whole-norm-physical-crosswalk-evidence-only/v1",
+        schema=schema, profile=profile,
         physical_request_sha256=expected_request_sha256,
         declaration_sha256=admission["declaration_sha256"],
         admission_sha256=pins["admission"], graph_sha256=pins["graph"],
@@ -3325,10 +3699,9 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         native_execution_performed=False, original_success_authenticated=False,
         source_kernel_receipt_authenticated=False, proof_verified=False,
         release_ready=False, admitted=False, formalized=False,
-        training_mask=0, evaluation_gold_mask=0))
+        training_mask=0, evaluation_gold_mask=0, **source_custody))
     # Re-run the original physical owner at closure; a saved context is no authority.
-    closing = validate_uscode_release_closure_v4(request_raw,
-        expected_request_sha256=expected_request_sha256)
+    closing = replay_physical()
     fence()
     _need(_canonical(closing) == opening_physical_raw,
         "physical replay changed during realization context validation")
@@ -3511,8 +3884,10 @@ from . import meta_ontology as _joined_meta_owner_v1
 from . import legal_parent_parquet_pages as _retained_law_pages
 from . import legal_statutory_context as _review_html_views
 from . import legal_official_document_views as _physical_html_views
+from . import corpus_parent_alignment_adapter as _official_alignment_corpus
 
-_DUAL_VIEW_OWNER_MODULES = (_retained_law_pages, _review_html_views, _physical_html_views)
+_DUAL_VIEW_OWNER_MODULES = (_retained_law_pages, _review_html_views, _physical_html_views,
+    _official_alignment_corpus, _official_alignment_corpus.base, _official_alignment_corpus.source)
 
 
 def _dual_view_callbacks():
@@ -3524,7 +3899,9 @@ def _dual_view_callbacks():
         _retained_law_pages.preflight_parent_pages,
         _retained_law_pages.read_selected_parent_rows, _review_html_views.extract_document,
         _physical_html_views.prepare_official_document_view, _physical_html_views.document_view_report_sha256,
-        _physical_html_views.occurrence_region_intersections)
+        _physical_html_views.occurrence_region_intersections,
+        _official_alignment_corpus._comparison_source_version, _official_alignment_corpus._sha,
+        _official_alignment_corpus.base._plain, _official_alignment_corpus.source.build_source_version)
 
 
 _DUAL_VIEW_CALLBACK_STATES = _release_callback_states_v3(_dual_view_callbacks())
@@ -3560,5 +3937,6 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
         "_joined_entity_owner_v1", "_joined_sentence_owner_v1", "_joined_byte_owner_v1",
         "_joined_meta_owner_v1", "_JOIN_RELEASE_OWNER_MODULES_V1", "_DUAL_VIEW_OWNER_MODULES",
         "_DUAL_VIEW_CALLBACK_STATES", "_retained_law_pages", "_review_html_views", "_physical_html_views",
+        "_official_alignment_corpus",
         "_JOIN_RELEASE_BINDING_HELPER_V1", "_JOIN_RELEASE_REGISTRY_HELPER_V1",
         "_JOIN_RELEASE_REGISTRY_ANCHOR_V1", "_JOIN_RELEASE_EXTERNAL_BINDINGS_V1", '_RELEASE_ORIGINAL_PARENT_ENTRY_CODE_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_GUARD_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_NAMES_V3', '_RELEASE_ORIGINAL_PARENT_ENTRY_STATES_V3'))

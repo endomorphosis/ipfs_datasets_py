@@ -1505,7 +1505,11 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     union population and the existing independent context policy are replayed.
     When supplied, bound_component_inputs is replayed by the existing consumer
     at every gate. Only its validated receipt and commitments are recorded.
-    The producer never receives the replay inputs.
+    The producer never receives the replay inputs. A source-bound single V3
+    TRAIN component supplies its own bound_component_inputs and independent
+    expected_bound_component_inputs_sha256 inside reviewed_training_context.
+    These replay through the existing rich-context consumer before dispatch
+    and at callback exit.
     Stored artifacts are historical observations. Generic cache retrieval does
     not replay current admission: any later eligibility use requires another
     canonical reviewed-consumer validation against current review inputs.
@@ -1514,7 +1518,7 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_consumer_binding import (
         REVIEWED_HELDOUT_CONTEXT_PURPOSE, REVIEWED_HELDOUT_PURPOSE, REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE,
-        _reviewed_binding_dispatch, _reviewed_binding_version,
+        _reviewed_binding_dispatch, _reviewed_binding_version, _validate_reviewed_source_span_consumer_binding,
     )
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
         COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, evaluate_complete_norm_payloads,
@@ -1602,13 +1606,18 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
                 and re.fullmatch(r"[0-9a-f]{64}", declaration["sha256"]) is not None,
                 "explicit checkpoint identity and SHA256 declaration required")
     require(text(compiler_commit), "explicit compiler identity declaration required")
-    validate_binding, consume_binding = _reviewed_binding_dispatch(binding)
+    _, consume_binding = _reviewed_binding_dispatch(binding)
     admission_version = _reviewed_binding_version(binding)
     binding_inputs = dict(split_manifest=split_manifest, admission_inputs=admission_inputs,
                          exposure_records=exposure_records)
     if bound_component_inputs is not None:
         binding_inputs["bound_component_inputs"] = bound_component_inputs
-    before = validate_binding(binding, rows, **binding_inputs)
+
+    def replay_query_binding():
+        return _validate_reviewed_source_span_consumer_binding(
+            binding, rows, _admission_version=admission_version, **binding_inputs)
+
+    before, latest_review_time = replay_query_binding()
     require(before["operation"] == operation and before["status"] == "ready",
             "ready reviewed binding for the explicit operation required; no relabelling")
     heldout = None
@@ -1699,8 +1708,12 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
                 "training_admission_inputs_sha256": payload["training_admission_inputs_sha256"],
                 "context_payload_sha256": structured.reviewed_context_inputs_sha256(payload),
                 "retrieved_example_ids": sorted({record["id"] for records in retrieval.values() for record in records})}
-        closed(inputs, ("binding", "training_rows", "split_manifest", "admission_inputs",
-                       "exposure_records", "query_rows", "retrieval_rows"), "reviewed TRAIN context inputs")
+        fields = {"binding", "training_rows", "split_manifest", "admission_inputs",
+                  "exposure_records", "query_rows", "retrieval_rows"}
+        source_replay = {"bound_component_inputs", "expected_bound_component_inputs_sha256"}
+        if admission_version == "v3" and type(inputs) is dict and source_replay.intersection(inputs):
+            fields.update(source_replay)
+        closed(inputs, fields, "reviewed TRAIN context inputs")
         require(snapshot(inputs["query_rows"]) == [{"id": row["id"], "source_text": row["source_text"]}
                 for row in row_copy] and snapshot(inputs["split_manifest"]) == manifest_copy,
                 "reviewed TRAIN context must bind the exact heldout source and common manifest")
@@ -1751,7 +1764,10 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         output_holder["outputs"] = snapshot(output_holder["outputs"])
 
     def recheck_exit_evidence():
-        after = validate_binding(binding, rows, **binding_inputs)
+        nonlocal latest_review_time
+        after, reviewed_at = replay_query_binding()
+        require(reviewed_at >= latest_review_time, "review evaluation time rollback during producer evaluation")
+        latest_review_time = reviewed_at
         if bound_component_inputs is not None:
             require(after["bound_component_inputs_sha256"] == before["bound_component_inputs_sha256"],
                     "bound component replay inputs changed during callback")

@@ -2364,8 +2364,11 @@ def test_reviewed_mixed_retention_full_v1_label_swap_keeps_v3_receipts_out_of_v2
 def _fixture_reprofile_unicode_split(splits, manifest, rows):
     import unicodedata
 
+    # Enroll with exact fingerprint grouping so the held-out evaluator's
+    # stricter overlap check still has an independently testable boundary.
     metadata = {"campaign_split_profile": splits.UNICODE_CAMPAIGN_SPLIT_PROFILE,
-                "unicode_data_version": unicodedata.unidata_version}
+                "unicode_data_version": unicodedata.unidata_version,
+                "near_duplicate_jaccard_threshold": 1.0}
     by_id = {row["id"]: row["source_text"] for row in rows}
     for example in manifest["examples"]:
         content_hash, fingerprint = splits.legal_ir_split_source_fingerprint(
@@ -2497,7 +2500,8 @@ def _rich_v3_heldout_case(*, shared_provision=False, version="v3", shared_source
             provenance_ref="fixture:independent-mixed-rich-"+partition) for r in rows]
         components[partition] = case
     manifest = ch.splits.LegalIRSplitManifest(examples=tuple(ch.splits.LegalIRSplitExample.from_sample(
-        dict(sample_id=r["id"],text=r["source_text"],statute_family="fictional-"+part,lineage_group_id="component-"+part))
+        dict(sample_id=r["id"],text=r["source_text"],statute_family="fictional-"+part,lineage_group_id="component-"+part,
+             jurisdiction=r["canonical_ir"]["governing_context"]["jurisdiction"]))
         for part,rows in populations.items() for r in rows),
         assignments={r["id"]:part for part,rows in populations.items() for r in rows},
         config_digest=ch.source_digest("fictional reviewed mixed rich heldout split")).to_dict()
@@ -5310,6 +5314,7 @@ def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_sco
     ("malformed-prefix", True), ("two-documents", True), ("markdown", True),
     ("quoted-example", True), ("nested-string-key", True), ("quoted-title", False),
     ("unmatched-before-object", True), ("unmatched-before-quote", True),
+    ("unmatched-before-unrelated-scalar", False),
     ("repeated-annotations", False), ("repeated-citations", False),
     ("ordinary-citation", False), ("adjacent-annotations", False),
 ])
@@ -5328,6 +5333,7 @@ def test_reviewed_heldout_screens_embedded_JSON_examples(reviewed_rich_JSON_scre
         "quoted-title": 'An agency "may" file a notice in {district}.',
         "unmatched-before-object": 'Clerk wrote "unfinished ' + target + ' ends.',
         "unmatched-before-quote": 'Clerk wrote "unfinished ' + json.dumps(target) + ' ends.',
+        "unmatched-before-unrelated-scalar": 'Clerk wrote "unfinished ' + json.dumps("fixture: independent note") + ' ends.',
         "repeated-annotations": "[the agency] [fn. 1] [note] " * 1900,
         "repeated-citations": "[42 U.S.C. § 1234] " * 3000,
         "ordinary-citation": "See [1], [2] and section 301(c) [as amended].",
@@ -5339,6 +5345,27 @@ def test_reviewed_heldout_screens_embedded_JSON_examples(reviewed_rich_JSON_scre
             structured._screen_reviewed_heldout_context(context,
                 heldout_evaluation=heldout, reference_rows=references)
     else:
+        structured._screen_reviewed_heldout_context(context,
+            heldout_evaluation=heldout, reference_rows=references)
+    assert context == {"source_text": text}
+
+
+@pytest.mark.parametrize("literal", ["identity", "digest", "prefixed-digest"])
+def test_reviewed_heldout_screens_json_scalars_after_unmatched_prose_quote(
+        reviewed_rich_JSON_screen_inputs, literal):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, references = reviewed_rich_JSON_screen_inputs
+    digest = _producer_digest(references[-1]["canonical_ir"]["typed_expression"])
+    value = {
+        "identity": heldout["dependency_group"]["component_id"],
+        "digest": digest,
+        "prefixed-digest": "SHA256:" + digest.upper(),
+    }[literal]
+    text = 'Clerk wrote "unfinished ' + json.dumps(value) + ' ends.'
+    context = {"source_text": text}
+    with pytest.raises(ValueError, match="heldout reference identity"):
         structured._screen_reviewed_heldout_context(context,
             heldout_evaluation=heldout, reference_rows=references)
     assert context == {"source_text": text}
@@ -5364,3 +5391,203 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
     structured._screen_reviewed_heldout_context({"source_text": json.dumps(notes)},
         heldout_evaluation=heldout, reference_rows=references)
     assert seen == list(range(32))
+
+
+@pytest.fixture(scope="module")
+def source_bound_v3_heldout_contexts(tmp_path_factory):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    ch, heldout, _, _, _ = _rich_v3_heldout_case()
+    queries = heldout["rows"]
+    original, corrected = ch.nested_governing_correction.__wrapped__(tmp_path_factory)
+    _, _, _, initial_rows, _ = ch.reviewed_public_mixed_consumer_case(current=original["case"])
+    manifest = ch.splits.LegalIRSplitManifest(
+        examples=tuple(ch.splits.LegalIRSplitExample.from_sample({
+            "sample_id": row["id"], "text": row["source_text"], "statute_family": partition,
+            "lineage_group_id": partition,
+        }) for partition, rows in (("train", initial_rows), ("holdout", queries)) for row in rows),
+        assignments={row["id"]: partition for partition, rows in (
+            ("train", initial_rows), ("holdout", queries)) for row in rows},
+        config_digest=ch.source_digest("fictional source-bound V3 heldout partition"),
+    ).to_dict()
+    manifest_sha = ch.digest(manifest)
+    query_binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(
+        queries, expected_rows_sha256=ch.digest(queries), split_manifest=manifest,
+        expected_split_manifest_sha256=manifest_sha, admission_inputs=heldout["admission_inputs"],
+        expected_admission_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(heldout["admission_inputs"]),
+        exposure_records=heldout["exposure_records"], expected_exposure_sha256=ch.digest(heldout["exposure_records"]),
+        operation="heldout_evaluation", allow_fictional_fixture=True, allow_heldout_evaluation=True,
+        heldout_evaluation_purpose=heldout["binding"].receipt()["heldout_evaluation"]["purpose"],
+    )
+    query_rows = [{"id": row["id"], "source_text": row["source_text"]} for row in queries]
+
+    cases = {}
+    for name, fixture in (("original", original), ("corrected", corrected)):
+        _, _, _, rows, training = ch.reviewed_public_mixed_consumer_case(current=fixture["case"])
+        dependent, parent, duty, permission = fixture["case"]["declaration"]["units"]
+        by_unit = {row["unit_id"]: row for row in rows}
+        handoff = ch._component_inputs(fixture)
+        binding = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(
+            rows, **{**training, "split_manifest": manifest, "expected_split_manifest_sha256": manifest_sha},
+            bound_component_inputs=handoff,
+        )
+        train_sha = ch.digest(rows)
+        selections = [duty, permission, duty]
+        retrieval_rows = [{
+            "id": query["id"], "source_sha256": ch.source_digest(query["source_text"]),
+            "index_sha256": train_sha, "retrieved_ids": [by_unit[chosen["unit_id"]]["id"]],
+        } for query, chosen in zip(query_rows, selections, strict=True)]
+        inputs = dict(binding=binding, training_rows=rows, split_manifest=manifest,
+            admission_inputs=training["admission_inputs"], exposure_records=training["exposure_records"],
+            query_rows=query_rows, retrieval_rows=retrieval_rows, bound_component_inputs=handoff,
+            expected_bound_component_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(handoff))
+        payload = structured._consume_reviewed_contexts(
+            **inputs, expected_query_rows_sha256=ch.digest(query_rows),
+            expected_retrieval_rows_sha256=ch.digest(retrieval_rows), consumer=lambda value: value,
+            heldout_evaluation=query_binding.receipt()["heldout_evaluation"], _admission_version="v3",
+        )
+        offered = {row["id"]: [{"id": example["id"], "content": example} for example in row["examples"]]
+                   for row in payload["rows"]}
+        expected = {query["id"]: [by_unit[unit["unit_id"]] for unit in closure]
+                    for query, closure in zip(query_rows, (
+                        (duty, dependent, parent), (permission, parent), (duty, dependent, parent)), strict=True)}
+        cases[name] = (
+            {**heldout, "binding": query_binding, "split_manifest": manifest,
+             "reviewed_training_context": inputs, "retrieved_examples": offered},
+            expected, ch.digest(payload), parent["ir_artifact_id"],
+        )
+    return cases
+
+
+@pytest.mark.parametrize("revision", ("original", "corrected"))
+def test_source_bound_v3_heldout_producer_replays_selected_governing_definition(source_bound_v3_heldout_contexts, revision):
+    options, expected, context_sha, _ = source_bound_v3_heldout_contexts[revision]
+    original = source_bound_v3_heldout_contexts["original"][1]
+    corrected = source_bound_v3_heldout_contexts["corrected"][1]
+    for query_id, original_rows in original.items():
+        assert original_rows[:-1] == corrected[query_id][:-1]
+        old_parent = original_rows[-1]
+        new_parent = corrected[query_id][-1]
+        assert old_parent["source_text"] == new_parent["source_text"]
+        assert old_parent["canonical_ir"]["typed_expression"] != new_parent["canonical_ir"]["typed_expression"]
+
+    calls, policy_receipts = [], []
+
+    def producer(arguments):
+        calls.append(arguments)
+        for query in arguments:
+            assert set(query) == {"id", "source_text", "context"}
+            assert query["context"]["permitted"] == []
+            examples = query["context"]["retrieved"]
+            training_rows = expected[query["id"]]
+            assert [example["id"] for example in examples] == [row["id"] for row in training_rows]
+            for example, row in zip(examples, training_rows, strict=True):
+                assert example["content"]["source_text"] == row["source_text"]
+                assert example["content"]["canonical_ir"] == row["canonical_ir"]
+                assert example["content"]["source_link"] == row["canonical_ir"]["source_binding"]
+        return [dict(id=query["id"], outcome="abstained", candidate=None) for query in arguments]
+
+    artifact = _producer_evaluate({**options, "context_policy_guard": policy_receipts.append}, producer)
+    payload = _producer_payload(artifact)
+    assert len(calls) == payload["producer_callback_count"] == 1
+    assert payload["producer_exception_type"] is None
+    assert [row["outcome"] for row in payload["producer_outputs"]] == ["abstained"] * len(expected)
+    assert len(policy_receipts) == 2
+    assert [receipt["context_payload_sha256"] for receipt in policy_receipts] == [context_sha, context_sha]
+    assert payload["corpus_admitted"] is payload["heldout_generalization_established"] is False
+
+
+@pytest.mark.parametrize("damage", ("missing_pin", "missing_replay", "missing_both", "stale_binding", "changed_observation"))
+def test_source_bound_v3_heldout_producer_refuses_incomplete_or_changed_train_replay(
+        source_bound_v3_heldout_contexts, damage):
+    original, corrected = (source_bound_v3_heldout_contexts[name][0] for name in ("original", "corrected"))
+    replay = dict(original["reviewed_training_context"])
+    new_replay = corrected["reviewed_training_context"]
+    policy_calls, producer_calls = [], []
+    if damage == "missing_pin":
+        replay.pop("expected_bound_component_inputs_sha256")
+        message = "closed reviewed TRAIN context inputs"
+    elif damage == "missing_replay":
+        replay.pop("bound_component_inputs")
+        message = "closed reviewed TRAIN context inputs"
+    elif damage == "missing_both":
+        replay.pop("bound_component_inputs")
+        replay.pop("expected_bound_component_inputs_sha256")
+        message = "current bound component replay and its independent SHA256 are required"
+    elif damage == "stale_binding":
+        for key in ("bound_component_inputs", "expected_bound_component_inputs_sha256"):
+            replay[key] = new_replay[key]
+        message = "independent bound component commitment differs from TRAIN binding"
+    else:
+        old_observations = replay["admission_inputs"]["observed_artifact_sha256s"]
+        new_observations = new_replay["admission_inputs"]["observed_artifact_sha256s"]
+        parent_pin = source_bound_v3_heldout_contexts["original"][3]
+        assert old_observations[parent_pin] != new_observations[parent_pin]
+        replay["admission_inputs"] = {
+            **replay["admission_inputs"],
+            "observed_artifact_sha256s": {**old_observations, parent_pin: new_observations[parent_pin]},
+        }
+        message = "reviewed source-span consumer batch is blocked"
+    options = {**original, "reviewed_training_context": replay, "context_policy_guard": policy_calls.append}
+    with pytest.raises(ValueError, match=message) as refused:
+        _producer_evaluate(options, producer_calls.append)
+    if damage == "changed_observation":
+        assert {"reason": "semantic_admission_not_eligible", "details": ["required_dependency_closure_not_current"]
+                } in refused.value.receipt["blockers"]
+    assert policy_calls == producer_calls == []
+
+
+def test_source_bound_v3_heldout_producer_withholds_output_after_train_replay_changes(
+        source_bound_v3_heldout_contexts):
+    original, corrected = (source_bound_v3_heldout_contexts[name][0] for name in ("original", "corrected"))
+    replay = dict(original["reviewed_training_context"])
+    new_replay = corrected["reviewed_training_context"]
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        for key in ("bound_component_inputs", "expected_bound_component_inputs_sha256"):
+            replay[key] = new_replay[key]
+        return [dict(id=query["id"], outcome="abstained", candidate=None) for query in arguments]
+
+    with pytest.raises(ValueError, match="independent bound component commitment differs from TRAIN binding"):
+        _producer_evaluate({**original, "reviewed_training_context": replay}, producer)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("closing_offset", [0, 1, 2], ids=["rollback", "equal", "later"])
+def test_final_rich_policy_cannot_roll_back_current_query_review(rich_policy_exit_case, closing_offset):
+    from datetime import datetime, timedelta
+
+    options = rich_policy_exit_case
+    query = options["admission_inputs"]
+    prepared_time = datetime.fromisoformat(query["at_time_utc"].replace("Z", "+00:00"))
+
+    def instant(offset):
+        return (prepared_time + timedelta(seconds=offset)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    entry_time = instant(1)
+    closing_time = instant(closing_offset)
+    query["at_time_utc"] = entry_time
+    policy_calls, producer_calls = [], []
+
+    def policy(_receipt):
+        policy_calls.append(query["at_time_utc"])
+        if len(policy_calls) == 2:
+            query["at_time_utc"] = closing_time
+        return None
+
+    def producer(arguments):
+        producer_calls.append(query["at_time_utc"])
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    options["context_policy_guard"] = policy
+    if closing_offset == 0:
+        with pytest.raises(ValueError, match="review evaluation time rollback"):
+            _producer_evaluate(options, producer)
+    else:
+        result = _producer_evaluate(options, producer)
+        assert _producer_payload(result)["comparison"]["outcome_counts"]["abstained"] == len(options["rows"])
+    assert policy_calls == [entry_time, entry_time]
+    assert producer_calls == [entry_time]
+    assert query["at_time_utc"] == closing_time

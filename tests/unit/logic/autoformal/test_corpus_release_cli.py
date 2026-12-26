@@ -574,9 +574,51 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonope
         selector=selector, shifted=shifted)
 
 
+def _source_history_physical_document(case):
+    """Project the original normalized document and its exact signed-unit occurrences."""
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_official_document_views as views,
+    )
+
+    arguments = case["arguments"]
+    preparation = arguments["norm_preparation_inputs"]
+    units = preparation["declaration"]["units"]
+    assert len({unit["source_version"]["record_cid"] for unit in units}) == 1
+    source = preparation["source_inputs"][units[0]["unit_id"]]
+    raw, text = source["raw_bytes"], source["extracted_text"]
+    assert all(inputs == source for inputs in preparation["source_inputs"].values())
+    current = bindings._current_inputs(arguments["binding_replay_inputs"]["history_replay_inputs"])
+    documents = current["adjudication_replay_inputs"]["alignment_replay_inputs"]["document_inputs"]
+    original, = [row for row in documents if row["expected_raw_sha256"] == hashlib.sha256(raw).hexdigest()]
+    assert original["raw_bytes"] == raw
+    trusted = {key: original[key] for key in
+               ("descriptor", "expected_descriptor_sha256", "expected_raw_sha256", "expected_raw_bytes")}
+    trusted["limits"] = original["view_report"]["limits"]
+    report = views.prepare_official_document_view(raw, **trusted)
+    assert report == original["view_report"] and report["document"]["document_text"] == text
+    descriptor = trusted["descriptor"]
+    title, section = descriptor["legal_id"].split(":")[-2:]
+    law = dict(legal_id=descriptor["legal_id"], title=title, section=section,
+        law_name="Entirely fictional provision", source_url=descriptor["url"],
+        raw_html_sha256=trusted["expected_raw_sha256"],
+        cohort_id=preparation["declaration"]["governing_context"]["instrument_id"], text=text)
+    report_sha = original["expected_view_report_sha256"]
+    selectors = []
+    for unit in units:
+        expected = unit["occurrence"]
+        selector, = [row for row in views.exact_view_occurrences(report, raw,
+            expected_report_sha256=report_sha, text=expected["span_text"], **trusted)
+            if (row["char_start"], row["char_end"], row["utf8_byte_start"], row["utf8_byte_end"]) ==
+               (expected["start_char"], expected["end_char"], expected["start_utf8"], expected["end_utf8"])]
+        selectors.append(selector)
+    return law, dict(descriptor=descriptor, descriptor_sha256=trusted["expected_descriptor_sha256"],
+                     report_sha256=report_sha, limits=report["limits"]), selectors
+
+
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
-        official_dual_view=False, nonoperative_text=""):
+        official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None,
+        source_history_case=None):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -599,6 +641,14 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     if source_texts is not None:
         assert type(source_texts) is list and len(source_texts) == 3
         texts = list(source_texts)
+    authored_case = nested_case if source_history_case is None else source_history_case["case"]
+    if authored_case is not None:
+        assert official_dual_view and source_texts is None and not with_foreign_dependency
+        declaration = authored_case["declaration"]
+        instrument = declaration["governing_context"]["instrument_id"]
+        namespace = instrument.removeprefix("fixture:")
+        texts = [unit["occurrence"]["span_text"] for unit in declaration["units"]]
+        assert len(texts) == (4 if nested_case is not None else 3)
     assert type(shared_normative_row) is bool
     assert type(with_foreign_dependency) is bool
     assert type(official_dual_view) is bool
@@ -608,7 +658,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     # The two normative units share the complete second law row. Their
     # occurrence selectors, rather than document/IR labels, distinguish uses.
     law_texts = [texts[0], texts[1] + "\n\n" + texts[2]] if shared_normative_row else texts
-    unit_document_ordinals = [0, 1, 1] if shared_normative_row else [0, 1, 2]
+    unit_document_ordinals = [0, 1, 1] if shared_normative_row else list(range(len(texts)))
     if provision_ids is not None:
         assert len(provision_ids) == len(law_texts)
     if source_release_ids is not None:
@@ -616,9 +666,19 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     units = []
     laws = []
     dual_documents = []
-    for index, text in enumerate(law_texts):
+    if source_history_case is not None:
+        assert nested_case is None
+        law, official_view, physical_occurrences = _source_history_physical_document(source_history_case)
+        units = declaration["units"]
+        laws = [law]
+        law_texts = [law["text"]]
+        unit_document_ordinals = [0] * len(units)
+        dual_documents = [dict(official_view=official_view)]
+    for index, text in enumerate(law_texts if source_history_case is None else []):
         section = str(index + 1)
         identity = instrument + "/unit-" + section
+        if nested_case is not None:
+            identity = declaration["units"][index]["unit_id"]
         if official_dual_view:
             dual = _fictional_dual_view_document(text, unit_id=identity, section=section,
                 release_id=instrument, nonoperative_text=nonoperative_text)
@@ -661,7 +721,10 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         units.append(dict(unit_id=instrument + "/unit-3", source_version=deepcopy(version),
             occurrence=selected(first_end + 2, len(complete))))
     source_bindings = None
-    if official_dual_view:
+    if source_history_case is not None:
+        source_bindings = {unit["unit_id"]: dict(source_version=unit["source_version"], occurrence=unit["occurrence"],
+            **source_history_case["case"]["source_inputs"][unit["unit_id"]]) for unit in units}
+    elif official_dual_view:
         source_bindings = {dual["unit"]["unit_id"]: deepcopy(dual["source_binding"])
                            for dual in dual_documents}
     elif shared_normative_row or provision_ids is not None or source_release_ids is not None:
@@ -692,7 +755,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             preflight_sha256=parent_pages.parent_page_report_sha256(preflight),
             expected_row_sha256s=row_hashes, official_views=[dual["official_view"] for dual in dual_documents])
         capture = {"documents": laws}
-        physical_occurrences = [dual["selector"] for dual in dual_documents]
+        if source_history_case is None:
+            physical_occurrences = [dual["selector"] for dual in dual_documents]
     else:
         artifact_path = "uscode_parquet/laws.parquet"
         capture = dataset.capture_uscode_source_documents_from_parquet(law_path,
@@ -714,7 +778,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
 
     observations = []
     for index, span in enumerate(spans):
-        if nonoperative_text and not overlapping_units(index):
+        if (nonoperative_text or source_history_case is not None) and not overlapping_units(index):
             continue
         reference = span_cache._coordinate_wire(
             span_cache._coordinate_reference(coordinates, spans, coordinate_pin, index),
@@ -798,11 +862,41 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             ],
             cross_reference_unit_ids=unit_ids + ([unit_ids[0]] if with_foreign_dependency else []),
         )
+        if authored_case is not None:
+            # The crosswalk is frozen before the final reviews. Keep its
+            # expected graph addresses independent of the signed graph.
+            selector_inputs.update(component_id=declaration["component_id"],
+                                   interpretation_id=declaration["interpretation_id"])
+            for proposed, unit in zip(selector_inputs["units"], declaration["units"], strict=True):
+                proposed.update(kind=unit["kind"], parent_unit_ids=list(unit["parent_unit_ids"]))
+            selector_inputs["definition_uses"] = [
+                {key: use[key] for key in ("definition_unit_id", "use_unit_id", "defined_predicate")}
+                for use in declaration["definition_uses"]]
+            if nested_case is not None:
+                selector_inputs["nested_definition_uses"] = [dict(
+                    use_unit_id=unit_ids[0], definition_unit_id=unit_ids[1], defined_predicate="AppointedByBoard")]
         selectors = graphs.prepare_reviewed_norm_graph_entity_selectors_v1(**selector_inputs)
         for index, selected in enumerate(selectors["nodes"]):
             node(index, selected["node_type"], selected["stable_id"])
         for selected in selectors["edges"]:
-            edge(selected["src_node"], selected["dst_node"], selected["relation"], selected["ordinal"])
+            left, right = selected["src_node"], selected["dst_node"]
+            if (entity_damage and selected["relation"] == "USES_DEFINITION"
+                    and selectors["nodes"][left]["node_type"] == "definition_assertion"):
+                # Damage the actual rows before writing Parquet, hashing the
+                # crosswalk and signing. Leave the reviewed declaration intact.
+                if entity_damage == "omitted":
+                    continue
+                if entity_damage == "ordinal":
+                    assert selected["ordinal"] is None
+                    edge(left, right, selected["relation"], 0)
+                    continue
+                if entity_damage == "reversed":
+                    left, right = right, left
+                elif entity_damage == "duplicate":
+                    edge(left, right, selected["relation"], selected["ordinal"])
+                else:
+                    raise AssertionError("unknown nested entity mutation")
+            edge(left, right, selected["relation"], selected["ordinal"])
     else:
         node("scope", "scope", None)
         node("interpretation", "interpretation", instrument + "/selected-interpretation")
@@ -856,7 +950,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             rows=len(entity_rows), projection="complete_reviewed_norm_graph_nodes_and_edges/v1"),
         units=[dict(unit_id=unit["unit_id"], source_version_cid=unit["source_version"]["record_cid"],
             source_occurrence_cid=unit["occurrence"]["record_cid"],
-            document_revision=instrument + "/revision-1",
+            document_revision=unit.get("document_revision", instrument + "/revision-1"),
             input_document_ordinal=unit_document_ordinals[index],
             law_row_ordinal=unit_document_ordinals[index]) for index, unit in enumerate(units)],
         span_rows=span_rows, entity_rows=bindings)
@@ -874,13 +968,13 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         source_bindings=source_bindings, unit_document_ordinals=unit_document_ordinals,
         law_texts=law_texts, with_foreign_dependency=with_foreign_dependency,
         official_dual_view=official_dual_view, dual_documents=dual_documents,
-        graph_entity_selector_inputs=selector_inputs)
+        graph_entity_selector_inputs=selector_inputs, nested_case=nested_case, source_history_case=source_history_case)
 
 
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
         native_transport="chunk-index/v1",
         foreign_dependency_version="fictional-external-legal-dependency/v1",
-        packaged_graph_variant=None, whole_norm_profiles=None):
+        packaged_graph_variant=None, packaged_corpus_variant=None, whole_norm_profiles=None):
     from copy import deepcopy
     from dataclasses import fields
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as transport
@@ -893,8 +987,11 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     from tests.unit.logic.autoformal import test_legal_norm_content_adjudication_v1 as fixture
     from tests.unit.logic.autoformal import test_legal_corpus_shared_lake as shared_fixture
 
+    source_history_case = material.get("source_history_case")
     if whole_norm_profiles is not None:
         assert reviewed_version == 3 and native_transport == "direct-packet/v1"
+    if source_history_case is not None:
+        assert whole_norm_profiles is not None and material["official_dual_view"]
     mapping = deepcopy(material["mapping"])
     if map_damage == "law_row_alias":
         mapping["units"][0]["law_row_ordinal"] = mapping["units"][1]["law_row_ordinal"]
@@ -926,7 +1023,9 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     map_raw = _physical_wire(mapping)
     map_pin = hashlib.sha256(map_raw).hexdigest()
     map_id = "fixture:physical-crosswalk-map"
-    process_raw = b"Fictional independent review process record. No actual statutory or human-review claim."
+    process_raw = (source_history_case["case"]["evidence"][fixture.REVIEWED_PROCESS_ID]
+                   if source_history_case is not None
+                   else b"Fictional independent review process record. No actual statutory or human-review claim.")
     process_ref = dict(artifact_id=fixture.REVIEWED_PROCESS_ID,
                        sha256=hashlib.sha256(process_raw).hexdigest())
     references = [dict(from_unit_id=unit["unit_id"], dependency_artifact_id=map_id,
@@ -943,9 +1042,14 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             version=foreign_dependency_version, evidence_refs=[dict(process_ref)]))
     # This is the ONLY review construction. The final map/file/selector
     # dependency is already frozen before preparation and detached signatures.
-    case = fixture.reviewed_norm_fixture_v2(admission, fixture_namespace=material["namespace"],
-        source_texts=material["texts"], source_bindings=material.get("source_bindings"),
-        cross_references=references, dependency_artifacts=dependency_artifacts)
+    nested_case = material.get("nested_case")
+    authored_case = nested_case if source_history_case is None else source_history_case["case"]
+    if authored_case is None:
+        case = fixture.reviewed_norm_fixture_v2(admission, fixture_namespace=material["namespace"],
+            source_texts=material["texts"], source_bindings=material.get("source_bindings"),
+            cross_references=references, dependency_artifacts=dependency_artifacts)
+    else:
+        assert reviewed_version == 3 and material["official_dual_view"]
     assert type(reviewed_version) is int and reviewed_version in (2, 3)
     assert type(native_transport) is str and native_transport in ("chunk-index/v1", "direct-packet/v1")
     assert native_transport == "chunk-index/v1" or reviewed_version == 3
@@ -956,10 +1060,16 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_v3
         from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
         from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
-        case["declaration"]["schema"] = admission_v3.REVIEWED_DECLARATION_SCHEMA
-        for unit in case["declaration"]["units"]:
-            unit["relational_profile"] = mixed_fixture.relational.PROFILE
-        mixed_fixture.set_mixed_ir(case)
+        if authored_case is None:
+            case["declaration"]["schema"] = admission_v3.REVIEWED_DECLARATION_SCHEMA
+            for unit in case["declaration"]["units"]:
+                unit["relational_profile"] = mixed_fixture.relational.PROFILE
+            mixed_fixture.set_mixed_ir(case)
+        else:
+            case = mixed_fixture.cloned(authored_case)
+            mixed_fixture.bind_reviewed_occurrences(case, material["source_bindings"])
+            case["declaration"]["cross_references"] = references
+            case["evidence"].update(dependency_artifacts)
         selector_inputs = material.get("graph_entity_selector_inputs")
         if selector_inputs is not None:
             declaration = case["declaration"]
@@ -982,24 +1092,46 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         admitted = admission_v3.assess_reviewed_norm_admission_v3(*args, **kwargs)
         assert admitted["semantic_use_eligible"] is True and admitted["fixture_only"] is True
         admission_sha = admission_v3.norm_content_adjudication_sha256(admitted)
-        graph = graphs.build_reviewed_norm_graph_v3(admitted, *args,
-            expected_admission_sha256=admission_sha, **kwargs)
-        assert graphs.validate_reviewed_norm_graph_v3(graph, admitted, *args,
-            expected_admission_sha256=admission_sha,
-            expected_graph_sha256=graphs.norm_definition_graph_sha256(graph), **kwargs) == graph
+        source_options = {}
+        build_graph = graphs.build_reviewed_norm_graph_v3
+        validate_graph = graphs.validate_reviewed_norm_graph_v3
+        prepare_preservation = shared_fixture.shared.prepare_reviewed_norm_preservation_corpus_v3
+        if source_history_case is not None:
+            from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+            from tests.unit.logic.autoformal import test_corpus_source_bindings as bound_fixture
+
+            bound_arguments = bound_fixture._lir02_arguments(source_history_case)
+            # Refresh the norm preparation only. The original signed source
+            # history, source-binding groups and occurrence choices stay intact.
+            bound_arguments["norm_preparation_inputs"] = deepcopy(kwargs["preparation_inputs"])
+            bound_fixture._lir02_repin(bound_arguments)
+            bound_report = source_owner.prepare_bound_norm_component_v2(**bound_arguments)
+            assert bound_report["norm_preparation"] == case["preparation"]
+            bound_inputs = dict(report=bound_report,
+                expected_report_sha256=admission_v3.norm.norm_review_sha256(bound_report),
+                preparation_inputs=bound_arguments)
+            source_options = dict(bound_component_inputs=bound_inputs,
+                expected_bound_component_inputs_sha256=source_owner.bound_norm_component_inputs_sha256(bound_inputs))
+            build_graph = graphs.build_reviewed_source_bound_norm_graph_v4
+            validate_graph = graphs.validate_reviewed_source_bound_norm_graph_v4
+            prepare_preservation = shared_fixture.shared.prepare_reviewed_source_bound_norm_preservation_corpus_v4
+        graph = build_graph(admitted, *args, expected_admission_sha256=admission_sha, **source_options, **kwargs)
+        assert validate_graph(graph, admitted, *args, expected_admission_sha256=admission_sha,
+            expected_graph_sha256=graphs.norm_definition_graph_sha256(graph), **source_options, **kwargs) == graph
         control = dict(helper=fixture, mixed_helper=mixed_fixture, owner=admission_v3,
             case=case, args=args, kwargs=kwargs, admission=admitted, graph=graph,
             admission_sha=admission_sha, graph_sha=graphs.norm_definition_graph_sha256(graph),
-            shared=shared_fixture.shared)
+            shared=shared_fixture.shared, **source_options)
         if whole_norm_profiles is None:
             control["preparation"] = shared_fixture.reviewed_preservation_prepare_fixture_v3(control)
             assert shared_fixture.reviewed_preservation_validate_fixture_v3(control) == control["preparation"]
         else:
-            control["preparation"] = shared_fixture.shared.prepare_reviewed_norm_preservation_corpus_v3(
+            control["preparation"] = prepare_preservation(
                 control["graph"], control["admission"], *control["args"],
                 expected_graph_sha256=control["graph_sha"],
                 expected_admission_sha256=control["admission_sha"], toolchain=shared_fixture.TOOLCHAIN,
-                instance_identity_profile=whole_norm_profiles["instance_identity_profile"], **control["kwargs"])
+                instance_identity_profile=whole_norm_profiles["instance_identity_profile"],
+                **source_options, **control["kwargs"])
 
     corpus_rows = [dict(entry_cid=(unit["source_version"]["raw_artifact"]["cid"]
                         if material["official_dual_view"] else law["ipfs_cid"]),
@@ -1007,6 +1139,27 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         source_cid=unit["source_version"]["raw_artifact"]["cid"],
         release_point=hf.DEFAULT_APPROVED_RELEASE_POINT)
         for law, document, unit in zip(material["laws"], material["capture"]["documents"], material["units"])]
+    if packaged_corpus_variant == "wrong-text":
+        corpus_rows[0]["text"] += "\nA different fictional viewer text."
+    elif packaged_corpus_variant == "wrong-source":
+        corpus_rows[0]["source_cid"] = cid("unrelated-fictional-viewer-source")
+    elif packaged_corpus_variant == "omitted-row":
+        del corpus_rows[0]
+    elif packaged_corpus_variant == "duplicate-reviewed-source":
+        corpus_rows.append(dict(corpus_rows[0], entry_cid=cid("duplicate-fictional-viewer-entry")))
+    elif packaged_corpus_variant in ("unselected-addition", "unselected-admitted", "unselected-quarantined"):
+        corpus_rows.append(dict(entry_cid=cid("extra-fictional-viewer-row"),
+            legal_id="fixture:extra-provision", text="An unselected fictional provision.",
+            source_cid=cid("extra-fictional-viewer-source"), release_point=hf.DEFAULT_APPROVED_RELEASE_POINT))
+        if packaged_corpus_variant == "unselected-admitted":
+            for row in corpus_rows:
+                row["admission_status"] = "admitted"
+        elif packaged_corpus_variant == "unselected-quarantined":
+            corpus_rows[-1]["admission_status"] = "quarantined"
+    elif packaged_corpus_variant is not None and packaged_corpus_variant.startswith("status-"):
+        corpus_rows[0]["admission_status"] = packaged_corpus_variant.removeprefix("status-")
+    elif packaged_corpus_variant is not None:
+        raise AssertionError("unknown authored corpus variant")
     family_rows = dict(corpus=corpus_rows,
         graph_nodes=[dict(entry_cid=node["record_cid"], legal_id=material["instrument"],
                          semantic_graph_node=node) for node in control["graph"]["graph"]["nodes"]],
@@ -1028,6 +1181,21 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             row["entry_cid"] for row in family_rows["graph_edges"]
         }
         first.update(entry_cid=replacement["record_cid"], semantic_graph_edge=replacement)
+    elif packaged_graph_variant in ("nested-evidence", "nested-companion"):
+        definitions = {row["entry_cid"] for row in family_rows["graph_nodes"]
+                       if row["semantic_graph_node"]["node_type"] == "definition_assertion"}
+        selected, = [row for row in family_rows["graph_edges"]
+                     if row["semantic_graph_edge"]["relation"] == "USES_DEFINITION"
+                     and row["semantic_graph_edge"]["src_cid"] in definitions]
+        original = selected["semantic_graph_edge"]
+        dependent_cid, parent_cid, admission_cid = original["evidence_cids"]
+        replacement = build_edge(src_cid=original["src_cid"], dst_cid=original["dst_cid"],
+            relation=original["relation"], ordinal=original["ordinal"],
+            evidence_cids=[parent_cid, dependent_cid, admission_cid])
+        assert replacement["record_cid"] != selected["entry_cid"]
+        selected["semantic_graph_edge"] = replacement
+        if packaged_graph_variant == "nested-evidence":
+            selected["entry_cid"] = replacement["record_cid"]
     elif packaged_graph_variant == "flat-edge-endpoint":
         first = family_rows["graph_edges"][0]
         edge = first["semantic_graph_edge"]
@@ -1551,11 +1719,13 @@ def test_local_coordinator_concurrent_publication_does_not_replace_winner(tmp_pa
 def test_local_coordinator_directory_sync_failure_removes_only_owned_publication(tmp_path, monkeypatch, operation):
     _, path, publish = _local_coordinator_publication(tmp_path, operation)
     original_fsync = os.fsync
+    rollback_syncs = []
 
     def interrupted_directory_sync(descriptor):
-        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
-            assert path.is_file()
-            raise OSError("directory sync failed")
+        if os.path.samestat(os.fstat(descriptor), path.parent.stat()):
+            if path.is_file():
+                raise OSError("directory sync failed")
+            rollback_syncs.append(True)
         return original_fsync(descriptor)
 
     with monkeypatch.context() as patch:
@@ -1564,8 +1734,62 @@ def test_local_coordinator_directory_sync_failure_removes_only_owned_publication
             publish()
     assert not path.exists()
     assert not list(path.parent.glob(".release-*"))
+    assert rollback_syncs == [True]
     publish()
     assert path.is_file()
+
+
+def test_local_coordinator_syncs_nested_artifact_path(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    artifact = tmp_path / "packet" / "spans" / "payload"
+    path_entries = (tmp_path / "packet", artifact.parent, artifact)
+    synced = set()
+    original_fsync = os.fsync
+
+    def record_sync(descriptor):
+        original_fsync(descriptor)
+        identity = os.fstat(descriptor)
+        for entry in path_entries:
+            if entry.exists() and os.path.samestat(identity, entry.parent.stat()):
+                synced.add(entry)
+
+    monkeypatch.setattr(os, "fsync", record_sync)
+    reference = release.publish_referenced_artifact(
+        tmp_path, "packet/spans/payload", b"payload", "candidate"
+    )
+    assert synced == set(path_entries)
+    assert reference["published"] is True
+    assert artifact.read_bytes() == b"payload"
+
+
+def test_local_coordinator_retries_unsynced_artifact_parent(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    artifact = tmp_path / "packet" / "payload"
+    publish = partial(
+        release.publish_referenced_artifact, tmp_path, "packet/payload", b"payload", "candidate"
+    )
+    original_fsync = os.fsync
+    root_syncs = 0
+    root_identity = tmp_path.stat()
+
+    def fail_first_root_sync(descriptor):
+        nonlocal root_syncs
+        if os.path.samestat(os.fstat(descriptor), root_identity):
+            assert artifact.parent.is_dir()
+            root_syncs += 1
+            if root_syncs == 1:
+                raise OSError("artifact parent sync failed")
+        return original_fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", fail_first_root_sync)
+    with pytest.raises(OSError, match="artifact parent sync failed"):
+        publish()
+    assert not artifact.exists()
+    assert publish()["published"] is True
+    assert root_syncs == 2
+    assert artifact.read_bytes() == b"payload"
 
 
 @pytest.mark.parametrize("operation", ("artifact", "receipt"))
@@ -1585,6 +1809,57 @@ def test_local_coordinator_does_not_confirm_a_replaced_publication(tmp_path, mon
     assert not list(path.parent.glob(".release-*"))
 
 
+@pytest.mark.parametrize("change", ("root", "ancestor"))
+@pytest.mark.parametrize("boundary", ("stage-sync", "published-sync"))
+def test_local_coordinator_refuses_publication_in_a_displaced_directory(
+        tmp_path, monkeypatch, change, boundary):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    root = tmp_path / "release"
+    root.mkdir()
+    relative = "packet/spans/payload"
+    path = root / relative
+    moving = root if change == "root" else root / "packet"
+    displaced = tmp_path / "displaced"
+    displaced_artifact = displaced / path.relative_to(moving)
+    keep = path.with_name("retained-by-successor")
+    original_fsync = os.fsync
+    moved = False
+
+    def replace_directory_after_sync(descriptor):
+        nonlocal moved
+        original_fsync(descriptor)
+        identity = os.fstat(descriptor)
+        if moved:
+            return
+        if boundary == "stage-sync":
+            selected = stat.S_ISREG(identity.st_mode)
+        else:
+            selected = path.is_file() and os.path.samestat(identity, path.parent.stat())
+        if selected:
+            moving.rename(displaced)
+            path.parent.mkdir(parents=True)
+            keep.write_bytes(b"successor data")
+            moved = True
+
+    publish = partial(release.publish_referenced_artifact, root, relative, b"payload", "candidate")
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", replace_directory_after_sync)
+        with pytest.raises(release.ReleaseCoordinatorError, match="directory changed before artifact published"):
+            publish()
+    assert moved
+    assert not path.exists()
+    assert not displaced_artifact.exists()
+    assert keep.read_bytes() == b"successor data"
+    assert not list(tmp_path.rglob(".release-*"))
+
+    reference = publish()
+    assert reference["published"] is True
+    assert path.read_bytes() == b"payload"
+    receipt = release.seal_coordinator_receipt(root, [reference])
+    assert receipt["artifacts"][0]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def test_local_coordinator_rejects_oversized_replacement_without_unbounded_read(tmp_path, monkeypatch):
     release, path, publish = _local_coordinator_publication(tmp_path, "receipt")
     artifact = tmp_path / "payload"
@@ -1600,6 +1875,147 @@ def test_local_coordinator_rejects_oversized_replacement_without_unbounded_read(
     with pytest.raises(release.ReleaseCoordinatorError, match="artifact bytes differ"):
         publish()
     assert not path.exists()
+
+
+@pytest.mark.parametrize("boundary", ("later-member", "receipt-sync"))
+@pytest.mark.parametrize("change", ("rewrite", "replace-parent"))
+def test_local_coordinator_keeps_verified_artifacts_current_through_seal(
+        tmp_path, monkeypatch, boundary, change):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    path = tmp_path / "packet" / "payload"
+    receipt = tmp_path / release.RECEIPT_NAME
+    first = release.publish_referenced_artifact(tmp_path, "packet/payload", b"selected", "candidate")
+    second = release.publish_referenced_artifact(tmp_path, "other", b"retained", "candidate")
+    original = path.stat()
+    changed = False
+    open_at = os.open
+    sync = os.fsync
+
+    def change_member():
+        nonlocal changed
+        if changed:
+            return
+        changed = True
+        if change == "rewrite":
+            path.write_bytes(b"modified")
+            os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+        else:
+            path.parent.rename(tmp_path / "old-packet")
+            path.parent.mkdir()
+            path.write_bytes(b"selected")
+
+    def open_later_member(name, *args, **kwargs):
+        if name == "other":
+            change_member()
+        return open_at(name, *args, **kwargs)
+
+    def sync_publication(fd):
+        result = sync(fd)
+        if receipt.exists():
+            change_member()
+        return result
+
+    with monkeypatch.context() as patch:
+        if boundary == "later-member":
+            patch.setattr(os, "open", open_later_member)
+        else:
+            patch.setattr(os, "fsync", sync_publication)
+        with pytest.raises(release.ReleaseCoordinatorError, match="artifact changed before receipt sealed"):
+            release.seal_coordinator_receipt(tmp_path, [first, second])
+
+    assert changed
+    assert not receipt.exists()
+    assert not list(tmp_path.glob(".release-*"))
+    assert path.read_bytes() == (b"modified" if change == "rewrite" else b"selected")
+    assert (tmp_path / "other").read_bytes() == b"retained"
+    if change == "rewrite":
+        path.write_bytes(b"selected")
+    sealed = release.seal_coordinator_receipt(tmp_path, [first, second])
+    assert json.loads(receipt.read_bytes()) == sealed
+
+
+def test_local_coordinator_refuses_receipt_in_a_displaced_release_root(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    root = tmp_path / "release"
+    root.mkdir()
+    original = root.stat()
+    member = release.publish_referenced_artifact(root, "payload", b"selected", "candidate")
+    displaced = tmp_path / "displaced"
+    receipt_name = release.RECEIPT_NAME
+    sync = os.fsync
+
+    def move_root_at_sync(fd):
+        result = sync(fd)
+        if os.path.samestat(os.fstat(fd), original) and (root / receipt_name).exists():
+            root.rename(displaced)
+            root.mkdir()
+        return result
+
+    monkeypatch.setattr(os, "fsync", move_root_at_sync)
+    with pytest.raises(release.ReleaseCoordinatorError, match="release directory changed before receipt sealed"):
+        release.seal_coordinator_receipt(root, [member])
+    assert displaced.is_dir()
+    assert not (root / receipt_name).exists()
+    assert not (displaced / receipt_name).exists()
+    assert (displaced / "payload").read_bytes() == b"selected"
+
+
+@pytest.mark.parametrize("failure_site", ("temporary-file", "linked-receipt"))
+def test_local_coordinator_keeps_primary_error_when_rollback_cannot_confirm_ownership(
+        tmp_path, monkeypatch, failure_site):
+    release, path, publish = _local_coordinator_publication(tmp_path, "receipt")
+    root = tmp_path.stat()
+    sync, stat_at = os.fsync, os.stat
+    denied = False
+
+    def stop_publication(fd):
+        nonlocal denied
+        descriptor_is_directory = os.path.samestat(os.fstat(fd), root)
+        if descriptor_is_directory == (failure_site == "linked-receipt"):
+            denied = True
+            raise OSError("original sync failure")
+        return sync(fd)
+
+    def refuse_ownership_stat(name, *args, **kwargs):
+        if denied and type(name) is str and (
+            name == path.name if failure_site == "linked-receipt" else name.startswith(".release-")
+        ):
+            raise PermissionError("cannot confirm ownership for cleanup")
+        return stat_at(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", stop_publication)
+        patch.setattr(os, "stat", refuse_ownership_stat)
+        with pytest.raises(OSError, match="original sync failure") as failed:
+            publish()
+    assert any("cannot confirm ownership for cleanup" in note for note in failed.value.__notes__)
+    assert path.exists() == (failure_site == "linked-receipt")
+    assert bool(list(tmp_path.glob(".release-*"))) == (failure_site == "temporary-file")
+
+
+@pytest.mark.parametrize("change", ("selector", "population"))
+def test_local_coordinator_seals_the_selected_reference_records(tmp_path, monkeypatch, change):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    first = release.publish_referenced_artifact(tmp_path, "first", b"selected", "candidate")
+    second = release.publish_referenced_artifact(tmp_path, "second", b"retained", "reviewed")
+    sources = [first, second]
+    expected = [{key: value for key, value in row.items() if key != "published"} for row in sources]
+    verify = release._verify_published_artifact
+
+    def mutate_after_first(directory, name, length, digest):
+        verified = verify(directory, name, length, digest)
+        if name == "first":
+            if change == "selector":
+                first["status"] = "promoted"
+            else:
+                sources.pop()
+        return verified
+
+    monkeypatch.setattr(release, "_verify_published_artifact", mutate_after_first)
+    assert release.seal_coordinator_receipt(tmp_path, sources)["artifacts"] == expected
 
 
 @pytest.mark.parametrize("operation", ("artifact", "receipt"))
@@ -3233,7 +3649,7 @@ def test_explicit_direct_and_chunk_domains_refuse_each_others_original_request(
     assert request["native"] is None
 
 
-def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=None,
+def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=None, packaged_corpus_variant=None,
         derive_realization=True):
     """Build one fresh three-unit physical source-use/whole-norm fixture.
 
@@ -3249,7 +3665,8 @@ def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=
         definition_application_profile="whole-norm-definition-expansion/v1")
     request, control = _physical_closure_request(material,
         reviewed_version=3, native_transport="direct-packet/v1", return_control=True,
-        packaged_graph_variant=packaged_graph_variant, whole_norm_profiles=profiles)
+        packaged_graph_variant=packaged_graph_variant, packaged_corpus_variant=packaged_corpus_variant,
+        whole_norm_profiles=profiles)
     upstream = control["preparation"]
     upstream_sha = request["pins"]["preservation"]
     raw = wire.encode_parent_replay_value_v1(request,
@@ -3275,6 +3692,169 @@ def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=
 @pytest.fixture(scope="module")
 def physical_source_use_whole_norm_control_v2(physical_closure_material_v3):
     return reviewed_physical_whole_norm_control_v2(physical_closure_material_v3)
+
+
+@pytest.fixture(scope="module")
+def source_bound_physical_context_packet(tmp_path_factory):
+    return _source_bound_physical_context_packet(tmp_path_factory.mktemp("physical-bound-source-history"))
+
+
+def _source_bound_physical_context_packet(root):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
+        legal_release_coordinator_v1 as release,
+    )
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as bound_fixture
+
+    history_dir = root / "history"
+    history_dir.mkdir()
+    case = bound_fixture._lir02_complete_case(history_dir, bindings, mixed=True)
+    material = _physical_source_material(root / "physical", official_dual_view=True, source_history_case=case)
+    profiles = dict(instance_identity_profile="reviewed-source-use/v1",
+                    definition_application_profile="whole-norm-definition-expansion/v1")
+    request, control = _physical_closure_request(material, reviewed_version=3, return_control=True,
+        native_transport="direct-packet/v1", whole_norm_profiles=profiles)
+    raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+    return dict(request=request, raw=raw, request_sha256=hashlib.sha256(raw).hexdigest(),
+        control=control, source_options={key: control[key] for key in
+            ("bound_component_inputs", "expected_bound_component_inputs_sha256")})
+
+
+def test_source_bound_physical_context_replays_both_independent_inputs(source_bound_physical_context_packet):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_norm_definition_adapter as graphs, legal_release_coordinator_v1 as release,
+    )
+
+    packet = source_bound_physical_context_packet
+    control = packet["control"]
+    assert control["graph"]["schema"] == graphs.REVIEWED_GRAPH_SCHEMA_V4
+    assert packet["request"]["native"] is None
+    options = dict(expected_request_sha256=packet["request_sha256"])
+    with pytest.raises(ValueError):
+        release.validate_reviewed_physical_realization_context_v2(packet["raw"], **options)
+    context = release.validate_reviewed_physical_realization_context_v2(
+        packet["raw"], **options, **packet["source_options"])
+    assert context["graph_sha256"] == packet["request"]["pins"]["graph"]
+    assert context["preservation_sha256"] == packet["request"]["pins"]["preservation"]
+    declaration = control["kwargs"]["preparation_inputs"]["declaration"]
+    assert context["cross_references"] == declaration["cross_references"]
+    rows = context["physical_source_bindings"]["unit_bindings"]
+    assert [row["source_occurrence_cid"] for row in rows] == [
+        unit["occurrence"]["record_cid"] for unit in declaration["units"]]
+    assert len({row["law_row_ordinal"] for row in rows}) == 1
+    assert context["dependency_role"] == "physical-source-cache-crosswalk-evidence-only/v1"
+    assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
+
+
+@pytest.mark.parametrize("damage", ["missing-inputs", "missing-pin", "wrong-pin", "native", "wrong-graph-pin"])
+def test_source_bound_physical_context_refuses_inexact_independent_inputs(source_bound_physical_context_packet, damage):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire, legal_release_coordinator_v1 as release,
+    )
+
+    packet = source_bound_physical_context_packet
+    raw, pin = packet["raw"], packet["request_sha256"]
+    options = dict(packet["source_options"])
+    expected_error = None
+    if damage == "missing-inputs":
+        del options["bound_component_inputs"]
+    elif damage == "missing-pin":
+        del options["expected_bound_component_inputs_sha256"]
+    elif damage == "wrong-pin":
+        options["expected_bound_component_inputs_sha256"] = "0" * 64
+    elif damage == "wrong-graph-pin":
+        request = dict(packet["request"], pins=dict(packet["request"]["pins"], graph="0" * 64))
+        raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+        pin = hashlib.sha256(raw).hexdigest()
+        expected_error = "independent complete reviewed source-bound candidate graph pin differs"
+    else:
+        request = dict(packet["request"], native={})
+        raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
+        pin = hashlib.sha256(raw).hexdigest()
+    with pytest.raises(ValueError, match=expected_error):
+        release.validate_reviewed_physical_realization_context_v2(raw, expected_request_sha256=pin, **options)
+
+
+def source_bound_physical_realization_inputs(packet):
+    request, control = packet["request"], packet["control"]
+    preservation, graph, admission = control["preparation"], control["graph"], control["admission"]
+    arguments = (preservation, graph, admission, *control["args"])
+    options = dict(physical_request_raw=packet["raw"],
+        expected_physical_request_sha256=packet["request_sha256"],
+        expected_preservation_sha256=request["pins"]["preservation"],
+        expected_graph_sha256=request["pins"]["graph"], expected_admission_sha256=request["pins"]["admission"],
+        toolchain=preservation.to_dict()["toolchain"], instance_identity_profile="reviewed-source-use/v1",
+        definition_application_profile="whole-norm-definition-expansion/v1", **control["kwargs"], **packet["source_options"])
+    assert request["native"] is None
+    return arguments, options
+
+
+def test_source_bound_physical_realization_preserves_inputs_and_conditional_lean_text(
+        source_bound_physical_context_packet):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    packet = source_bound_physical_context_packet
+    request, control = packet["request"], packet["control"]
+    arguments, options = source_bound_physical_realization_inputs(packet)
+    preservation, graph, admission = arguments[:3]
+    realization = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
+    manifest, files = realization.to_dict(), dict(realization.files)
+    assert manifest["schema"] == "legal-reviewed-source-bound-physical-definition-realization-preparation/v3"
+    assert manifest["profile"] == "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1"
+    assert manifest["bound_component_identity"] == graph["admission_record"]["bound_component_identity"]
+    assert manifest["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert manifest["units"] == preservation.to_dict()["units"]
+    assert manifest["original_file_sha256"] == preservation.to_dict()["file_sha256"]
+    for path, digest in manifest["original_file_sha256"].items():
+        retained = "definition-realization-original-lakefile.txt" if path == "lakefile.toml" else path
+        assert hashlib.sha256(files[retained].encode("utf-8")).hexdigest() == digest
+    assert {path: hashlib.sha256(body.encode("utf-8")).hexdigest() for path, body in files.items()} == manifest["file_sha256"]
+
+    context = manifest["physical_context"]
+    assert context["physical_request_sha256"] == packet["request_sha256"]
+    assert context["ordered_unit_ids"] == request["expected_unit_ids"]
+    assert context["graph_sha256"] == request["pins"]["graph"]
+    assert context["preservation_sha256"] == request["pins"]["preservation"]
+    artifacts = {row["artifact_id"]: row for row in request["artifacts"]}
+    crosswalk_row = artifacts[request["component"]["reviewed_crosswalk"]]
+    crosswalk = json.loads(crosswalk_row["payload"])
+    assert context["crosswalk_sha256"] == hashlib.sha256(crosswalk_row["payload"]).hexdigest()
+    physical = context["physical_source_bindings"]
+    for role, selection in (("retained_law", "law"), ("entity_parquet", "entity")):
+        payload = artifacts[request["component"][role]]["payload"]
+        assert physical[selection]["file_sha256"] == hashlib.sha256(payload).hexdigest()
+        assert physical[selection]["file_bytes"] == len(payload)
+    for original, replayed in (("units", "unit_bindings"), ("span_rows", "span_bindings"),
+                                ("entity_rows", "entity_bindings")):
+        assert [{key: actual[key] for key in expected}
+                for expected, actual in zip(crosswalk[original], physical[replayed], strict=True)] == crosswalk[original]
+
+    conditional = [row for row in manifest["theorem_bindings"]
+                   if row["binding"]["kind"] == "whole_norm_definition_expansion"]
+    uses = graph["definition_use_records"]
+    assert len(conditional) == len(uses) == 2
+    assert [row["binding"]["unit_id"] for row in conditional] == [use["use_unit_id"] for use in uses]
+    source = files[manifest["expected_modules"][-2].replace(".", "/") + ".lean"]
+    for row in conditional:
+        assert row["binding"]["premise_kind"] == "independently_denoted_source_definition"
+        assert row["binding"]["desired_equivalence_hypothesis"] is False
+        assert "(hSourceDefinition : " in row["declaration"] and row["declaration"] in source
+    assert manifest["support_profile"]["source_definition_premise_required"] is True
+    assert manifest["preparation_only"] is True and manifest["semantic_use_eligible"] is False
+    assert manifest["lean_compilation_status"] == manifest["proof_status"] == "not_executed"
+    assert manifest["authority"] and all(value is False for value in manifest["authority"].values())
+    assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
+    assert context["dependency_role"] == "physical-source-cache-crosswalk-evidence-only/v1"
+    assert context["native_execution_performed"] is context["release_ready"] is context["proof_verified"] is False
+
+    validation = dict(options, expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(realization))
+    assert shared.validate_reviewed_physical_definition_realization_corpus_v2(realization, *arguments, **validation) == realization
+    with pytest.raises(ValueError):
+        shared.prepare_reviewed_physical_definition_realization_corpus_v2(
+            *arguments, **dict(options, expected_bound_component_inputs_sha256="0" * 64))
+    with pytest.raises(ValueError):
+        shared.validate_reviewed_physical_definition_realization_corpus_v2(
+            realization, *arguments, **dict(validation, expected_realization_sha256="0" * 64))
 
 
 @pytest.mark.parametrize("profile", ("source-only", "physical-v3", "physical-v4"))
@@ -3898,6 +4478,31 @@ def test_physical_v4_current_replay_refuses_genuinely_revoked_reviewer(
     assert original["registry"]["revocation_generation"] + 1 == case["registry"]["revocation_generation"]
 
 
+@pytest.mark.parametrize("profile", ["v2", "v3", "v3-direct"])
+@pytest.mark.parametrize("variant, reason", [
+    ("edge-identity", "HF package graph differs"),
+    ("node-companion", "HF package graph differs"),
+    ("wrong-text", "HF corpus rows differ"),
+    ("wrong-source", "HF corpus rows differ"),
+])
+def test_physical_replay_requires_the_reviewed_hf_graph_and_law(
+        physical_closure_material, physical_closure_material_v3, profile, variant, reason):
+    from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import ReleaseCoordinatorError
+
+    # Both the package and the metadata join are freshly built and internally
+    # consistent. The independent signed target and captured law stay fixed.
+    replay = {"v2": replay_physical_closure, "v3": replay_physical_closure_v3,
+              "v3-direct": replay_direct_physical_closure_v3}[profile]
+    option = "packaged_corpus_variant" if variant.startswith("wrong-") else "packaged_graph_variant"
+    request = _physical_closure_request(
+        physical_closure_material if profile == "v2" else physical_closure_material_v3,
+        reviewed_version=2 if profile == "v2" else 3,
+        native_transport="direct-packet/v1" if profile == "v3-direct" else "chunk-index/v1",
+        **{option: variant})
+    with pytest.raises(ReleaseCoordinatorError, match=reason):
+        replay(request)
+
+
 @pytest.mark.parametrize("damage", [
     "node-companion", "edge-identity", "flat-edge-endpoint", "scope-instrument-label",
 ])
@@ -3921,6 +4526,80 @@ def test_physical_v4_reviewed_hf_graph_allows_optional_legal_id(physical_closure
     context = control["preparation"].to_dict()["physical_context"]
     assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
     assert context["native_execution_performed"] is context["release_ready"] is False
+
+
+@pytest.mark.parametrize("damage", [
+    "wrong-text", "wrong-source", "omitted-row", "duplicate-reviewed-source",
+    "status-quarantined", "status-excluded", "status-recovery", "status-pending", "status-rejected",
+    "unselected-quarantined",
+])
+def test_physical_v4_refuses_viewer_text_different_from_reviewed_law(physical_closure_material_v3, damage):
+    from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import ReleaseCoordinatorError
+
+    message = ("HF default corpus row has a nonadmitted disposition"
+               if damage.startswith("status-") or damage == "unselected-quarantined"
+               else "HF corpus rows differ from the reviewed source")
+    with pytest.raises(ReleaseCoordinatorError, match=message):
+        reviewed_physical_whole_norm_control_v2(
+            physical_closure_material_v3, packaged_corpus_variant=damage)
+
+
+@pytest.mark.parametrize("variant", ["unselected-addition", "unselected-admitted"])
+def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closure_material_v3, variant):
+    control = reviewed_physical_whole_norm_control_v2(
+        physical_closure_material_v3, packaged_corpus_variant=variant)
+    context = control["preparation"].to_dict()["physical_context"]
+    assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
+    assert context["native_execution_performed"] is context["release_ready"] is False
+
+
+@pytest.mark.parametrize("mismatch", [False, True], ids=["extra-source", "hidden-reviewed-source"])
+def test_physical_v4_joins_viewer_id_to_payload_before_selecting(
+    physical_closure_material_v3, monkeypatch, mismatch
+):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import ReleaseCoordinatorError
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
+
+    encode = hf._encode_parquet_rows
+    extra_id = "fixture:extra-provision"
+    rewritten = []
+
+    def encode_with_optional_mismatch(rows, *, family):
+        content = encode(rows, family=family)
+        if family != "corpus" or not any(row["legal_id"] == extra_id for row in rows):
+            return content
+        physical = pq.read_table(pa.BufferReader(content), use_threads=False)
+        result = physical.to_pylist()
+        extra = next(row for row in result if row["legal_id"] == extra_id)
+        reviewed = next(row for row in result if row["legal_id"] != extra_id)
+        extra_body = json.loads(extra["record_json"])
+        reviewed_body = json.loads(reviewed["record_json"])
+        if mismatch:
+            extra_body.update(legal_id=reviewed_body["legal_id"], source_cid=reviewed_body["source_cid"])
+            assert extra_body["text"] != reviewed_body["text"]
+            raw = _physical_wire(extra_body)
+            extra.update(record_json=raw.decode("utf-8"), record_sha256=hashlib.sha256(raw).hexdigest())
+        rewritten.append((extra["legal_id"], extra_body["legal_id"]))
+        with pa.BufferOutputStream() as output:
+            pq.write_table(pa.Table.from_pylist(result, schema=physical.schema), output, compression="zstd")
+            return output.getvalue().to_pybytes()
+
+    monkeypatch.setattr(hf, "_encode_parquet_rows", encode_with_optional_mismatch)
+    if mismatch:
+        with pytest.raises(ReleaseCoordinatorError, match="HF corpus rows differ from the reviewed source"):
+            reviewed_physical_whole_norm_control_v2(
+                physical_closure_material_v3, packaged_corpus_variant="unselected-addition")
+    else:
+        control = reviewed_physical_whole_norm_control_v2(
+            physical_closure_material_v3, packaged_corpus_variant="unselected-addition")
+        context = control["preparation"].to_dict()["physical_context"]
+        assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
+        assert context["native_execution_performed"] is context["release_ready"] is False
+    assert len(rewritten) == 1
+    outer, payload = rewritten[0]
+    assert outer == extra_id and (outer != payload) is mismatch
 
 
 
@@ -5081,6 +5760,26 @@ def test_physical_v4_retained_artifacts_rejects_untyped_or_native_selection(sele
     assert ("bool" if selection == "nonboolean" else "native") in error
 
 
+def _archive_physical_v4_tables(material, workspace):
+    location = material["paired_location"]
+    repository = Path(location["repository_root"])
+    manifest_path = location["manifest_path_in_repo"]
+    assert repository.is_relative_to(workspace) and (repository / manifest_path).is_file()
+    tables = material["original_payload"]["tables"]
+    assert set(tables) == {"paired_spans", "goals", "artifacts"}
+    archived_tables = {}
+    for descriptor in tables.values():
+        relative = descriptor["path_in_repo"]
+        path = repository / relative
+        assert not Path(relative).is_absolute() and ".." not in Path(relative).parts
+        assert Path(relative).suffix == ".parquet" and relative != manifest_path
+        body = path.read_bytes()
+        assert (len(body), hashlib.sha256(body).hexdigest()) == (descriptor["bytes"], descriptor["sha256"])
+        archived_tables[relative] = body
+    assert len(archived_tables) == 3
+    return archived_tables
+
+
 @pytest.fixture(scope="module")
 def _closed_physical_v4_paired_cache_replay(tmp_path_factory):
     import shutil
@@ -5104,28 +5803,13 @@ def _closed_physical_v4_paired_cache_replay(tmp_path_factory):
     assert original["request_sha256"] == request_sha256
     assert original["fixture_only"] is original["local_replay_complete"] is True
 
-    location = material["paired_location"]
-    repository = Path(location["repository_root"])
-    manifest_path = location["manifest_path_in_repo"]
-    assert repository.is_relative_to(workspace) and (repository / manifest_path).is_file()
-    tables = material["original_payload"]["tables"]
-    assert set(tables) == {"paired_spans", "goals", "artifacts"}
-    archived_tables = {}
-    for descriptor in tables.values():
-        relative = descriptor["path_in_repo"]
-        path = repository / relative
-        assert not Path(relative).is_absolute() and ".." not in Path(relative).parts
-        assert Path(relative).suffix == ".parquet" and relative != manifest_path
-        body = path.read_bytes()
-        assert (len(body), hashlib.sha256(body).hexdigest()) == (descriptor["bytes"], descriptor["sha256"])
-        archived_tables[relative] = body
-    assert len(archived_tables) == 3
+    archived_tables = _archive_physical_v4_tables(material, workspace)
 
     retained_request = root / "retained-physical-request.bin"
     retained_request.write_bytes(raw)
     shutil.rmtree(workspace)
     assert not workspace.exists() and not law_path.exists() and not entity_path.exists()
-    assert not repository.exists()
+    assert not Path(material["paired_location"]["repository_root"]).exists()
     return workspace, retained_request, raw, request_sha256, archived_tables, original
 
 
@@ -5559,13 +6243,13 @@ def test_local_coordinator_orders_artifact_writes_against_receipt_sealing(tmp_pa
             second_boundary.set()
         return original_flock(fd, operation)
 
-    def observe_publication(directory, name, payload, *, exists_message):
+    def observe_publication(directory, name, payload, **kwargs):
         if name == stage_name:
             first_paused.set()
             assert second_boundary.wait(5)
         if name == writer_path.name:
             receipt_seen_before_write.append((writer_root / release.RECEIPT_NAME).exists())
-        return original_publish(directory, name, payload, exists_message=exists_message)
+        return original_publish(directory, name, payload, **kwargs)
 
     monkeypatch.setattr(fcntl, "flock", record_lock_attempt)
     monkeypatch.setattr(release, "_publish_immutable_bytes", observe_publication)
@@ -5616,6 +6300,36 @@ def test_physical_v4_law_viewer_rejects_physical_replacement_during_verification
     assert path.read_bytes() == retained
 
 
+@pytest.mark.parametrize("profile", ["v2", "v3", "v3-direct"])
+@pytest.mark.parametrize("selected", ["unit-2", "unit-1"])
+def test_physical_replay_requires_alias_of_the_selected_law_row(tmp_path, profile, selected):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    # Only the signed provision changes. Identical text and raw source hashes
+    # cannot turn the adjacent provision into the selected law row.
+    provision = "fixture:physical-crosswalk/" + selected
+    make = _physical_source_material if profile == "v2" else _mixed_physical_material
+    material = make(tmp_path / "material", provision_ids=["usc:us:999:1", provision, "usc:us:999:3"])
+    version = material["units"][1]["source_version"]
+    document = material["capture"]["documents"][1]
+    assert version["provision_id"] == provision
+    assert version["raw_artifact"]["sha256"] == document["source_witness"]["raw_text_sha256"]
+    request = _physical_closure_request(material, reviewed_version=2 if profile == "v2" else 3,
+        native_transport="direct-packet/v1" if profile == "v3-direct" else "chunk-index/v1")
+    replay = {"v2": replay_physical_closure, "v3": replay_physical_closure_v3,
+              "v3-direct": replay_direct_physical_closure_v3}[profile]
+    if selected == "unit-1":
+        assert material["capture"]["documents"][0]["entry_cid"] == provision != document["entry_cid"]
+        with pytest.raises(release.ReleaseCoordinatorError, match="fictional reviewed provision identity differs"):
+            replay(request)
+        return
+    assert document["entry_cid"] == provision
+    report = replay(request)
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    assert report["physical_crosswalk"]["unit_bindings"][1]["legal_id"] == document["legal_id"]
+    assert report["fixture_only"] is True and report["release_ready"] is False
+
+
 @pytest.mark.parametrize("selected", [
     pytest.param("unit-2", id="exact-captured-entry"),
     pytest.param("unit-1", id="different-captured-entry"),
@@ -5651,6 +6365,102 @@ def test_physical_v4_binds_fictional_reviewed_provision_alias_to_law_row(tmp_pat
     binding = report["physical_crosswalk"]["unit_bindings"][1]
     assert binding["legal_id"] == document["legal_id"]
     assert binding["source_version_cid"] == version["record_cid"]
+
+
+@pytest.mark.parametrize("damage, reason", [
+    (None, None),
+    ("omitted", "must exhaust the complete reviewed graph"),
+    ("reversed", "reviewed graph edge is missing ambiguous or duplicated"),
+    ("duplicate", "reviewed graph edge is missing ambiguous or duplicated"),
+    ("ordinal", "reviewed graph edge is missing ambiguous or duplicated"),
+    ("nested-evidence", "HF package graph differs"),
+    ("nested-companion", "HF package graph differs"),
+])
+def test_physical_v4_nested_definition_requires_exact_entity_coverage(tmp_path, capsys, damage, reason):
+    import shutil
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire,
+        legal_release_coordinator_v1 as release, legal_reviewed_norm_admission_v3 as admission,
+    )
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+
+    case = mixed.mixed_base.__wrapped__(admission, None)
+    dependent, parent = mixed._reviewed_two_definition_fixture(case, recursive=False)
+    alter_package = damage in ("nested-evidence", "nested-companion")
+    workspace = tmp_path / "nested"
+    material = _physical_source_material(workspace, official_dual_view=True,
+        nested_case=case, entity_damage=None if alter_package else damage)
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False,
+        packaged_graph_variant=damage if alter_package else None)
+    raw = control["physical_request_raw"]
+    pin = control["physical_request_sha256"]
+    if reason is not None:
+        with pytest.raises(release.ReleaseCoordinatorError, match=reason):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+
+    report = release.validate_uscode_release_closure_v4(
+        raw, expected_request_sha256=pin, include_declared_eligibility=True)
+    assert_release_v3_byte_authority_only(report)
+    assert report["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert report["declared_eligibility"]["views"]["checked_lean"]["declared_eligible"] is False
+    assert len(report["declared_eligibility_evidence"]["preservation_obligations"]) == 20
+    assert "original_physical_custody_reestablished" not in report and "physical_input_replay" not in report
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    crosswalk = report["physical_crosswalk"]
+    assert crosswalk["counts"]["law_rows"] == crosswalk["counts"]["reviewed_units"] == 4
+    assert len({unit["source_occurrence_cid"] for unit in crosswalk["unit_bindings"]}) == 4
+    request = control["physical_request"]
+    graph, = [json.loads(row["payload"]) for row in request["artifacts"] if row["family"] == "graph"]
+    assert len(graph["definition_use_records"]) == 2
+    rows = crosswalk["entity_bindings"]
+    reviewed = graph["graph"]["nodes"] + graph["graph"]["edges"]
+    assert len(rows) == len(reviewed)
+    assert {row["graph_record_cid"] for row in rows} == {row["record_cid"] for row in reviewed}
+    definitions = {row["selector"]["stable_id"]: row["physical_node_id"] for row in rows
+                   if row["selector"].get("node_type") == "definition_assertion"}
+    left, right = dependent["unit_id"], parent["unit_id"]
+    between = [row for row in rows if row["selector"].get("src_node_id") in definitions.values()
+               and row["selector"]["dst_node_id"] in definitions.values()]
+    assert len(between) == 2
+    use, = [row for row in between if row["selector"]["relation"] == "USES_DEFINITION"]
+    contains, = [row for row in between if row["selector"]["relation"] == "CONTAINS"]
+    assert contains["selector"] == dict(kind="edge", src_node_id=definitions[right],
+        dst_node_id=definitions[left], relation="CONTAINS", ordinal=None)
+    assert use["selector"] == dict(kind="edge", src_node_id=definitions[left],
+        dst_node_id=definitions[right], relation="USES_DEFINITION", ordinal=None)
+    asts = {row["unit_id"]: row["record_cid"] for row in graph["ast_records"]}
+    assert use["semantic_companion_record_cids"] == [
+        asts[left], asts[right], graph["admission_record"]["record_cid"]]
+
+    # Reopen the original request and three independently pinned tables
+    # after removing the entire test workspace, including the live cache.
+    retained = tmp_path / "nested.request"
+    archive = tmp_path / "paired-cache.bin"
+    tables = _archive_physical_v4_tables(material, workspace)
+    archive_raw = wire.encode_parent_replay_value_v1(tables)
+    (tmp_path / "opening-closure.json").write_bytes(_physical_wire(report))
+    retained.write_bytes(raw)
+    archive.write_bytes(archive_raw)
+    archive_sha = hashlib.sha256(archive_raw).hexdigest()
+    shutil.rmtree(workspace)
+    assert not workspace.exists()
+    args = _portable_v4_closure_arguments(retained, pin) + [
+        "--replay-retained-artifacts", "--paired-cache-archive", str(archive),
+        "--paired-cache-archive-sha256", archive_sha, "--include-declared-eligibility",
+    ]
+    status, replay = _validate_closure_with_retained_type_cli(args, capsys)
+    assert status == 0 and replay["status"] == "success", replay
+    assert replay["paired_cache_replay"]["original_physical_custody_reestablished"] is False
+    assert replay["paired_cache_replay"]["archive_sha256"] == archive_sha
+    assert replay["paired_cache_replay"]["table_count"] == 3
+    assert_release_v3_byte_authority_only(replay["closure"])
+    # Dual-view replay adds two explicit custody fields. Every signed
+    # source, edge, eligibility observation and original digest must survive.
+    expected = dict(report, physical_input_replay="embedded-reviewed-artifacts",
+                    original_physical_custody_reestablished=False)
+    assert _physical_wire(replay["closure"]) == _physical_wire(expected)
+    assert not workspace.exists()
 
 
 @pytest.mark.parametrize("shifted", [False, True], ids=["exact", "shifted-selector"])
@@ -5731,6 +6541,36 @@ def test_physical_v4_replays_independently_signed_official_html_dual_view(tmp_pa
     assert not law_path.exists() and not entity_path.exists() and not wrong_law_path.exists()
 
 
+@pytest.fixture(scope="module", params=["repository", "revision"])
+def mismatched_dual_view_retained_law_scope(tmp_path_factory, request):
+    from ipfs_datasets_py.logic.autoformal import legal_parent_parquet_pages as parent_pages
+
+    directory = tmp_path_factory.mktemp("mismatched-dual-view-law-scope")
+    material = _mixed_physical_material(directory / "material", official_dual_view=True)
+    retained = material["mapping"]["law"]["retained_parent"]
+    descriptor = retained["descriptor"]
+    descriptor[request.param] = {"repository": "fictional/another-law", "revision": "f" * 40}[request.param]
+    pin = hashlib.sha256(_physical_wire(descriptor)).hexdigest()
+    preflight = parent_pages.preflight_parent_pages(descriptor, expected_descriptor_sha256=pin)
+    retained.update(descriptor_sha256=pin,
+        preflight_sha256=parent_pages.parent_page_report_sha256(preflight))
+    # Sign the mismatched descriptor with the existing fictional reviewers.
+    # Its rows, path, bytes and preflight are internally consistent.
+    checked = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    return checked["physical_request_raw"], checked["physical_request_sha256"]
+
+
+@pytest.mark.parametrize("retained_replay", [False, True], ids=["live", "detached"])
+def test_physical_v4_refuses_retained_law_from_another_dataset_scope(
+        mismatched_dual_view_retained_law_scope, retained_replay):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    raw, pin = mismatched_dual_view_retained_law_scope
+    with pytest.raises(release.ReleaseCoordinatorError, match="retained law descriptor repository/revision"):
+        release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin,
+            replay_retained_artifacts=retained_replay)
+
+
 def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source, legal_official_document_views as physical_views,
@@ -5757,6 +6597,106 @@ def test_official_dual_view_rejects_repeated_quotation_with_a_valid_selector():
         with pytest.raises(ValueError, match="one unambiguous occurrence"):
             release._official_physical_selector(unit, source, dual["law"], view, selector,
                                                 review_views, physical_views)
+
+
+@pytest.fixture(scope="module")
+def official_alignment_physical_selection(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_official_document_views as physical_views,
+    )
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as signed
+
+    case = signed._lir02_complete_case(
+        tmp_path_factory.mktemp("official-alignment-physical"), bindings, mixed=True)
+    arguments = signed._lir02_arguments(case)
+    prepared = bindings.prepare_bound_norm_component_v2(**arguments)
+    inputs = arguments["norm_preparation_inputs"]
+    unit = inputs["declaration"]["units"][0]
+    assert prepared["context_bindings"][0]["unit_id"] == unit["unit_id"]
+    source = inputs["source_inputs"][unit["unit_id"]]
+    raw = source["raw_bytes"]
+    raw_pin = hashlib.sha256(raw).hexdigest()
+    current = bindings._current_inputs(arguments["binding_replay_inputs"]["history_replay_inputs"])
+    documents = current["adjudication_replay_inputs"]["alignment_replay_inputs"]["document_inputs"]
+    original, = [row for row in documents if row["expected_raw_sha256"] == raw_pin]
+    trusted = {key: original[key] for key in
+               ("descriptor", "expected_descriptor_sha256", "expected_raw_sha256", "expected_raw_bytes")}
+    trusted["limits"] = original["view_report"]["limits"]
+    report = physical_views.prepare_official_document_view(raw, **trusted)
+    assert report == original["view_report"]
+    descriptor = trusted["descriptor"]
+    row = dict(source_url=descriptor["url"], legal_id=descriptor["legal_id"],
+               raw_html_sha256=raw_pin, text=report["document"]["document_text"])
+    pins = dict(descriptor=descriptor, descriptor_sha256=trusted["expected_descriptor_sha256"],
+                report_sha256=original["expected_view_report_sha256"], limits=trusted["limits"])
+    return unit, source, row, pins, report, trusted
+
+
+@pytest.mark.parametrize("damage", [None, "identity", "selector"], ids=["exact", "wrong-identity", "shifted-selector"])
+def test_official_dual_view_replays_the_normalized_alignment_source(official_alignment_physical_selection, damage):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts, corpus_source, legal_official_document_views as physical_views,
+        legal_release_coordinator_v1 as release, legal_statutory_context as review_views,
+    )
+
+    unit, source, row, pins, report, trusted = official_alignment_physical_selection
+    raw = source["raw_bytes"]
+    version, occurrence = unit["source_version"], unit["occurrence"]
+    coordinate_keys = ("start_char", "end_char", "start_utf8", "end_utf8")
+    coordinates = {key: occurrence[key] for key in coordinate_keys}
+    assert version["source_id"] != row["source_url"]
+    assert source["extracted_text"] == row["text"]
+    quote = occurrence["span_text"]
+    if damage == "selector":
+        start, end = occurrence["start_char"], occurrence["end_char"]
+        quote = row["text"][start + 1:end + 1]
+        assert quote != occurrence["span_text"]
+    selector, = physical_views.exact_view_occurrences(
+        report, raw, expected_report_sha256=pins["report_sha256"], text=quote, **trusted)
+    if damage == "identity":
+        body = {key: value for key, value in version.items() if key not in {"record_cid", "cid_scope"}}
+        different = corpus_contracts.seal_record({**body, "release_id": version["release_id"] + ";other-release"})
+        different_occurrence = corpus_source.build_source_occurrence(different,
+            expected_raw_sha256=row["raw_html_sha256"], extracted_text=row["text"],
+            expected_extracted_sha256=version["extracted_view"]["sha256"], **coordinates)
+        unit = dict(unit, source_version=different, occurrence=different_occurrence)
+
+    if damage is None:
+        assert release._official_physical_selector(
+            unit, source, row, pins, selector, review_views, physical_views) == coordinates
+    else:
+        reason = ("normalized official source version differs" if damage == "identity"
+                  else "physical occurrence text differs")
+        with pytest.raises(release.ReleaseCoordinatorError, match=reason):
+            release._official_physical_selector(unit, source, row, pins, selector, review_views, physical_views)
+
+
+@pytest.mark.parametrize("same_occurrence", [True, False], ids=["exact", "other-occurrence"])
+def test_official_normalized_view_disambiguates_repeated_quotes_by_coordinates(
+        official_alignment_physical_selection, same_occurrence):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source, legal_official_document_views as physical_views,
+        legal_release_coordinator_v1 as release, legal_statutory_context as review_views,
+    )
+
+    unit, source, row, pins, report, trusted = official_alignment_physical_selection
+    version = unit["source_version"]
+    first, selected, *_ = physical_views.exact_view_occurrences(
+        report, source["raw_bytes"], expected_report_sha256=pins["report_sha256"],
+        text="covered officer", **trusted)
+    assert first["text"] == selected["text"] and first["occurrence_id"] != selected["occurrence_id"]
+    assert selected["utf8_byte_start"] > selected["char_start"]
+    coordinates = dict(start_char=selected["char_start"], end_char=selected["char_end"],
+                       start_utf8=selected["utf8_byte_start"], end_utf8=selected["utf8_byte_end"])
+    unit = dict(unit, occurrence=corpus_source.build_source_occurrence(
+        version, expected_raw_sha256=row["raw_html_sha256"], extracted_text=row["text"],
+        expected_extracted_sha256=version["extracted_view"]["sha256"], **coordinates))
+    if same_occurrence:
+        assert release._official_physical_selector(
+            unit, source, row, pins, selected, review_views, physical_views) == coordinates
+    else:
+        with pytest.raises(release.ReleaseCoordinatorError, match="normalized reviewed occurrence geometry differs"):
+            release._official_physical_selector(unit, source, row, pins, first, review_views, physical_views)
 
 
 def test_physical_v4_replays_large_complete_official_coordinate_report(tmp_path):
@@ -5918,3 +6858,147 @@ def test_prepare_physical_span_crosswalk_v4_refuses_inexact_selection(
     with pytest.raises(release.ReleaseCoordinatorError):
         release.prepare_physical_span_crosswalk_v4(raw,
             expected_unit_selection_sha256=pin, paired_payload_inputs=material["paired_location"])
+
+
+@pytest.mark.parametrize("operation", ("artifact", "receipt"))
+@pytest.mark.parametrize("boundary", ("after-link", "after-directory-sync"))
+def test_local_coordinator_refuses_published_payload_rewritten_in_place(
+        tmp_path, monkeypatch, operation, boundary):
+    release, path, publish = _local_coordinator_publication(tmp_path, operation)
+    original_link, original_sync = os.link, os.fsync
+    observed = []
+
+    def rewrite():
+        if observed or not path.exists():
+            return
+        before = path.stat()
+        original = path.read_bytes()
+        if operation == "receipt":
+            digest = json.loads(original)["artifacts"][0]["sha256"].encode("ascii")
+            replacement = (b"f" if digest.startswith(b"0") else b"0") + digest[1:]
+            changed = original.replace(digest, replacement, 1)
+        else:
+            assert original == b"payload"
+            changed = b"PAYLOAD"
+        assert changed != original and len(changed) == len(original)
+        path.write_bytes(changed)
+        assert os.path.samestat(before, path.stat())
+        assert path.read_bytes() == changed
+        observed.append(original)
+
+    def link_then_rewrite(source, destination, *args, **kwargs):
+        original_link(source, destination, *args, **kwargs)
+        if destination == path.name:
+            rewrite()
+
+    def sync_then_rewrite(descriptor):
+        original_sync(descriptor)
+        if os.path.samestat(os.fstat(descriptor), path.parent.stat()):
+            rewrite()
+
+    with monkeypatch.context() as patch:
+        if boundary == "after-link":
+            patch.setattr(os, "link", link_then_rewrite)
+        else:
+            patch.setattr(os, "fsync", sync_then_rewrite)
+        with pytest.raises((release.ReleaseCoordinatorError, OSError)):
+            publish()
+
+    assert len(observed) == 1
+    assert not path.exists()
+    assert not list(path.parent.glob(".release-*"))
+    if operation == "receipt":
+        assert (tmp_path / "payload").read_bytes() == b"payload"
+    result = publish()
+    assert path.read_bytes() == observed[0]
+    if operation == "artifact":
+        assert result["sha256"] == hashlib.sha256(observed[0]).hexdigest()
+    else:
+        assert json.loads(path.read_bytes()) == result
+
+
+@pytest.mark.parametrize("fault", [
+    "fdopen-refuses", "fdopen-consumes", "initial-fstat", "stage-replaced",
+])
+def test_retained_handoff_stage_failure_closes_owned_descriptor_and_allows_retry(tmp_path, monkeypatch, fault):
+    import errno
+
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    destination = tmp_path / "saved-eligibility.json"
+    old = tmp_path / "earlier-handoff.json"
+    old.write_bytes(b"independently retained handoff")
+    old_identity = old.stat()
+    foreign = tmp_path / "replacement.json"
+    foreign_bytes = b"independent replacement"
+    if fault == "stage-replaced":
+        foreign.write_bytes(foreign_bytes)
+        foreign_identity = foreign.stat()
+
+    opening, wrapping, inspecting, close = cli.os.open, cli.os.fdopen, cli.os.fstat, cli.os.close
+    opened = []
+    failure = OSError(errno.EIO, "injected retained handoff stage failure")
+
+    def record_open(name, flags, *args, **kwargs):
+        descriptor = opening(name, flags, *args, **kwargs)
+        if flags & os.O_CREAT and flags & os.O_EXCL:
+            opened.append((tmp_path / name, descriptor, inspecting(descriptor)))
+        return descriptor
+
+    def fail_wrap(descriptor, *args, **kwargs):
+        if not opened or descriptor != opened[0][1]:
+            return wrapping(descriptor, *args, **kwargs)
+        if fault == "stage-replaced":
+            os.replace(foreign, opened[0][0])
+        if fault == "fdopen-consumes" and kwargs.get("closefd", True):
+            close(descriptor)
+        raise failure
+
+    def fail_initial_inspection(descriptor):
+        if opened and descriptor == opened[0][1]:
+            raise failure
+        return inspecting(descriptor)
+
+    raw = b'{"retained":"verified"}'
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(cli.os, "open", record_open)
+            if fault == "initial-fstat":
+                patch.setattr(cli.os, "fstat", fail_initial_inspection)
+            else:
+                patch.setattr(cli.os, "fdopen", fail_wrap)
+            with pytest.raises(OSError) as caught:
+                cli._write_new_handoff(destination, raw, maximum_bytes=1024)
+
+        assert caught.value is failure
+        assert len(opened) == 1
+        stage, descriptor, _ = opened[0]
+        with pytest.raises(OSError) as closed:
+            inspecting(descriptor)
+        assert closed.value.errno == errno.EBADF
+        assert not destination.exists()
+        assert old.read_bytes() == b"independently retained handoff"
+        assert os.path.samestat(old.stat(), old_identity)
+        if fault == "stage-replaced":
+            assert stage.read_bytes() == foreign_bytes
+            assert os.path.samestat(stage.stat(), foreign_identity)
+        elif fault != "initial-fstat":
+            assert not stage.exists()
+
+        cli._write_new_handoff(destination, raw, maximum_bytes=1024)
+        assert destination.read_bytes() == raw
+        if fault == "stage-replaced":
+            assert stage.read_bytes() == foreign_bytes
+            assert os.path.samestat(stage.stat(), foreign_identity)
+    finally:
+        # Close a leaked test-owned descriptor even when running on a
+        # failing baseline. A different open file may reuse its number.
+        for _, descriptor, identity in opened:
+            try:
+                remaining = inspecting(descriptor)
+            except OSError as error:
+                if error.errno != errno.EBADF:
+                    raise
+            else:
+                if os.path.samestat(remaining, identity):
+                    close(descriptor)

@@ -102,12 +102,91 @@ The enclosing workspace's
 fictional-fixture qualification and source capture. It creates no statutory
 review decisions or new model results.
 
+## Closing replay for reviewed consumers
+
+Reviewed V2 and V3 consumers replay admission before dispatch and again at
+callback exit. This includes V2 inputs supplied without a bound-source
+handoff. If the supplied review time reaches a declared revocation during a
+callback, the closing replay rejects the result and clears eligibility masks
+on the refusal receipt. The preparation receipt remains historical, and the
+caller remains responsible for callback side effects.
+
+For a bound-source handoff, the source binding claims must also be current
+under the pinned source registry and policy at the downstream review time.
+Replaying the historical source snapshot keeps its original evaluation time
+and the binding's separate civil legal-as-of date.
+
+When a reviewed training cycle's direct parent is an explicit withdrawal, each
+successor assessment must be at or after the parent record's declared UTC
+withdrawal time. Staging checks that time before it writes a successor, and
+decoder preparation repeats the check before consulting the tokenizer. The
+assessment clock and the source binding's legal-as-of date serve separate purposes.
+
+For an active parent, staging uses each component's saved assessment time as
+the lower bound for that component. A new component uses the oldest assessment
+time in the parent. Decoder preparation uses the selected stage's own saved
+assessment times. The saved assessments must match their consumer receipts,
+so a later successor cannot restore eligibility by replaying a review from
+before the parent was assessed.
+
+Mixed V3 staging and decoder preparation replay an explicitly supplied
+current-trust package through the same assessment path as the reviewed
+consumer. The saved assessment binds that package when the stage is
+prepared. Reusing the stage to prepare decoder inputs requires the same
+package and a current passing assessment. A changed package requires a
+fresh stage. A revoked reviewer or missing required package stops
+preparation before tokenization. Stages prepared without a package keep
+their existing replay path.
+
+For a mixed V3 successor, the prior positive stage supplies the trust floor
+for each continuing component. An intervening withdrawal retains that
+floor through its positive predecessor. The successor must retain the
+trust process, mode and policy identity and supply nondecreasing registry
+and revocation generations. When both counters are unchanged, the registry
+digest must match. Decoder preparation checks both the saved stage's
+lineage and the fresh trust replay. A component without an archived trust
+package keeps its existing path.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the
 zero-latent supervised profile above. A permitted training example may
 contain its own complete typed expression and governing definitions.
 It must never supply the answer to a held-out query.
+
+The reviewed joint retriever uses the independently pinned split view from
+the start of retrieval. For a fingerprinted split, it recomputes the
+held-out query's token-set or Unicode fingerprint from the exact text
+submitted for ranking. An omitted or substituted fingerprint stops
+ranking. The V2 and V3 rich-context consumers and the V4 aggregate
+consumer also replay this source check before handing complete TRAIN
+examples to a callback. This protects direct callers that supply their
+own ranked IDs. Older unprofiled splits retain their content-hash check.
+
+For reviewed V2, V3 and V4 retrieval, compare the checkpoint’s
+`training_handoff_sha256` with the returned `current_index_handoff_sha256`
+when tracing a query. The `current_index_differs_from_training` flag
+compares the pair body and the ordered source and formal endpoints.
+A newly reviewed governing definition can change the endpoint admission
+even when the same two uses rank in the same order. A missing historical
+endpoint digest cannot establish equality. The flag is diagnostic.
+The caller still needs current observations and the independently
+selected split. An old snapshot alone cannot reveal a superseding review.
+
+Keep the original checkpoint when refreshing the index. A mismatch
+between observed governing IR and its review stops retrieval. A change
+during projection prevents the result from reaching the caller.
+Use the current endpoint references for subsequent context validation.
+A superseding governing definition requires a fresh source-bound context
+binding. A changed governing observation invalidates the saved context
+before the callback receives it. If the observation changes inside the callback,
+the closing replay withholds the result. Any callback side effects remain
+the caller's responsibility. Ranking alone grants no decoder or legal use.
+
+For very small positive query temperatures, the reviewed retriever
+subtracts the best selected score before division if the usual float32
+scaling would be unsafe. This keeps the best logit at zero and preserves
+ties. Training and the legacy numerical checkpoint path are unchanged.
 
 Before the producer receives context, `evaluate_reviewed_source_span_producer_artifact`
 checks it against the held-out references. When comparing saved reports,
@@ -133,3 +212,21 @@ This is an exact structural check. A paraphrase or a different encoding can
 escape it. Rechecking saved context neither replays a current training
 admission nor revalidates its review signatures. Historical reports retain
 their original digests and scope.
+
+V3 ranked context preparation records the checkpoint from the completed
+ranking candidate, matching V4 aggregate preparation. A retriever refresh
+after ranking cannot relabel the selected examples with the successor
+checkpoint. A signed fictional fixture exercised the actual ranking and
+context replay before replacing the retriever's checkpoint. The archived
+selection remains tied to the original ranking. Live decoder admission
+continues to use its separate policy checks.
+
+## Review time at the producer boundary
+
+Reviewed V2, V3 and V4 evaluations replay current query admission after the
+producer and on both sides of the final rich-context policy callback. The
+review time in each verified replay must be at least as recent as the last
+verified review time used by the evaluator. Equal times and later eligible
+times are supported. A callback that restores an earlier eligible time
+causes the evaluation to refuse its result. The caller supplies the review
+inputs and remains responsible for callback side effects.
