@@ -583,7 +583,7 @@ def test_full_original_inputs_are_regenerated_after_native_execution(
     base, synthetic_compiler, tmp_path, damage
 ):
     original, preparation = base
-    data = deepcopy(original)
+    data = _FIXTURE.copy_signed_case(original, original["signed"])
 
     def mutate():
         inputs = data["review_inputs"]
@@ -609,7 +609,7 @@ def test_original_replay_failures_refuse_before_toolchain_or_process(
     base, monkeypatch, tmp_path, damage
 ):
     original, preparation = base
-    data = deepcopy(original)
+    data = _FIXTURE.copy_signed_case(original, original["signed"])
     if damage == "source":
         inputs = data["review_inputs"]["use_inputs"]["donor_evidence_inputs"]["candidate_inputs"]
         inputs["raw_html"] += b" changed original source"
@@ -680,7 +680,7 @@ def test_independent_pins_and_toolchain_refuse_before_lazy_owners(base, field, v
 @pytest.mark.parametrize("damage", ["mutable_bytes", "oversize_assessment", "duplicate_key", "nonfinite", "review_metadata"])
 def test_bounded_ordinary_inputs_refuse_before_lazy_operation_imports(base, damage):
     original, preparation = base
-    data = deepcopy(original)
+    data = _FIXTURE.copy_signed_case(original, original["signed"])
     if damage == "mutable_bytes":
         data["assessment_raw"] = bytearray(data["assessment_raw"])
     elif damage == "oversize_assessment":
@@ -747,7 +747,7 @@ def test_valid_blocked_reviews_retain_their_outcome_after_conditional_build(
     base, synthetic_compiler, tmp_path, status
 ):
     original, _ = base
-    signed = deepcopy(original["signed"])
+    signed = _FIXTURE.copy_signed_case(original["signed"], original["signed"])
     if status == "pending":
         signed["registry"]["mode"] = signed["policy"]["mode"] = "unavailable"
         signed["registry"]["keys"] = []

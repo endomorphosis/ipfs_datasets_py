@@ -84,8 +84,10 @@ Returned executions retain their exact frozen source project, captured expected
 artifacts and failed receipt when post-run regeneration fails or a compiler
 binary disappears. They cannot acquire compilation qualification through that
 failure. Workspace cleanup and execution errors also prevent success. The
-runner's `process_tree_terminated` field records forced termination; a naturally
-exited successful process may report false there.
+runner records forced termination in `process_tree_terminated`. Successful
+completion requires that field to be `false` even when Lake returns zero
+and all the expected artifacts are present. A truncated log, an inconsistent
+termination reason or a failed version probe also prevents success.
 
 Successful receipts can verify compilation and conditional obligations. Source
 authenticity, reviewed legal meaning, context closure, statutory admission,

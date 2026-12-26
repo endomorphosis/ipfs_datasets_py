@@ -1,5 +1,20 @@
 # Conditional native execution for V2 definition use
 
+## Check process completion before using a receipt
+
+A saved compiler output can exactly match its digest even if the runner
+timed out. The build checks the selected command, process ID, exit status,
+termination reason, resource flags and cleanup before reporting success.
+It keeps the completion check fixed through dispatch. The retained
+reviewed readers apply the same check to the restored result. Record
+failures with the original producer and inputs. Resealing a timeout or
+forced cleanup with new hashes cannot make the run successful.
+
+When reading older preservation or parent packets, require the literal
+boolean `false` for `process_tree_terminated`. True records intervention.
+A numeric zero is malformed. Retain the original packet for diagnosis
+and keep the independent checks on source, lifecycle, modules and axioms.
+
 ## Verify the physical replay archive
 
 Each passing physical replay test records the SHA-256 of its checked

@@ -74,6 +74,23 @@ to finish.
 
 ## Evidence and qualification
 
+A zero exit can coincide with an expired deadline or a forced cleanup
+of descendants. Check the command and native process ID, the reason for
+termination and every failure flag before crediting an artifact. A clean
+result has an integer zero exit, an empty or `completed` termination reason,
+no runner error, no intervention and a confirmed workspace cleanup. The
+boolean fields must be actual booleans. Apply the same checks to version
+probes. A stored artifact size must be an integer and must match the bytes.
+
+To check reuse locally, compare a cold parent build, a warm replay, a
+change to one definition and a clean rebuild of the changed input. In the
+FOL and TDFOL fixtures each family required 13, 0, 6 and 13 module calls
+respectively. The changed build and its clean rebuild agreed on source and
+artifact bytes. Each build also made two version probes. A source change at
+the closing check invalidated the warm result even with zero compiler
+calls. The deliberately broken FOL donor case stopped after one fresh
+compiler diagnostic. These are conditional fixture results on Lean 4.34.1.
+
 Successful compilation requires an actual bounded native invocation for every
 fresh module, exact command and output coverage, unchanged owners/toolchain,
 exact current import artifacts and empty printed axiom-dependency lists for all

@@ -223,6 +223,25 @@ The next coverage work is to replay additional physical records and
 independently review proposed readings. There is no new model, training
 permission, legal approval or full logic equivalence in this release.
 
+### Distinguish clean Lean completion from saved outputs
+
+Check process completion before using native results in a draft or cache.
+The same [completion checks](guides/legal_corpus_incremental.md#evidence-and-qualification)
+now apply to version probes, incremental module runs and the pilot, qualified,
+shared and definition-norm Lake builds. The [reviewed native reader](guides/legal_corpus_definition_use_native_v2.md#check-process-completion-before-using-a-receipt)
+also rejects a resealed failure. Keep prior producers with their archives.
+
+Local controls reproduced 96 failures in the pilot and incremental family
+and 15 more in definition-use and retained packet tests. These controls
+supplied faulty observations. The installed Lean runs checked conditional
+fixtures separately. The definition-use tests now copy signed fixtures
+with the existing helper so opaque Ed25519 signing handles survive copying.
+The old copy operation failed in 15 cases on this host.
+
+Local validation passed 1,075 distinct cases
+including 18 with installed Lean or process controls. This evidence establishes neither legal
+meaning nor permission to train.
+
 ### Finish incremental publication and preserve formula training identities
 
 A recovered incremental build could leave a cache and receipt after
