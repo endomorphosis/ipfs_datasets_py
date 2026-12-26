@@ -1,5 +1,27 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Trace a definition through review
+
+In IPFSLogic 0.26 a word match starts a review. It does not settle the meaning of a statute. For example, when two spans propose definitions of the same term, keep both links. Even if three agents prefer the first meaning, a missing response for the second can leave the result pending.
+
+### Follow one reference
+
+1. Pin the [ipfs_uscode GraphRAG release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). Preserve the physical record ID, exact UTF-8 bytes and half-open byte intervals for each excerpt. Keep the edition and address list with the text. An offset in a projection joined with newlines must be mapped back to its original view before citation.
+2. Build the package using its pinned Lean toolchain. In the library directory, run `lake env lean --run Tools/InspectDefinitionReferences.lean views.bin address.bin spill.bin long.bin hits.bin` on the matching input tapes. Supply both the primary and overflow views. Choose a new output path. The caller verifies the source hashes and completeness of both sets. `DefinitionMatch`, `DefinitionMention`, `DefinitionReference` and `DefinitionRanges` retain positions and alternative readings. In particular, `DefinitionReference.same_record` limits the relation to one source record.
+3. Use `DefinitionCoverage` and `DefinitionRoster` to fix the required questions before requesting evidence. Route work by the full question and link. Keep the original returns and their association with the request. Under `DefinitionReturns`, `DefinitionDispatch` and `DefinitionReview`, a stale or conflicting packet cannot be made current by moving it to the front of the list. Check `DefinitionConsensus.pending` or `DefinitionConsensus.conflict` before attributing an answer.
+4. For the supplied review simulation, use `lake env lean --run Tools/InspectDefinitionDispatch.lean views.bin addresses.bin packets.bin` on its own text and address tapes. The simulation assigns premises and varies returned packets and proof cache state. Its outputs describe those assignments only.
+5. Read `DefinitionReward.issued` together with `protected_text`, `proof_length` and `clause_length`. A local answer needs a resolved review and a valid score for that same request. The comparison checks the represented text and the inverse of the returned term. Only eligible answers compete on length. Dropping a protected reading to save tokens earns no reward.
+
+### Reproduce bounded results
+
+The [reference archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/442e05b8b5801d09fca12f41e95a5a3dbbd200e7/experiments/20261226-ipfs-uscode-definition-references-v1) covers 541,565 views across 62,931 records in this index. It retains 33,678 candidate definitions and 157,328 lexical links at 113,545 sites. Of these sites, 26,590 have alternatives. These counts do not measure how many statutes have been completely formalized. Cross-record scope, applicable editions and the correctness of each interpretation remain open.
+
+The [review archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/8e43954386c052959b219ad878dbd395d8e969df/experiments/20261226-ipfs-uscode-logic-definition-dispatch-v1) uses a smaller set of 8,511 previously inspected training views and 241 constructed views. It checks 16,224 scenarios with simulated agents and premises. Its [GPU checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/bfa95e97fba451bf3dcb3166f2de7835f14f8b3c/experiments/20261226-ipfs-uscode-logic-definition-dispatch-gb10-v1) compare three learning objectives on the same available choices. The decoder receives boundaries and may copy literals. Evaluate free translation and legal accuracy separately. Some trained policies still attempted invalid actions on constructed training examples. The Lean checks withheld payment.
+
+For the temporal counterpart, use `until-kernel-prices` as described below. From the library directory, `lake env lean ../../../../tests/unit/logic/autoformal/fixtures/StoppingFeedback.lean` checks four spellings of one returned goal and refusal examples. Each spelling retains the same inverse and proof obligation. Keep cold and replayed decisions separate when measuring work.
+
+The 0.26 library has 329 modules. The inventory covers 7,248 declarations, including 3,464 theorems. The fixture audit adds 1,450 different declarations. The earlier modal comparison covers 37,323 inputs. Its retained comparison record has SHA-256 `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. The axiom reports apply to the named declarations under the supplied definitions. They confer no legal authority.
+
 ## Replay the Constitution archive
 
 IPFSLogic 0.25 checks a particular transcription of the Constitution in Lean 4. A model may keep every word while changing a rule, or preserve the rule while dropping words. This release compares the two outputs independently.
@@ -2091,6 +2113,18 @@ requires exact input and returned slots and emits the expanded TU1
 record, which retains the complete order and all printed references.
 The older `until-inverse` takes TU1. Neither route chooses a legally
 governing interpretation or resolves a reference to its target.
+
+For a fictional TRAIN example in the stopping grammar, use
+`until-kernel-prices` with the same fields, ordering and four spellings
+as `family-kernel-prices`. Use the complete TU1 source slots, `stopping`
+program and independently returned slots for this example. Bind each
+proof to its checked Lean declaration and each warm lookup to the same
+previously checked record. The command alone cannot authenticate a proof
+or authorize training. `Stop.correspondence` recovers both directions.
+`Stop.veto` prevents a shorter proof or clause from compensating for a
+lost reading, a different program or an unsuccessful reconstruction.
+The prices compare spellings of a single translation. They give no
+legal preference to a particular stopping time or scope.
 
 ### Interpret a reconstructed period
 

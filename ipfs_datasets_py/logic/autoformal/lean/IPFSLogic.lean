@@ -317,3 +317,14 @@ import IPFSLogic.Constitution.ReviewEvidence
 import IPFSLogic.Constitution.Transcription
 import IPFSLogic.Constitution.ArchivePolicy
 import IPFSLogic.Constitution.CheckedFeedback
+import IPFSLogic.USCode.DefinitionMatch
+import IPFSLogic.USCode.DefinitionMention
+import IPFSLogic.USCode.DefinitionReference
+import IPFSLogic.USCode.DefinitionRanges
+import IPFSLogic.USCode.DefinitionConsensus
+import IPFSLogic.USCode.DefinitionCoverage
+import IPFSLogic.USCode.DefinitionRoster
+import IPFSLogic.USCode.DefinitionReturns
+import IPFSLogic.USCode.DefinitionDispatch
+import IPFSLogic.USCode.DefinitionReview
+import IPFSLogic.USCode.DefinitionReward

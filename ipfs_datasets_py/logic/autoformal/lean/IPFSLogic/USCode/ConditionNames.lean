@@ -781,7 +781,10 @@ def best (method : Reduction) (warm : Bool) (t : Text) : Cost :=
 def prices (method : Reduction) (warm : Bool) (t : Text) :=
   (method.spellings t).map fun v => compact (method.best warm t) (method.cost warm v)
 
-def award (method : Reduction) (training : Bool) (fixed observed : Cycle) (cache : Option Cycle)
+-- Keep the verifier fixed at each public entry point. The evidence contract
+-- and the four UTF-8 costs are shared by both reversible grammars.
+private def awardWith {α : Type} (check : Text → Text → Text → Text → Option α)
+    (method : Reduction) (training : Bool) (fixed observed : Cycle) (cache : Option Cycle)
     (seen : List Submission) : Option (List Fraction) :=
   if training = true ∧ fixed.binding ≠ [] ∧ fixed.derivation = method.helper ∧ fixed = observed ∧
       (cache = none ∨ cache = some fixed) ∧
@@ -793,13 +796,14 @@ def award (method : Reduction) (training : Bool) (fixed observed : Cycle) (cache
 variable {method : Reduction} {training : Bool} {x y : Cycle} {cache : Option Cycle}
   {seen : List Submission} {rs : List Fraction}
 
-theorem paid (h : method.award training x y cache seen = some rs) :
+private theorem paidWith {α : Type} (check : Text → Text → Text → Text → Option α)
+    (h : awardWith check method training x y cache seen = some rs) :
     training = true ∧ x.binding ≠ [] ∧ x.derivation = method.helper ∧ x = y ∧
     (cache = none ∨ cache = some x) ∧
     0 < x.program.length ∧ seen = method.spellings x.program ∧
     (∃ c, check x.source x.input x.program x.returned = some c) ∧
     rs = method.prices cache.isSome x.program := by
-  unfold award at h
+  unfold awardWith at h
   split at h
   · rename_i ok
     obtain ⟨a,b,c,d,e,f,j,g⟩ := ok
@@ -808,6 +812,18 @@ theorem paid (h : method.award training x y cache seen = some rs) :
     | none => rw [eq] at g; contradiction
     | some _ => exact ⟨_,rfl⟩
   · contradiction
+
+def award (method : Reduction) (training : Bool) (fixed observed : Cycle) (cache : Option Cycle)
+    (seen : List Submission) : Option (List Fraction) :=
+  awardWith check method training fixed observed cache seen
+
+theorem paid (h : method.award training x y cache seen = some rs) :
+    training = true ∧ x.binding ≠ [] ∧ x.derivation = method.helper ∧ x = y ∧
+    (cache = none ∨ cache = some x) ∧
+    0 < x.program.length ∧ seen = method.spellings x.program ∧
+    (∃ c, check x.source x.input x.program x.returned = some c) ∧
+    rs = method.prices cache.isSome x.program :=
+  paidWith check h
 
 theorem correspondence (h : method.award training x y cache seen = some rs) :
     y.input = y.returned ∧ lexical x.source = some y.input ∧
@@ -1649,6 +1665,74 @@ theorem exact_term {arg : String} (h : check s x (application (w arg)) z = some 
   obtain ⟨a,b,_⟩ := Surface.evidence h
   have r : stopping arg = some (translation p) := by rw [stopping,a]; rfl
   exact ⟨r,by rw [r]; exact (reparse a).trans (congrArg some b)⟩
+
+/-- A negative check rules out exact joint reconstruction, even when both
+    strings are individually well formed. -/
+theorem agreement :
+    (∃ c, check s x y z = some c) ↔
+      expand x = some s ∧ inverse y = some s ∧ expand z = some s := by
+  constructor
+  · rintro ⟨c,h⟩
+    obtain ⟨_,a,_,_,b,d,_⟩ := checked h
+    exact ⟨lexical_iff.mp a,d,b⟩
+  · rintro ⟨i,m,j⟩
+    unfold inverse at m
+    cases a : analyze y with
+    | none => rw [a] at m; contradiction
+    | some c =>
+      rw [a] at m
+      have b : Until.render c = s := Option.some.inj ((reparse a).symm.trans m)
+      have f : Until.parse s = some c := b ▸ (from_program a).2
+      have identify : ∀ {v}, expand v = some s → readSlots v = some c := by
+        intro v h
+        change (readSlots v).map Until.render = some s at h
+        cases r : readSlots v with
+        | none => rw [r] at h; contradiction
+        | some d =>
+          rw [r] at h
+          have k : Until.render d = s := Option.some.inj h
+          have p : Until.parse s = some d := k ▸ (Partial.text source (Partial.term source r).2.2).1
+          exact p.symm.trans f
+      exact ⟨c,Surface.accept a ⟨b,identify i,identify j⟩⟩
+
+open _root_.IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Feedback
+
+/-- Only compiled kernel reductions of the stopping grammar are eligible.
+    The host binds the scripts to compiled declarations and supplies the
+    independently selected TRAIN status. -/
+def award (training : Bool) (fixed observed : Cycle) (cache : Option Cycle)
+    (seen : List Submission) : Option (List Reward.Fraction) :=
+  Reduction.awardWith check .kernel training fixed observed cache seen
+
+variable {training : Bool} {fixed observed : Cycle} {cache : Option Cycle}
+  {seen : List Submission} {rs : List Reward.Fraction}
+
+theorem paid (h : award training fixed observed cache seen = some rs) :
+    training = true ∧ fixed.binding ≠ [] ∧ fixed.derivation = Reduction.kernel.helper ∧
+    fixed = observed ∧ (cache = none ∨ cache = some fixed) ∧
+    0 < fixed.program.length ∧ seen = Reduction.kernel.spellings fixed.program ∧
+    (∃ p, check fixed.source fixed.input fixed.program fixed.returned = some p) ∧
+    rs = Reduction.kernel.prices cache.isSome fixed.program :=
+  Reduction.paidWith check (method := .kernel) h
+
+theorem correspondence (h : award training fixed observed cache seen = some rs) :
+    observed.input = observed.returned ∧ lexical fixed.source = some observed.input ∧
+    target fixed.source = some observed.program ∧ inverse observed.program = some fixed.source ∧
+    expand observed.returned = some fixed.source := by
+  obtain ⟨_,_,_,same,_,_,_,⟨_,ok⟩,_⟩ := paid h
+  cases same
+  obtain ⟨_,a,b,c,d,e,_⟩ := checked ok
+  exact ⟨c,a,b,e,d⟩
+
+/-- No saving on either proof or clause can offset a different translation. -/
+theorem veto (bad : target fixed.source ≠ some observed.program ∨
+    inverse observed.program ≠ some fixed.source ∨ expand observed.returned ≠ some fixed.source) :
+    award training fixed observed cache seen = none := by
+  cases h : award training fixed observed cache seen with
+  | none => rfl
+  | some _ =>
+    obtain ⟨_,_,a,b,c⟩ := correspondence h
+    exact False.elim (bad.elim (· a) (fun k => k.elim (· b) (· c)))
 
 end Stop
 end IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family
