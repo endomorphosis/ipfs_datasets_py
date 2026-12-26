@@ -130,20 +130,13 @@ def make_source_binding(document, raw_html, *, document_revision, scope, candida
 
 
 def _strict_rule_json(raw):
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("duplicate rule JSON field")
-            result[key] = value
-        return result
+    from .span_agreement import parse_rule_json
 
     if type(raw) is dict:
         return json.loads(_wire(raw, MAX_ROW_BYTES))
     _need(type(raw) is str, "rule JSON must be a string or explicit legacy object")
     _need(len(raw.encode()) <= MAX_ROW_BYTES, "rule JSON exceeds row byte bound")
-    return json.loads(raw, object_pairs_hook=pairs,
-                      parse_constant=lambda value: (_ for _ in ()).throw(ValueError("nonfinite rule JSON: " + value)))
+    return parse_rule_json(raw)
 
 
 def _rule(row, *, allow_durations=False):

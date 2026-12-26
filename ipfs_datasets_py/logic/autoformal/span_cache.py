@@ -16,7 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .span_agreement import checked_census_row, compilation_gap_reason, compiler_rule_payload, rule_members
+from .span_agreement import (
+    checked_census_row, compilation_gap_reason, compiler_rule_payload, observed_rule_payload,
+    parse_rule_json, rule_members,
+)
 from .supervisor_queue import EDIT_SCOPES, canonical_bytes
 
 SCHEMA = "uscode-autoformal-span-cache/v1"
@@ -522,16 +525,11 @@ def _validate_cached_rule(rule: Mapping[str, Any]) -> None:
         CanonicalRoundTripIR.from_dict(rule)
 
 
-def _load_rule(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, Mapping):
-        return dict(raw)
-    if not raw:
-        return {}
+def _export_rule(row: Mapping[str, Any]) -> dict[str, Any]:
     try:
-        loaded = json.loads(str(raw))
-    except json.JSONDecodeError:
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
+        return compiler_rule_payload(row)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise SpanCacheError("invalid or conflicting rule evidence") from exc
 
 
 def export_status(row: Mapping[str, Any]) -> str:
@@ -550,9 +548,12 @@ def span_export_fields(row: Mapping[str, Any]) -> dict[str, Any]:
 
     status = export_status(row)
     rule_json = row.get("rule_json")
-    if not isinstance(rule_json, str):
-        rule = row.get("rule") if isinstance(row.get("rule"), Mapping) else {}
-        rule_json = _json(rule) if rule else ""
+    # Preserve an opaque legacy wire value for downstream custody diagnostics.
+    # If another channel is present it must agree before serialization.
+    if "rule" in row or "rules" in row or not isinstance(rule_json, str):
+        rule = _export_rule(row)
+        if not isinstance(rule_json, str) or not rule_json:
+            rule_json = _json(rule) if rule else ""
     term_rows_json = row.get("term_rows_json")
     if not isinstance(term_rows_json, str):
         term_rows = row.get("term_rows") if isinstance(row.get("term_rows"), list) else []
@@ -587,7 +588,7 @@ def _term_rows_from_export(row: Mapping[str, Any], rule: Mapping[str, Any]) -> l
             loaded = []
     elif isinstance(row.get("term_rows"), list):
         loaded = row.get("term_rows")
-    if not isinstance(loaded, list) or "rules" in rule:
+    if not isinstance(loaded, list) or not loaded or "rules" in rule:
         # An older term index may cover only the first rule.
         loaded = terms_from_rule(rule, decompiled=str(row.get("decompiled") or ""))
     rows: list[dict[str, str]] = []
@@ -624,7 +625,7 @@ def group_span_rows(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         status = export_status(row)
         seen.setdefault(legal_id, set()).add(status)
         span_id = str(row.get("source_span_id") or "")
-        rule = _load_rule(row.get("rule") if isinstance(row.get("rule"), Mapping) else row.get("rule_json"))
+        rule = _export_rule(row)
         exported.append(
             {
                 "decompiled": str(row.get("decompiled") or ""),
@@ -1807,7 +1808,7 @@ class SpanCache:
             self.unseal([span_id], reason="source_changed")
             return None
         try:
-            rule = json.loads(row[9]) if row[9] else None
+            rule = parse_rule_json(row[9]) if row[9] else None
             if isinstance(rule, dict):
                 _validate_cached_rule(rule)
         except (TypeError, ValueError, RecursionError):
@@ -2256,7 +2257,7 @@ class SpanCache:
                     "id": span["source_span_id"],
                     "legal_id": span["legal_id"],
                     "reason": reason,
-                    "rule": compiler_rule_payload(result),
+                    "rule": observed_rule_payload(result),
                     "skipped": False,
                     "source_span_id": span["source_span_id"],
                     "text": span["text"],

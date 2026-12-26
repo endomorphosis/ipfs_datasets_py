@@ -13,7 +13,7 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping, Sequence
 
-from .span_agreement import checked_census_row, compilation_gap_reason, compiler_rule_payload, rule_members
+from .span_agreement import checked_census_row, compilation_gap_reason, observed_rule_payload, rule_members
 from .supervisor_todo import (
     GOAL_PREFIX,
     agreement_from_spans,
@@ -2972,7 +2972,7 @@ def recensus_open_todos(
                 "id": str(task.get("id") or span_id),
                 "legal_id": legal_id,
                 "reason": reason,
-                "rule": compiler_rule_payload(result),
+                "rule": observed_rule_payload(result),
                 "skipped": False,
                 "source_span_id": span_id,
                 "text": text,

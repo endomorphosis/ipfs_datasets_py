@@ -411,19 +411,25 @@ def compiled_rows_from_evidence(rows):
         # New multi-rule evidence explicitly carries the complete original
         # list. A legacy singleton alone proves neither count nor completeness.
         if row.get("rule_json"):
-            payload = _object(row["rule_json"])
-            if "rules" in payload:
-                from .span_agreement import rule_members, saved_rules_match
+            from .span_agreement import compiler_rule_payload, rule_members, saved_rules_match
 
-                try:
-                    rules = rule_members(payload)
-                except ValueError as exc:
-                    raise SpanEvidenceError("invalid compiler rule envelope") from exc
-                compiler = row.get("compiler_result", {})
-                if not isinstance(compiler, Mapping) or not saved_rules_match(
-                    compiler, {"rule": rules[0], "rules": rules}
+            payload = _object(row["rule_json"])
+            compiler = row.get("compiler_result", {})
+            repair = _object(row["repair_json"]) if "repair_json" in row else row.get("repair", {})
+            if not isinstance(compiler, Mapping) or not isinstance(repair, Mapping):
+                raise SpanEvidenceError("invalid compiler rule evidence")
+            try:
+                rules = rule_members(payload)
+                # Validate embedded aliases against the wire before copying either.
+                compiler_rule_payload(row)
+            except (TypeError, ValueError, RecursionError) as exc:
+                raise SpanEvidenceError("invalid compiler rule envelope") from exc
+            for observation in (compiler, repair.get("compiler", {})):
+                if not isinstance(observation, Mapping) or not saved_rules_match(
+                    observation, {"rule": payload}
                 ):
                     raise SpanEvidenceError("conflicting compiler rule evidence")
+            if "rules" in payload:
                 restored["compiler_result"] = {**compiler, "rules": rules}
         result.append(
             {

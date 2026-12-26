@@ -37,7 +37,15 @@ def compilation_gap_reason(result: Mapping[str, Any]) -> str:
     text = result.get("decompiled")
     if not isinstance(text, str) or not text.strip():
         return "incomplete_compilation"
-    return _coverage_gap(result)
+    gap = _coverage_gap(result)
+    if gap:
+        return gap
+    try:
+        if not _valid_rule_observations(result):
+            return "invalid_compiler_rules"
+    except (TypeError, ValueError, RecursionError):
+        return "invalid_compiler_rules"
+    return ""
 
 
 def _coverage_gap(result: Mapping[str, Any]) -> str:
@@ -83,6 +91,13 @@ def _checked_flags(row: Mapping[str, Any]) -> dict[str, Any]:
         item.update(agrees=False, reason="invalid_census_flag")
     elif item.get("agrees") is True and incomplete_census_compilation(item):
         item.update(agrees=False, reason="incomplete_compilation")
+    elif item.get("agrees") is True:
+        try:
+            valid = _valid_rule_observations(item)
+        except (TypeError, ValueError, RecursionError):
+            valid = False
+        if not valid or ("source_text" in item and "text" in item and item["source_text"] != item["text"]):
+            item.update(agrees=False, reason="strict_roundtrip_failed")
     return item
 
 
@@ -178,35 +193,107 @@ def rule_occurrence_label(row: Mapping[str, Any], default: str = "") -> str:
     return f"{source}#rule-{row['rule_ordinal']}" if "rule_ordinal" in row else source
 
 
+def parse_rule_json(raw: str) -> Any:
+    """Decode once, rejecting repeated fields and nonfinite values at any depth."""
+    import json
+    import math
+
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("duplicate rule JSON field")
+            result[key] = value
+        return result
+
+    def number(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("nonfinite rule JSON: " + token)
+        return value
+
+    return json.loads(raw, object_pairs_hook=pairs, parse_float=number, parse_constant=number)
+
+
+def _rule_channels(row: Mapping[str, Any]) -> list[Mapping[str, Any]] | None:
+    """Reconcile one observation. Only the compiler's flat 'rule' can be a first-rule alias."""
+    from .supervisor_queue import canonical_bytes
+
+    members = None
+    if "rules" in row:
+        members = [] if row["rules"] == [] else rule_members({"rules": row["rules"]})
+    raw = row.get("rule_json")
+    if raw is not None and raw != "":
+        payload = parse_rule_json(raw) if isinstance(raw, str) else raw
+        if not isinstance(payload, Mapping):
+            raise ValueError("invalid serialized rule")
+        stored = rule_members(payload)
+        if members is not None and canonical_bytes(stored) != canonical_bytes(members):
+            raise ValueError("conflicting serialized rules")
+        members = stored
+    if "rule" in row:
+        rule = row["rule"]
+        if not isinstance(rule, Mapping):
+            raise ValueError("invalid compiler rule")
+        embedded = rule_members(rule)
+        if members is None:
+            members = embedded
+        else:
+            alias = "rules" in row and "rules" not in rule
+            if canonical_bytes(embedded) != canonical_bytes(members[:1] if alias else members):
+                raise ValueError("conflicting compiler rule")
+    if members is not None:
+        canonical_bytes(members)  # Also reject nonfinite values in embedded objects.
+    return members
+
+
+def _valid_rule_observations(row: Mapping[str, Any]) -> bool:
+    """Can a positive result retain all explicitly supplied compiler observations?"""
+    observed = _rule_channels(row)
+    if "rules" in row and not observed:
+        return False
+    compiler = row.get("compiler_result")
+    if compiler is None:
+        return True
+    if not isinstance(compiler, Mapping):
+        return False
+    original = _rule_channels(compiler)
+    if "rules" in compiler and not original:
+        return False
+    return original is None or observed is None or saved_rules_match(row, compiler, first_alias="rules" in compiler)
+
+
 def compiler_rule_payload(result: Mapping[str, Any]) -> dict[str, Any]:
     """Keep the existing one-rule shape and the complete emitted multi-rule AST."""
     from copy import deepcopy
 
-    rules = result.get("rules")
-    if isinstance(rules, list) and rules:
-        return deepcopy({"rules": rules} if len(rules) > 1 else rules[0])
-    rule = result.get("rule")
-    return deepcopy(dict(rule)) if isinstance(rule, Mapping) else {}
+    rules = _rule_channels(result)
+    if not rules:
+        return {}
+    return deepcopy({"rules": rules} if len(rules) > 1 else dict(rules[0]))
+
+
+def observed_rule_payload(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep well-formed partial outputs for diagnostics. Never select a side of a conflict."""
+    try:
+        return compiler_rule_payload(result)
+    except (TypeError, ValueError, RecursionError):
+        return {}
 
 
 def saved_rules_match(row: Mapping[str, Any], result: Mapping[str, Any], *, first_alias: bool = False) -> bool:
-    """Compare all supplied rule channels. A first-rule alias requires a full list."""
+    """Compare supplied aliases and complete lists with the original observation."""
     from .supervisor_queue import canonical_bytes
 
     try:
-        if "rules" in row and (not isinstance(row["rules"], list)
-                              or canonical_bytes(row["rules"]) != canonical_bytes(result.get("rules"))):
-            return False
-        rule = row.get("rule")
-        if rule is None or rule == {}:
+        saved = _rule_channels(row)
+        actual = _rule_channels(result)
+        if saved is None:
             return True
-        if not isinstance(rule, Mapping):
-            return False
-        if "rules" in rule:
-            return canonical_bytes(rule_members(rule)) == canonical_bytes(result.get("rules"))
-        if not first_alias and "rules" not in row and len(result.get("rules") or []) > 1:
-            return False
-        return canonical_bytes(rule) == canonical_bytes(result.get("rule"))
+        if (first_alias and actual and "rules" not in row and not row.get("rule_json")
+                and isinstance(row.get("rule"), Mapping) and "rules" not in row["rule"]):
+            actual = actual[:1]
+        return canonical_bytes(saved) == canonical_bytes(actual)
     except (TypeError, ValueError, RecursionError):
         return False
 
