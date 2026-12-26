@@ -2990,6 +2990,10 @@ end ReaderChecks
 #print axioms IPFSLogic.ProvisionTape.number
 #print axioms IPFSLogic.ProvisionTape.forceWord
 #print axioms IPFSLogic.ProvisionTape.ruleFields
+#print axioms IPFSLogic.ProvisionTape.writeRule
+#print axioms IPFSLogic.ProvisionTape.readRule
+#print axioms IPFSLogic.ProvisionTape.exact_row
+#print axioms IPFSLogic.ProvisionTape.unique_row
 #print axioms IPFSLogic.Provision.Prose.Words
 #print axioms IPFSLogic.Provision.Prose.comparison
 #print axioms IPFSLogic.Provision.Prose.test
@@ -3015,6 +3019,14 @@ end ReaderChecks
 #print axioms IPFSLogic.Provision.Prose.rendered
 #print axioms IPFSLogic.Provision.Prose.return_both
 #print axioms IPFSLogic.Provision.Prose.two_origins
+#print axioms IPFSLogic.Provision.Prose.explain
+#print axioms IPFSLogic.Provision.Prose.transcribe
+#print axioms IPFSLogic.Provision.Prose.explained
+#print axioms IPFSLogic.Provision.Prose.explain_back
+#print axioms IPFSLogic.Provision.Prose.explain_both
+#print axioms IPFSLogic.Provision.Prose.rows
+#print axioms IPFSLogic.Provision.Prose.rows_back
+#print axioms IPFSLogic.Provision.Prose.unique_program
 #print axioms IPFSLogic.Constitution.Archives.rendered
 #print axioms IPFSLogic.Constitution.Archives.rendered_requires_projection
 #print axioms IPFSLogic.Conditions.Program.Input

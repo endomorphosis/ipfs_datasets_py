@@ -208,6 +208,74 @@ theorem two_origins [DecidableEq R] (a b : R) (r : Rule) :
       report (statement b r) (relativeRule b r) := by
   rw [rendered,rendered]
 
+/-- Only the proposed four fields are supplied. There is no register
+    search, clause identifier or wording available to this conversion. -/
+def explain (row : String) : Option String :=
+  (ProvisionTape.readRule row).bind controlled
+
+def transcribe (text : String) : Option String :=
+  (parse text).bind ProvisionTape.writeRule
+
+private theorem bound_value {α β : Type} {v : Option α} {f : α → Option β}
+    {y : β} (h : v.bind f = some y) : ∃ x, v = some x ∧ f x = some y := by
+  cases v with
+  | none => cases h
+  | some x => exact ⟨x,rfl,h⟩
+
+theorem explained {row text : String} (h : explain row = some text) :
+    ∃ r, ProvisionTape.readRule row = some r ∧ controlled r = some text :=
+  bound_value (v := ProvisionTape.readRule row) (f := controlled) h
+
+theorem explain_back {row text : String} (h : explain row = some text) :
+    transcribe text = some row := by
+  obtain ⟨r,p,c⟩ := explained h
+  unfold transcribe
+  rw [exact c]
+  exact ProvisionTape.exact_row p
+
+/-- Reopening the sentence reconstructs both formula trees under any
+    supplied applicability key. No key is inferred from the sentence. -/
+theorem explain_both [DecidableEq R] (key : R) {row text : String}
+    (h : explain row = some text) :
+    (parse text).map (statement key) =
+      (ProvisionTape.readRule row).map (statement key) ∧
+    (parse text).map (relativeRule key) =
+      (ProvisionTape.readRule row).map (relativeRule key) := by
+  obtain ⟨r,p,c⟩ := explained h
+  rw [p]
+  exact return_both ((rendered key r).trans c)
+
+/-- Refuse the whole program if any line fails. Repeated occurrences
+    and their ordering are significant. -/
+def rows (read : String → Option String) : List String → Option (List String)
+  | [] => some []
+  | x :: xs => do return (← read x) :: (← rows read xs)
+
+theorem rows_back {program sentences : List String}
+    (h : rows explain program = some sentences) :
+    rows transcribe sentences = some program := by
+  induction program generalizing sentences with
+  | nil =>
+    cases h
+    rfl
+  | cons row tail ih =>
+    rw [rows] at h
+    cases e : explain row with
+    | none => rw [e] at h; cases h
+    | some sentence =>
+      rw [e] at h
+      cases t : rows explain tail with
+      | none => rw [t] at h; cases h
+      | some rest =>
+        rw [t] at h
+        cases h
+        rw [rows,explain_back e,ih t]
+        rfl
+
+theorem unique_program {a b sentences : List String}
+    (h : rows explain a = some sentences) (k : rows explain b = some sentences) : a = b :=
+  Option.some.inj ((rows_back h).symm.trans (rows_back k))
+
 namespace Examples
 
 private def guardCase : Gate :=
@@ -221,6 +289,51 @@ private def edited (a b : String) : Option Rule := parse (sentence.replace a b)
 private def vote (n d : Nat) : Gate := share "ayes" "members" .atLeast n d
 private def shareCase (n d : Nat) : Rule :=
   {proposal with content := .either (vote n d) (quantity "days" .below 10)}
+
+private def row := "Panel\tp:vote p:suspended ! &\tpower\ts:ayes:members:ge:2:3 q:days:lt:10 |"
+#guard ProvisionTape.readRule row == some proposal
+#guard ProvisionTape.writeRule proposal == some row
+#guard explain row == some sentence
+#guard transcribe sentence == some row
+
+private def change (a b : String) := explain (row.replace a b)
+private def swapped : Rule :=
+  {proposal with antecedent := .opposite (.both (positive "vote") (positive "suspended"))}
+#guard change "Panel" "Board" == some (render {proposal with bearer := "Board"})
+#guard change "power" "no:power" == some (render {proposal with force := .lacks .power})
+#guard change " ! &" " & !" == some (render swapped)
+#guard change ":lt:" ":le:" == some (render
+  {proposal with content := .either (vote 2 3) (quantity "days" .atMost 10)})
+#guard change ":2:3" ":1:3" == some (render (shareCase 1 3))
+#guard change "suspended" "Suspended" == some (render
+  {proposal with antecedent := .both (positive "vote") (.opposite (positive "Suspended"))})
+#guard (change "Panel" "Pαnel").isNone
+#guard (change "Panel" "").isNone
+#guard (change "Panel" "Panel\tOne").isNone
+#guard (change "p:vote" "! p:vote").isNone
+#guard (change "p:vote" "").isNone
+#guard (change "p:vote" "p:").isNone
+#guard (change "p:vote" "p:vote ").isNone
+#guard (change "vote" "yes:no").isNone
+#guard (change "power" "may").isNone
+#guard (change "power" "no:permit").isNone
+#guard (change "members" "ayes").isNone
+#guard (change ":ge:" ":gte:").isNone
+#guard (change ":2:3" ":0:0").isNone
+#guard (change ":2:3" ":4:3").isNone
+#guard (change ":10" ":010").isNone
+#guard (change ":10" ":-10").isNone
+#guard (change ":10" ":1.0").isNone
+#guard (change " |" "").isNone
+#guard (change " |" " | &").isNone
+#guard (change " |" " |\n").isNone
+#guard (change " |" " |\t").isNone
+#guard (explain "Panel\t1\tduty\t1").isNone
+#guard (rows explain [row,"",row]).isNone
+private def second := "Board\t1\tpermit\tp:issue"
+private def other := "For role Board when applicable and ( true ) then the permission is ( fact issue holds ) ."
+#guard (rows explain [row,second,row,row]) == some [sentence,other,sentence,sentence]
+#guard (rows transcribe [sentence,other,sentence,sentence]) == some [row,second,row,row]
 
 #guard render proposal == sentence
 #guard controlled proposal == some sentence

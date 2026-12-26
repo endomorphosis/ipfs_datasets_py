@@ -4094,6 +4094,40 @@ second project without Constitution modules or transcripts. There were
 field and one duplicate retained its reading. The earlier CR1 bytes and
 the paired comparison report were unchanged.
 
+### Explain a proposed rule without the register
+
+Supply only the four tab-separated fields of each rule. The reader needs
+neither the original text nor a list of known readings. For example, this
+fictional rule prohibits voting if the bearer is not eligible.
+
+```sh
+printf 'Board\tp:eligible !\tbar\tp:vote' > proposal.tsv
+lake env lean --run Tools/ReadProvisionProse.lean explain proposal.tsv explanation.txt
+lake env lean --run Tools/ReadProvisionProse.lean explanation.txt recovered.tsv
+cmp proposal.tsv recovered.tsv
+```
+
+Separate rules with a single LF and omit the final LF. Each condition
+and content field must leave exactly one expression on its own postfix
+stack. The reader refuses the entire batch on malformed input. Use fresh
+output paths and check for a successful exit before reading them.
+
+`ProvisionTape.exact_row` checks the canonical spelling of each accepted
+row. `Prose.rows_back` preserves order and multiplicity across the two
+directions. `Prose.explain_both` recovers the temporal and bearer-relative
+formula trees for any supplied applicability key. A name such as
+`eligible` is still an uninterpreted symbol.
+
+To replay the recorded proposals, use the four columns from the previous
+example as the sole input to `explain` and compare the result to
+`controlled.txt`. The 410 rows at 251 intervals include 399 distinct
+field sequences. The 34,849-byte input has SHA-256
+`2daefbb6d404608b699857cfd02b01974957e258eb39cb7fdf7e344b7f748eba`.
+The 72,614-byte controlled reading has SHA-256
+`81c2733a4b3d45ffeef74ac045714281e26c8a61c51698cf0e5a7b54005f6cbc`.
+These checks measure preservation of a chosen rule. They give no evidence
+of agreement with the original wording or legal approval.
+
 ## Evaluate conditions with incomplete evidence
 
 The printed sentence can tell us that a vote threshold matters. It

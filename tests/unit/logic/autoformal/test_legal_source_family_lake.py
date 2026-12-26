@@ -4583,6 +4583,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("Constitution/Archives", "inlineText [194,160] raw", "inlineText [32] raw"),
     ("ProvisionInverse", "if t = u then some t else none", "if t.2 = u.2 then some t else none"),
     ("ProvisionInverse", ".unary .permissible g => do return (.norm .permission,← parseTree g)", ".unary .permissible g => do return (.norm .obligation,← parseTree g)"),
+    ("ProvisionTape", "| [\"!\"] => return .deny", "| [\"!\"] => return .top"),
     ("ProvisionProse", "guard (0 < m && n ≤ m)", "guard (0 < m)"),
     ("ProvisionProse", "guard (valid a && valid d && a != d)", "guard (valid a && valid d)"),
     ("ProvisionProse", "\"the\" :: \"bearer\" :: \"lacks\" :: t => do", "\"the\" :: \"bearer\" :: \"keeps\" :: t => do"),
@@ -5144,9 +5145,17 @@ def test_lean_logic_library_replays_provision_register():
         assert re.search(rf"^theorem {regression}\b", fixture, re.MULTILINE)
         assert fixture.splitlines().count(f"#print axioms IPFSLogic.Tests.{name}.{regression}") == 1
         assert not re.search(r"^\s*(axiom|sorry|admit)\b", fixture, re.MULTILINE)
+    for module, symbols in {
+        "ProvisionTape": ("writeRule", "readRule", "exact_row", "unique_row"),
+        "Provision.Prose": ("explain", "transcribe", "explained", "explain_back", "explain_both",
+                            "rows", "rows_back", "unique_program"),
+    }.items():
+        for symbol in symbols:
+            assert checks.count(f"#print axioms IPFSLogic.{module}.{symbol}") == 1
     tools = tests.parent / "Tools"
     readers = (
         ("InspectRegister", "Constitution.Matched"),
+        ("ReadProvisionProse", "ProvisionProse"),
         ("ScoreSeparator", "USCode.Separator"),
         ("ReplaySeparator", "USCode.Separator"),
     )
