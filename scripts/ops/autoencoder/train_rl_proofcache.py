@@ -170,6 +170,9 @@ def main():
     ap.add_argument("--lean-workers", type=int, default=8)
     ap.add_argument("--ddp", action="store_true",
                     help="torchrun multi-GPU: shard batches, NCCL-average grads")
+    ap.add_argument("--shard-id", type=int, default=0)
+    ap.add_argument("--num-shards", type=int, default=1)
+    ap.add_argument("--elite-min-r", type=float, default=0.8)
     args = ap.parse_args()
 
     if args.ddp:
@@ -240,7 +243,12 @@ def main():
                 f.write(json.dumps(e) + "\n")
 
     rows = [r for r in load_rows(args.data_root, "train") if r.get("lean") and r.get("text")]
+    if args.num_shards > 1:
+        rows = [r for r in rows
+                if int(hashlib.sha256((r["text"] + r["lean"]).encode()).hexdigest(), 16)
+                % args.num_shards == args.shard_id]
     val_rows = [r for r in load_rows(args.data_root, "validation") if r.get("lean") and r.get("text")]
+    elite_path = os.path.join(args.output_dir, "elites.jsonl")
     print(f"train rows: {len(rows)} val rows: {len(val_rows)} cache entries: {len(cache)}", flush=True)
     order = list(range(len(rows)))
     random.Random(args.seed).shuffle(order)
@@ -320,6 +328,15 @@ def main():
             rewards.append(reward_for(next(ok_iter) if done else False, b, gi) if done else -1.0)
         R = torch.tensor(rewards, dtype=torch.float32).view(args.batch_size, args.k)
         t_verify = time.time()
+        if is_main:
+            with open(elite_path, "a") as ef:
+                for (_k, _p, b), done, rwd, prmpt in zip(
+                        items, complete, R.view(-1).tolist(),
+                        [p for p in prompts for _ in range(args.k)]):
+                    if done and rwd >= args.elite_min_r:
+                        ef.write(json.dumps({"sha256": _k, "profile": _p,
+                                             "prompt": prmpt, "lean": b,
+                                             "reward": round(rwd, 4)}) + "\n")
 
         # Leave-one-out advantages + gold NLL (lean-policy loss form).
         full = torch.cat([rep_ids, new_tok], dim=1)[:, -args.max_len:]
