@@ -166,8 +166,14 @@ def main():
 
     if args.init_hf:
         import glob as _glob
-        sfs = sorted(_glob.glob(os.path.join(args.init_hf, "*.safetensors")))
-        assert len(sfs) == 1, f"expected one safetensors file in {args.init_hf}"
+        sfs = []
+        for _ in range(6):
+            sfs = sorted(f for f in _glob.glob(os.path.join(args.init_hf, "*.safetensors"))
+                         if os.path.getsize(f) > 0)
+            if len(sfs) == 1:
+                break
+            time.sleep(10)
+        assert len(sfs) == 1, f"expected one safetensors file in {args.init_hf}, found: {sfs}"
         assert sha256_file(sfs[0]) == args.init_sha256, "init weights hash mismatch"
     else:
         assert args.init_weights and sha256_file(args.init_weights) == args.init_sha256, "init weights hash mismatch"
