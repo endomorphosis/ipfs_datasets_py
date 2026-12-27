@@ -3002,3 +3002,23 @@ def test_locative_jurisdiction_scope_renders_inside_opaque_object(scope):
     rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
     assert rendered.status is OperationStatus.SUCCESS
     assert rendered.text == f"State must not deny to any person {scope} the equal protection of the laws."
+
+
+def test_locative_place_scope_renders_inside_opaque_object():
+    rule = CanonicalRule("F", "person", "be", "eligible to that office who has not attained within the united states")
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == (
+        "Person must not be eligible to that office who has not attained within the united states."
+    )
+
+
+@pytest.mark.parametrize("phrase", [
+    "publications available within the week",
+    "publications available within the day",
+])
+def test_temporal_within_phrase_stays_reserved_for_the_temporal_facet(phrase):
+    rule = CanonicalRule("O", "secretary", "make", phrase)
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.ABSTAINED
+    assert rendered.error.details == {"facet": "object", "delimiter": "within"}

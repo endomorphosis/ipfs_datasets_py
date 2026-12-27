@@ -193,11 +193,12 @@ def _require_unambiguous_qualifier_surface(
         if delimiter in words:
             if (delimiter == "within" and facet in {"action", "object"}
                     and (_has_deictic_document_scope(words)
-                         or _has_locative_jurisdiction_scope(words))):
-                # "within this section/Act/title/..." is locative document
-                # scope, and "within its/their jurisdiction" is locative
-                # place prose, never a temporal qualifier ("within this
-                # week" stays reserved for the temporal facet).
+                         or _has_locative_jurisdiction_scope(words)
+                         or _has_locative_place_scope(words))):
+                # "within this section/Act/title/...", "within its/their
+                # jurisdiction", and "within the United States" are locative
+                # prose, never a temporal qualifier ("within this week"
+                # stays reserved for the temporal facet).
                 continue
             raise _UnsupportedQualifierSurface(facet, delimiter)
 
@@ -227,6 +228,22 @@ def _has_locative_jurisdiction_scope(words: Sequence[str]) -> bool:
         word == "within" and index + 2 < len(words)
         and words[index + 1] in {"its", "their", "his", "her", "our", "your", "this", "that"}
         and words[index + 2] == "jurisdiction"
+        for index, word in enumerate(words)
+    )
+
+
+def _has_locative_place_scope(words: Sequence[str]) -> bool:
+    """True when "within" introduces a named country place.
+
+    "within the United States" is locative prose, never a temporal
+    qualifier: a country cannot head a duration, so no qualifier boundary
+    is ambiguous. ("within the week" stays reserved for the temporal
+    facet: "week" is not a named place.)
+    """
+    return any(
+        word == "within" and index + 3 < len(words)
+        and words[index + 1] == "the"
+        and words[index + 2] == "united" and words[index + 3] == "states"
         for index, word in enumerate(words)
     )
 

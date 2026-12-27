@@ -9,6 +9,7 @@ from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
     _bare_inverted_inheritance_witness,
     _explicit_duty_scope_ranges,
     _finalize_element,
+    _inverted_role_witness,
     analyze_normative_sentence,
     extract_normative_elements,
 )
@@ -290,3 +291,45 @@ def test_bare_inverted_inheritance_witness_rejects_mismatched_slots(actor, actio
 def test_bare_inverted_inheritance_witness_rejects_a_non_scope_support():
     source = "The Secretary shall approve the application; nor deny any timely petition without cause."
     assert _bare_inverted_inheritance_witness(source, (0, 10), actor="Secretary", action="deny") is False
+
+
+def test_subordinate_perfect_modal_keeps_neither_shall_element():
+    source = (
+        "neither shall any Person be eligible to that Office who shall not have attained "
+        "to the Age of thirty five Years."
+    )
+    rows = analyze_normative_sentence(source, "general")
+    assert len(rows) == 1
+    assert rows[0]["norm_type"] == "prohibition"
+    assert rows[0]["subject"] == ["Person"]
+    assert rows[0]["action"] == [
+        "be eligible to that Office who has not attained to the Age of thirty five Years"
+    ]
+    norm = LegalNormIR.from_parser_element(rows[0])
+    assert norm.actor == "Person"
+    assert norm.modality == "F"
+
+
+def test_main_predicate_negation_still_rejects_inverted_head():
+    assert analyze_normative_sentence("nor shall he never return the property.", "general") == []
+
+
+def test_inverted_role_witness_offers_raw_and_flattened_candidates():
+    source = (
+        "neither shall any Person be eligible to that Office who shall not have attained "
+        "to the Age of thirty five Years."
+    )
+    candidates = _inverted_role_witness(source, 0)
+    assert candidates is not None
+    assert [expected["action"] for _, expected, _ in candidates] == [
+        "be eligible to that Office who shall not have attained to the Age of thirty five Years",
+        "be eligible to that Office who has not attained to the Age of thirty five Years",
+    ]
+
+
+def test_inverted_role_witness_stays_single_when_nothing_flattens():
+    source = "nor shall any State deprive any person of life."
+    candidates = _inverted_role_witness(source, 0)
+    assert candidates is not None
+    assert len(candidates) == 1
+    assert candidates[0][1]["action"] == "deprive any person of life"

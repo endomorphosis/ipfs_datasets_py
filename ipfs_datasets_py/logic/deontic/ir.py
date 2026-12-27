@@ -102,22 +102,28 @@ def inverted_modal_unresolved(
             return True
         if evidence is None or evidence.get("support_text") != source[slice(*support)]:
             return True
-        witness = _inverted_role_witness(source, cue.start())
-        if witness is None:
+        candidates = _inverted_role_witness(source, cue.start())
+        if not candidates:
             return True
-        clause, expected, spans = witness
-        if clause != support or any(evidence.get(key, "") != value for key, value in expected.items()):
-            return True
-        for key in ("subject", "modal", "action", "action_verb", "action_object", "action_recipient", "mental_state"):
-            actual = fields.get(key)
-            if spans[key]:
-                if _local_span(actual, len(source)) != tuple(spans[key]):
-                    return True
-            elif actual or key in {"subject", "modal", "action", "action_verb"}:
-                return True
-        for alias, key in (("actor", "subject"), ("modality", "modal"), ("deontic_operator", "modal")):
-            if alias in fields and _local_span(fields[alias], len(source)) != tuple(spans[key]):
-                return True
+        for clause, expected, spans in candidates:
+            if clause != support or any(
+                evidence.get(key, "") != value for key, value in expected.items()
+            ):
+                continue
+            for key in ("subject", "modal", "action", "action_verb", "action_object", "action_recipient", "mental_state"):
+                actual = fields.get(key)
+                if spans[key]:
+                    if _local_span(actual, len(source)) != tuple(spans[key]):
+                        break
+                elif actual or key in {"subject", "modal", "action", "action_verb"}:
+                    break
+            else:
+                for alias, key in (("actor", "subject"), ("modality", "modal"), ("deontic_operator", "modal")):
+                    if alias in fields and _local_span(fields[alias], len(source)) != tuple(spans[key]):
+                        break
+                else:
+                    return False
+        return True
     return False
 
 

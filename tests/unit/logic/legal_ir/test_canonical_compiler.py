@@ -2746,6 +2746,18 @@ def test_unrepresented_directive_is_visible_after_a_supported_rule(tail, cue):
         assert source[issue.start:issue.end] == cue
 
 
+def test_subordinate_perfect_modal_needs_no_operator_ownership():
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+        unrepresented_deontic_operator_spans,
+    )
+
+    source = "neither shall any Person be eligible who shall not have attained Years."
+    assert unrepresented_deontic_operator_spans(source, owned_spans=[(0, 13)]) == ()
+    control = "The agency must file notice. The clerk shall retain record."
+    assert [control[start:end] for start, end in
+            unrepresented_deontic_operator_spans(control, owned_spans=[(11, 15)])] == ["shall"]
+
+
 def test_operator_coverage_does_not_use_an_unrelated_coarse_sentence_span():
     source = "The agency must file notice; the clerk need not retain record."
     result = TypedDeonticCanonicalCompiler().compile(_request(source))
@@ -5529,6 +5541,8 @@ def test_flat_routes_report_nested_modal_predicates(modal, operator, action, own
     'The agency must file notice titled "Be required to file".',
     'The agency must publish a notice titled "Be able to file".',
     "The agency must notify eligible applicants.",
+    "The agency must be eligible to that Office.",
+    "The agency must remain eligible to the program.",
 ])
 def test_nested_modal_guard_preserves_direct_modalities_ordinary_passives_and_titles(source):
     from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
@@ -5539,6 +5553,42 @@ def test_nested_modal_guard_preserves_direct_modalities_ordinary_passives_and_ti
     assert element["promotable_to_theorem"] is True
     norm = LegalNormIR.from_parser_element(element)
     assert build_deontic_formula_record_from_ir(norm)["proof_ready"] is True
+
+
+def test_predicate_surface_match_ignores_comma_presentation() -> None:
+    norm = _Norm(
+        {
+            "modality": "prohibition",
+            "norm_type": "prohibition",
+            "actor": "Person",
+            "action": "be eligible to that Office, and been a Resident",
+            "action_verb": "be",
+            "action_object": "eligible to that Office and been a Resident",
+            "conditions": [],
+            "exceptions": [],
+            "temporal_constraints": [],
+        }
+    )
+    vocabulary = _vocabulary(
+        actors=("person",),
+        actions=("be",),
+        objects=("eligible_to_that_office_and_been_a_resident",),
+        qualifiers=(),
+    )
+    projected = project_legal_norms((norm,), vocabulary)
+    assert projected.to_dict() == {
+        "rules": [
+            {
+                "modality": "F",
+                "actor": "person",
+                "action": "be",
+                "object": "eligible_to_that_office_and_been_a_resident",
+                "conditions": [],
+                "exceptions": [],
+                "temporal": [],
+            },
+        ]
+    }
 
 
 @pytest.mark.parametrize(("predicate", "reason"), [

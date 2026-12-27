@@ -5913,6 +5913,21 @@ _INVERTED_SUBJECT_RE = re.compile(
 _INVERTED_COMMA_SUBJECT_RE = re.compile(
     rf"^(?P<subject>.+?)\s*,\s*(?P<action>{_INVERTED_VERB}.+)$", re.IGNORECASE,
 )
+# A subordinate perfect-modal qualifier ("who shall not have attained")
+# carries its own negation. That "not"/"never" never negates the operative
+# predicate, so the second-negative guard must not see it.
+_SUBORDINATE_PERFECT_MODAL_RE = re.compile(
+    r"\b(?:who|which|that)\s+(?:shall|must|may|will|can|could|should|might)\s+"
+    r"(?:not|never)\s+have\s+[A-Za-z][A-Za-z0-9'’\-]*",
+    re.IGNORECASE,
+)
+
+
+def _without_subordinate_perfect_modals(action_text: str) -> str:
+    """Mask subordinate perfect-modal qualifiers before negation checks."""
+    return _SUBORDINATE_PERFECT_MODAL_RE.sub(
+        lambda match: " " * len(match.group(0)), action_text,
+    )
 _EMBEDDED_RELATIVE_SUBJECT_RE = re.compile(r"^(?:and|or|but)\s+those\b", re.IGNORECASE)
 _INFINITIVE_SUBJECT_RE = re.compile(r"^to\s+[A-Za-z]+$", re.IGNORECASE)
 _CLAUSE_LEAD_RE = re.compile(
@@ -6168,17 +6183,24 @@ def _split_inverted_action(action_text: str, negative_modal: str | None) -> re.M
                 r"[A-Za-z-]+\s+(?:a|an|the|any|each|every|such)\s+", actor, re.I
             ):
                 return None
-        if re.search(r"\b(?:not|never)\b", _opaque_quoted_view(match["action"]), re.I):
+        if re.search(
+            r"\b(?:not|never)\b",
+            _opaque_quoted_view(_without_subordinate_perfect_modals(match["action"])),
+            re.I,
+        ):
             return None
     return match
 
 
 def _inverted_role_witness(
     sentence: str, cue_start: int,
-) -> tuple[tuple[int, int], dict[str, str], dict[str, list[int]]] | None:
+) -> list[tuple[tuple[int, int], dict[str, str], dict[str, list[int]]]] | None:
     """Derive the head from its source without re-entering export readiness."""
     # A semicolon duty includes the local qualifiers in the support span.
     # Limit both modal matching and field searches to the owning clause.
+    # One candidate is returned per predicate normalization the element
+    # pipeline may apply: the raw predicate (literal inverted path) and the
+    # flattened relative-shall form (modal-clause path).
     scope = next((pair for pair in _explicit_duty_scope_ranges(sentence)
                   if pair[0] <= cue_start < pair[1]), None)
     head = _MODAL_RE.match(sentence, cue_start, scope[1] if scope else len(sentence))
@@ -6195,16 +6217,19 @@ def _inverted_role_witness(
     start, end = offset + parts.start("action"), head.end("action")
     if scope:
         end = len(sentence[:end].rstrip(" ,;:\t\r\n"))
-    spans = _complete_field_spans(sentence[:end], actor, predicate, {
-        "subject": [offset + parts.start("subject"), offset + parts.end("subject")],
-        "action": [start, end], "modal": list(head.span("modal")),
-    })
-    values = {
-        "actor": actor, "action": predicate, "action_verb": _first_verb(predicate),
-        "action_object": _action_object(predicate), "mental_state": _mental_state(predicate),
-        "recipient": extract_action_recipient(predicate),
-    }
-    return scope or head.span(), values, spans
+    candidates = []
+    for text in dict.fromkeys((predicate, _flatten_relative_shall(predicate))):
+        spans = _complete_field_spans(sentence[:end], actor, text, {
+            "subject": [offset + parts.start("subject"), offset + parts.end("subject")],
+            "action": [start, end], "modal": list(head.span("modal")),
+        })
+        values = {
+            "actor": actor, "action": text, "action_verb": _first_verb(text),
+            "action_object": _action_object(text), "mental_state": _mental_state(text),
+            "recipient": extract_action_recipient(text),
+        }
+        candidates.append((scope or head.span(), values, spans))
+    return candidates
 
 
 def _bare_inverted_inheritance_witness(

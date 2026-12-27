@@ -163,7 +163,10 @@ NESTED_MODAL_PREDICATE_UNREPRESENTED = "unrepresented_nested_modal_predicate"
 _NESTED_MODAL_PREDICATE = re.compile(
     r"\s*(?:(?:not|[a-z]+ly)\s+){0,3}(?:be|become|remain)\s+(?:(?:not|[a-z]+ly)\s+){0,3}"
     r"(?:(?:required|obligated|compelled|authorized|entitled|allowed|permitted|forbidden"
-    r"|able|unable|eligible|ineligible)\s+to"
+    # "to" plus a noun phrase ("eligible to that Office") is an adjectival
+    # complement, never a second duty. Only "to" plus a verb infinitive
+    # ("required to file") nests another modality.
+    r"|able|unable|eligible|ineligible)\s+to(?!\s+(?:a|an|the|this|that|these|those|some|any|no|every|each|such|my|your|his|her|its|our|their|it|them|him|us|me)\b)"
     r"|(?:prohibited|forbidden|excused|exempt(?:ed)?)\s+from"
     r"|(?:under|subject\s+to)\s+(?:an?|the|no)\s+(?:obligation|duty)\s+to)\b",
     re.IGNORECASE,
@@ -1221,6 +1224,10 @@ def unrepresented_deontic_operator_spans(
     source: str, *, owned_spans: list[tuple[int, int]],
 ) -> tuple[tuple[int, int], ...] | None:
     """Find observed cues outside represented modal and qualifier spans."""
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _SUBORDINATE_PERFECT_MODAL_RE,
+    )
+
     covered: list[tuple[int, int]] = []
     for start, end in sorted(owned_spans):
         if covered and start <= covered[-1][1]:
@@ -1228,11 +1235,18 @@ def unrepresented_deontic_operator_spans(
             covered[-1] = (lower, max(upper, end))
         else:
             covered.append((start, end))
+    # A subordinate perfect-modal qualification ("who shall not have
+    # attained") carries its own modal, but that modal is never the
+    # sentence's operative duty: the qualification is consumed into the
+    # operative action, whose own coverage is checked separately.
+    subordinate = [match.span() for match in _SUBORDINATE_PERFECT_MODAL_RE.finditer(source)]
 
     quoted = _quoted_mask(source, include_unclosed=False)
     index = 0
     uncovered = []
     for match in _DEONTIC_CUE.finditer(source):
+        if any(begin <= match.start() and match.end() <= finish for begin, finish in subordinate):
+            continue
         start, end = match.span()
         while index < len(covered) and covered[index][1] <= start:
             index += 1

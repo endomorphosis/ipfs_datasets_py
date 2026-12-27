@@ -949,6 +949,16 @@ def _observed_predicate_surfaces(
 
 
 def _matches_core_predicate(observed: str, observed_object: str, rule: CanonicalRule) -> bool:
+    if _matches_core_predicate_text(observed, observed_object, rule):
+        return True
+    # Commas are presentation: the object atom normalizes them away while
+    # the observed predicate retains the source punctuation.
+    return _matches_core_predicate_text(
+        observed.replace(",", ""), observed_object.replace(",", ""), rule,
+    )
+
+
+def _matches_core_predicate_text(observed: str, observed_object: str, rule: CanonicalRule) -> bool:
     predicate = _core_surface_key(observed)
     action = _core_surface_key(rule.action)
     if predicate == action:
