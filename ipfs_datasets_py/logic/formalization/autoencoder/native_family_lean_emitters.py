@@ -377,6 +377,11 @@ def supplied_formula(payload):
             'assumptions':['Scalar methods are interpreted functions; multivalued slots and class relations are interpreted predicates.']}
     raise UnsupportedNativeLean('unsupported_source_bound_AST_format:'+str(kind))
 
+def deontic_document(payload, pid):
+    source, meta = canonical_norms(payload)
+    return source, dict(meta, projection_id=pid)
+
+
 def canonical_norms(payload):
     from ...legal_ir.canonical_contracts import CanonicalRoundTripIR
     native=CanonicalRoundTripIR.from_dict(payload)
@@ -497,7 +502,7 @@ def frame_logic_document(payload):
 def emit_projection(row):
     """Return actual Lean definitions or an explicit unsupported exception."""
     payload=row['payload'];family=row['logic_family'];pid=row['projection_id']
-    if pid=='legal-ir/canonical-norms/v1' and family=='deontic': return canonical_norms(payload)
+    if family=='deontic': return deontic_document(payload, pid)
     if isinstance(payload,dict) and {'formula','printed','native_ast','ast_format','source_ref','requirement_id','operator_counts'}<=set(payload):
         return supplied_formula(payload)
     if family in ('tdfol','dcec') and isinstance(payload,dict) and (
