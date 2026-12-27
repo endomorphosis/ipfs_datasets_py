@@ -296,21 +296,31 @@ def main():
         lab = full.clone()
         lab[:, :rep_ids.shape[1]] = -100
         lab[lab == eos_id] = -100
-        out = model(input_ids=full)
-        # Chunked logprob gather: full-vocab softmax over 32 seqs at once
-        # would transient-spike past 24GB. Grad flows through each chunk.
-        tok_lp_parts, m = [], (lab != -100)
-        for s in range(0, full.shape[1], 512):
-            e = min(s + 512, full.shape[1])
-            lp = torch.log_softmax(out.logits[:, s:e].float(), dim=-1)
-            tok_lp_parts.append(lp.gather(-1, full[:, s:e].unsqueeze(-1)).squeeze(-1))
-            del lp
-        token_lp = torch.cat(tok_lp_parts, dim=1)
-        seq_lp = (token_lp * m).sum(-1) / m.sum(-1).clamp_min(1)
-        seq_lp = seq_lp.view(args.batch_size, args.k)
         loo = (R.sum(-1, keepdim=True) - R) / max(args.k - 1, 1)
-        adv = (R - loo).to("cuda")
-        pg_loss = -(adv.detach() * seq_lp).mean()
+        adv = (R - loo).to("cuda").view(-1).detach()
+        # Microbatched policy forward/backward: the full 32-seq logits tensor
+        # (6.4GB bf16 + grads) OOMs a 24GB card. 8 seqs at a time, mean-scaled.
+        n_mb = 4
+        mb_size = full.shape[0] // n_mb
+        opt.zero_grad()
+        pg_sum = 0.0
+        for mb in range(n_mb):
+            sl = slice(mb * mb_size, (mb + 1) * mb_size)
+            out_mb = model(input_ids=full[sl])
+            tok_lp_parts, m_mb = [], (lab[sl] != -100)
+            T = full.shape[1]
+            for s in range(0, T, 512):
+                e = min(s + 512, T)
+                lp = torch.log_softmax(out_mb.logits[:, s:e].float(), dim=-1)
+                tok_lp_parts.append(lp.gather(-1, full[sl][:, s:e].unsqueeze(-1)).squeeze(-1))
+                del lp
+            token_lp = torch.cat(tok_lp_parts, dim=1)
+            del out_mb
+            seq_lp_mb = (token_lp * m_mb).sum(-1) / m_mb.sum(-1).clamp_min(1)
+            pg_mb = -(adv[sl] * seq_lp_mb).mean() / n_mb
+            (2.0 * pg_mb).backward()  # lean-policy 2*(1-E[R]) scale
+            pg_sum += float(pg_mb.detach())
+        pg_loss = torch.tensor(pg_sum, device="cuda")
 
         genc = tok([p + g for p, g in zip(prompts, golds)], return_tensors="pt", padding=True,
                    truncation=True, max_length=args.max_len).to("cuda")
@@ -318,9 +328,8 @@ def main():
         recon = torch.nn.functional.cross_entropy(
             gout.logits[:, :-1].reshape(-1, gout.logits.size(-1)).float(),
             genc["input_ids"][:, 1:].reshape(-1), ignore_index=tok.pad_token_id)
-        loss = recon + 2.0 * pg_loss
-        opt.zero_grad()
-        loss.backward()
+        recon.backward()  # PG grads already accumulated above
+        loss = recon.detach() + 2.0 * pg_loss.detach()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
 
