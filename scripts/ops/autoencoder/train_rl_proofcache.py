@@ -37,6 +37,8 @@ import sys
 import time
 
 import torch
+import torch.distributed as dist
+from torch.nn.parallel import DistributedDataParallel as DDP
 from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
 
 PROMPT = "<|im_start|>formalize:\n%s<|im_end|>\n<|im_start|>answer:\n"
@@ -166,18 +168,30 @@ def main():
     ap.add_argument("--seed", type=int, default=1729)
     ap.add_argument("--eval-every", type=int, default=50)
     ap.add_argument("--lean-workers", type=int, default=8)
+    ap.add_argument("--ddp", action="store_true",
+                    help="torchrun multi-GPU: shard batches, NCCL-average grads")
     args = ap.parse_args()
 
+    if args.ddp:
+        dist.init_process_group("nccl")
+        rank = dist.get_rank()
+        world = dist.get_world_size()
+        torch.cuda.set_device(int(os.environ.get("LOCAL_RANK", rank)))
+    else:
+        rank, world = 0, 1
+    device = f"cuda:{torch.cuda.current_device()}" if args.ddp else "cuda"
+    is_main = rank == 0
+
     assert sha256_file(args.init_weights) == args.init_sha256, "init weights hash mismatch"
-    random.seed(args.seed)
-    torch.manual_seed(args.seed)
+    random.seed(args.seed + rank)
+    torch.manual_seed(args.seed + rank)
     # Remote-node CUDA init is transiently flaky (cuInit error 3 comes and
     # goes with no intervention); wait it out instead of crashing.
     ok = False
     for attempt in range(20):
         try:
             torch.cuda.init()
-            torch.cuda.manual_seed_all(args.seed)
+            torch.cuda.manual_seed_all(args.seed + rank)
             ok = True
             break
         except RuntimeError as e:
@@ -191,28 +205,34 @@ def main():
                                   eos_token="<|im_end|>", pad_token="<|im_end|>")
     cfg = LlamaConfig.from_json_file(args.config)
     cfg.attn_implementation = "sdpa"
-    model = LlamaForCausalLM(cfg).to("cuda", torch.bfloat16)
+    base = LlamaForCausalLM(cfg).to(device, torch.bfloat16)
     ckpt = torch.load(args.init_weights, map_location="cpu", weights_only=True)
-    missing, unexpected = model.load_state_dict(ckpt["state"])
+    missing, unexpected = base.load_state_dict(ckpt["state"])
     assert not missing and not unexpected
-    model.gradient_checkpointing_enable()
-    model.config.use_cache = False
-    model.train()
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    del ckpt
+    base.gradient_checkpointing_enable()
+    base.config.use_cache = False
+    net = DDP(base, device_ids=[int(os.environ.get("LOCAL_RANK", 0))]) if args.ddp else base
+    net.train()
+    opt = torch.optim.AdamW(net.parameters(), lr=args.lr)
 
     sys.path.insert(0, args.repo_root)
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
 
     os.makedirs(args.output_dir, exist_ok=True)
-    proj = LeanProject(os.path.join(args.output_dir, "leanproj"), args.elan_home, rt)
-    cache_path = os.path.join(args.output_dir, "proof_cache.jsonl")
+    tag = f"_r{rank}" if args.ddp else ""
+    proj = LeanProject(os.path.join(args.output_dir, f"leanproj{tag}"), args.elan_home, rt)
+    cache_path = os.path.join(args.output_dir, f"proof_cache{tag}.jsonl")
     cache = {}
-    if os.path.exists(cache_path):
-        with open(cache_path) as f:
-            for line in f:
-                if line.strip():
-                    e = json.loads(line)
-                    cache[e["sha256"]] = e["ok"]
+    for cp in ([cache_path] if not args.ddp else
+               [os.path.join(args.output_dir, f"proof_cache_r{r}.jsonl") for r in range(world)]
+               + [os.path.join(args.output_dir, "proof_cache.jsonl")]):
+        if os.path.exists(cp):
+            with open(cp) as f:
+                for line in f:
+                    if line.strip():
+                        e = json.loads(line)
+                        cache[e["sha256"]] = e["ok"]
 
     def save_cache(entries):
         with open(cache_path, "a") as f:
@@ -258,32 +278,33 @@ def main():
     step_ptr = 0
     for step in range(args.max_steps):
         t_step = time.time()
-        batch_idx = [order[(step_ptr + i) % len(order)] for i in range(args.batch_size)]
-        step_ptr += args.batch_size
+        batch_idx = [order[(step_ptr + rank * args.batch_size + i) % len(order)]
+                     for i in range(args.batch_size)]
+        step_ptr += args.batch_size * world
         prompts = [PROMPT % rows[i]["text"] for i in batch_idx]
         golds = [rows[i]["lean"] for i in batch_idx]
         profs = [rows[i].get("profile", "") for i in batch_idx]
         enc = tok(prompts, return_tensors="pt", padding=True, truncation=True,
-                  max_length=args.max_len - args.max_new).to("cuda")
+                  max_length=args.max_len - args.max_new).to(device)
         in_ids, in_mask = enc["input_ids"], enc["attention_mask"]
 
-        model.eval()
+        base.eval()
         # KV-cache generate: use_cache=False recompute makes sampling ~10x
         # slower and SM-idle. Cache fits (no-grad, ~11GB worst case).
-        model.gradient_checkpointing_disable()
-        model.config.use_cache = True
+        base.gradient_checkpointing_disable()
+        base.config.use_cache = True
         with torch.no_grad():
             rep_ids = in_ids.repeat_interleave(args.k, dim=0)
             rep_mask = in_mask.repeat_interleave(args.k, dim=0)
-            gen = model.generate(rep_ids, attention_mask=rep_mask, max_new_tokens=args.max_new,
-                                 do_sample=True, temperature=args.temperature,
-                                 eos_token_id=eos_id, pad_token_id=eos_id)
-        model.gradient_checkpointing_enable()
-        model.config.use_cache = False
+            gen = base.generate(rep_ids, attention_mask=rep_mask, max_new_tokens=args.max_new,
+                                do_sample=True, temperature=args.temperature,
+                                eos_token_id=eos_id, pad_token_id=eos_id)
+        base.gradient_checkpointing_enable()
+        base.config.use_cache = False
         t_gen = time.time()
         new_tok = gen[:, rep_ids.shape[1]:]
         texts = tok.batch_decode(new_tok, skip_special_tokens=False)
-        model.train()
+        base.train()
 
         items, complete = [], []
         k_profs = [p for p in profs for _ in range(args.k)]
@@ -306,7 +327,7 @@ def main():
         lab[:, :rep_ids.shape[1]] = -100
         lab[lab == eos_id] = -100
         loo = (R.sum(-1, keepdim=True) - R) / max(args.k - 1, 1)
-        adv = (R - loo).to("cuda").view(-1).detach()
+        adv = (R - loo).to(device).view(-1).detach()
         # Microbatched policy forward/backward: the full 32-seq logits tensor
         # (6.4GB bf16 + grads) OOMs a 24GB card. 8 seqs at a time, mean-scaled.
         n_mb = 4
@@ -315,7 +336,7 @@ def main():
         pg_sum = 0.0
         for mb in range(n_mb):
             sl = slice(mb * mb_size, (mb + 1) * mb_size)
-            out_mb = model(input_ids=full[sl])
+            out_mb = net(input_ids=full[sl])
             tok_lp_parts, m_mb = [], (lab[sl] != -100)
             T = full.shape[1]
             for s in range(0, T, 512):
@@ -329,17 +350,17 @@ def main():
             pg_mb = -(adv[sl] * seq_lp_mb).mean() / n_mb
             (2.0 * pg_mb).backward()  # lean-policy 2*(1-E[R]) scale
             pg_sum += float(pg_mb.detach())
-        pg_loss = torch.tensor(pg_sum, device="cuda")
+        pg_loss = torch.tensor(pg_sum, device=device)
 
         genc = tok([p + g for p, g in zip(prompts, golds)], return_tensors="pt", padding=True,
-                   truncation=True, max_length=args.max_len).to("cuda")
-        gout = model(input_ids=genc["input_ids"])
+                   truncation=True, max_length=args.max_len).to(device)
+        gout = net(input_ids=genc["input_ids"])
         recon = torch.nn.functional.cross_entropy(
             gout.logits[:, :-1].reshape(-1, gout.logits.size(-1)).float(),
             genc["input_ids"][:, 1:].reshape(-1), ignore_index=tok.pad_token_id)
         recon.backward()  # PG grads already accumulated above
         loss = recon.detach() + 2.0 * pg_loss.detach()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
         opt.step()
 
         with torch.no_grad():
@@ -348,22 +369,22 @@ def main():
                      "cache_hits": n_hit, "cache_new": n_new,
                      "t": round(time.time() - t_start)}
             trace.append(entry)
-        if (step + 1) % 10 == 0 or step == 0:
+        if is_main and ((step + 1) % 10 == 0 or step == 0):
             print(f"step {step+1}: loss {loss:.4f} R {R.mean():.3f} "
                   f"valid {(R > -1).float().mean():.2f} hits {n_hit} new {n_new} "
                   f"t={time.time()-t_start:.0f}s "
                   f"[gen {t_gen-t_step:.1f}s verify {t_verify-t_gen:.1f}s "
                   f"train {time.time()-t_verify:.1f}s]", flush=True)
 
-        if (step + 1) % args.eval_every == 0:
-            model.eval()
-            model.gradient_checkpointing_disable()
-            model.config.use_cache = True
+        if (step + 1) % args.eval_every == 0 and is_main:
+            base.eval()
+            base.gradient_checkpointing_disable()
+            base.config.use_cache = True
             with torch.no_grad():
                 er, exact = [], 0
                 for vr in val_rows[:16]:
-                    pe = tok(PROMPT % vr["text"], return_tensors="pt").to("cuda")
-                    g = model.generate(**pe, max_new_tokens=args.max_new, do_sample=False,
+                    pe = tok(PROMPT % vr["text"], return_tensors="pt").to(device)
+                    g = base.generate(**pe, max_new_tokens=args.max_new, do_sample=False,
                                        eos_token_id=eos_id, pad_token_id=eos_id)
                     body = tok.decode(g[0][pe["input_ids"].shape[1]:],
                                       skip_special_tokens=False).split("<|im_end|>")[0]
@@ -384,21 +405,40 @@ def main():
                     exact += body.strip() == vr["lean"].strip()
                 trace[-1].update({"eval_R": sum(er) / len(er), "eval_exact": exact / 16})
                 print(f"  eval: R {sum(er)/len(er):.3f} exact {exact}/16", flush=True)
-            model.gradient_checkpointing_enable()
-            model.config.use_cache = False
-            model.train()
+            base.gradient_checkpointing_enable()
+            base.config.use_cache = False
+            base.train()
 
-    torch.save({"state": {k: v.cpu() for k, v in model.state_dict().items()}},
+    if args.ddp:
+        dist.barrier()
+        dist.destroy_process_group()
+    if not is_main:
+        return
+    torch.save({"state": {k: v.cpu() for k, v in base.state_dict().items()}},
                os.path.join(args.output_dir, "model.pt"))
+    if args.ddp:
+        merged, seen = [], set()
+        for r in range(world):
+            cp = os.path.join(args.output_dir, f"proof_cache_r{r}.jsonl")
+            if os.path.exists(cp):
+                for line in open(cp):
+                    if line.strip():
+                        e = json.loads(line)
+                        if e["sha256"] not in seen:
+                            seen.add(e["sha256"])
+                            merged.append(line)
+        with open(os.path.join(args.output_dir, "proof_cache.jsonl"), "w") as f:
+            f.writelines(merged)
     receipt = {"reward_lineage": [
-        "20261218-ipfs-uscode-proof-policy-v1: 1024/(1024+bytes), reject=nostcore",
+        "20261218-ipfs-uscode-proof-policy-v1: 1024/(1024+bytes), reject=no-score",
         "20261218-ipfs-uscode-paired-credit-v1: 0.50+0.20*brev+0.30*word, fail=-1, LOO-PG",
         "20261222-ipfs-uscode-constitution-proof-policy-gb10-v1: cache credit iff valid+exact hit",
         "20261220-ipfs-uscode-lean-policy-gb10-v1: loss = recon + 2*(1-E[R])",
         "20261216-checked-cache-proof-token-learning: cache-first, verify-new-only"],
         "toolchain": TOOLCHAIN, "init_sha256": args.init_sha256,
+        "ddp_world": world,
         "model_sha256": sha256_file(os.path.join(args.output_dir, "model.pt")),
-        "cache_entries": len(cache), "trace": trace}
+        "cache_entries": (len(merged) if args.ddp else len(cache)), "trace": trace}
     json.dump(receipt, open(os.path.join(args.output_dir, "receipt.json"), "w"), indent=1)
     print(f"wrote {args.output_dir}", flush=True)
 
