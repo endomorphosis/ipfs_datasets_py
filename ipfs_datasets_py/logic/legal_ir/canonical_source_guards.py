@@ -232,6 +232,20 @@ _ACTOR_CONNECTIVE_RE = re.compile(r"\b(?:and|or|nor)\b")
 _EXPLICIT_ACTOR_COORDINATION_RE = re.compile(
     r"\b(?:or|nor|both|either|neither|each|respectively)\b|\band\s+(?:the|a|an)\b"
 )
+# A neither/nor coordination exhaustively denies each member, so under a
+# prohibition it distributes exactly ("neither A nor B shall Z" binds A
+# and binds B, with no joint/several ambiguity). Permissions do not
+# distribute (a joint permission stays possible), so only F qualifies.
+_NEITHER_NOR_ACTOR_RE = re.compile(r"\Aneither\b[\s\S]+\bnor\b[\s\S]+\Z")
+# A stative ascription ("shall be held void") attributes a status to each
+# coordinated member rather than directing a performance, so an
+# and-coordination distributes per item. Active predicates ("shall file")
+# keep the joint/several ambiguity and stay unrepresented.
+_STATIVE_ASCRIPTION_RE = re.compile(
+    r"\A(?:be|remain|become|stay)\s+"
+    r"(?:held|deemed|considered|declared|recognized|regarded)\b",
+    re.IGNORECASE,
+)
 _INSTITUTION_NOUN = (
     r"(?:administration|agency|authority|board|bureau|commission|committee|council|"
     r"department|division|institute|office|service)"
@@ -281,9 +295,24 @@ def _participant_identity(text: str) -> str | None:
 
 
 def _unrepresented_actor_coordination(
-    subject: str, selected_actor: str, actor_vocabulary: Iterable[str],
+    subject: str,
+    selected_actor: str,
+    actor_vocabulary: Iterable[str],
+    *,
+    modality: str | None = None,
+    modal_word: str = "",
+    predicate: str = "",
 ) -> bool:
-    """Keep explicit coordinated subjects outside the flat single-actor IR."""
+    """Keep explicit coordinated subjects outside the flat single-actor IR.
+
+    Two distributive coordinations project as joint atoms: a neither/nor
+    subject under a prohibition (De Morgan distribution is exact), and an
+    and-subject under a stative ascription (each member carries the status).
+    A possibility modal at the source keeps the joint-permission ambiguity,
+    so the compiler only applies the neither/nor rule for a necessity
+    modal; an empty modal word means no surface evidence is available
+    (rule-level check) and the resolved F modality governs.
+    """
     def key(text: str) -> str:
         return " ".join(text.replace("_", " ").split()).casefold().removeprefix("the ")
 
@@ -291,14 +320,30 @@ def _unrepresented_actor_coordination(
     parts = _ACTOR_CONNECTIVE_RE.split(name)
     if len(parts) == 1:
         return False
+    if name != key(selected_actor):
+        return True
+    surface = str(modal_word).strip().casefold().split()
+    if (
+        modality == "F"
+        and (not surface or surface[0] in {"shall", "must"})
+        and _NEITHER_NOR_ACTOR_RE.match(name)
+    ):
+        return False
     # A conjunction inside an institutional title can be part of one
     # lexical name. A caller's combined alias alone cannot establish this.
-    if _EXPLICIT_ACTOR_COORDINATION_RE.search(name) or name != key(selected_actor):
+    if _EXPLICIT_ACTOR_COORDINATION_RE.search(name):
         return True
     known_names = {key(atom) for atom in actor_vocabulary}
     if len(parts) != 2 or all(part.strip() in known_names for part in parts):
         return True
     left, right = (part.strip() for part in parts)
+    if (
+        modality == "O"
+        and " or " not in f" {name} "
+        and " nor " not in f" {name} "
+        and _STATIVE_ASCRIPTION_RE.match(" ".join(str(predicate).replace("_", " ").split()))
+    ):
+        return False
     # Require an institutional head with a complement or a shared trailing
     # head. This lexical exception does not authenticate the institution.
     return not (
@@ -820,6 +865,50 @@ def subject_exception_spans(source: object) -> dict[int, tuple[int, int, int]]:
         if body:
             spans[cue.start()] = (cue.end(), cue.end() + len(body), modal.start())
     return spans
+
+
+_RELATIVE_MODAL_QUALIFICATION_RE = re.compile(
+    r"\b(?:who|which|that|whereof|wherein|whereby|whose|whom)\b"
+    r"[\s\S]*\b(?:shall|must|may|will|can|could|should|might)\b",
+    re.IGNORECASE,
+)
+
+
+def uncovered_subject_exception_spans(source: object, qualifier_spans: object) -> dict:
+    """Return subject-exception spans no qualifier span represents.
+
+    A bare participant carve-out ("except the Director") stays
+    unrepresentable even when extracted: the flat actor cannot express an
+    all-but class. Only a clausal circumstance-exception — a qualifier
+    carrying its own relative-clause modal ("except as a punishment ...
+    whereof the party shall have been duly convicted") — is a represented
+    qualifier, and only it drops out. Callers pass the norm's own
+    condition/exception clause spans.
+    """
+    if not isinstance(source, str):
+        return {}
+    spans = subject_exception_spans(source)
+    if not spans:
+        return spans
+    covered: list[tuple[int, int]] = []
+    if isinstance(qualifier_spans, (list, tuple)):
+        for span in qualifier_spans:
+            try:
+                start, finish = int(span[0]), int(span[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if 0 <= start <= finish:
+                covered.append((start, finish))
+    if not covered:
+        return spans
+    return {
+        cue: value for cue, value in spans.items()
+        if not any(
+            start <= value[0] and value[1] <= finish
+            and _RELATIVE_MODAL_QUALIFICATION_RE.search(source[start:finish])
+            for start, finish in covered
+        )
+    }
 
 
 def subject_exception_boundary_view(source: str) -> str:

@@ -3013,6 +3013,21 @@ def test_locative_place_scope_renders_inside_opaque_object():
     )
 
 
+def test_distributive_neither_nor_actor_renders_under_prohibition():
+    rule = CanonicalRule(
+        "F",
+        "neither the united states nor any state",
+        "assume",
+        "or pay any debt or obligation incurred in aid of insurrection",
+    )
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == (
+        "Neither the united states nor any state must not assume "
+        "or pay any debt or obligation incurred in aid of insurrection."
+    )
+
+
 @pytest.mark.parametrize("phrase", [
     "publications available within the week",
     "publications available within the day",

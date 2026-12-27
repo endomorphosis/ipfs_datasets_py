@@ -25,7 +25,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     unresolved_postposed_temporal_period_spans,
     within_event_spans,
     SUBJECT_EXCEPTION_UNREPRESENTED,
-    subject_exception_spans,
+    uncovered_subject_exception_spans,
     _opaque_quoted_view,
     approval_requirement_markers,
     modal_predicate_blockers,
@@ -3748,11 +3748,17 @@ class LegalNormIR:
 
     @property
     def has_unresolved_subject_exception(self) -> bool:
-        return (
-            SUBJECT_EXCEPTION_UNREPRESENTED in self.quality.parser_warnings
-            or (
-                self.canonical_modality in {"O", "P", "F"}
-                and bool(subject_exception_spans(self.source_text))
+        return SUBJECT_EXCEPTION_UNREPRESENTED in self.quality.parser_warnings or (
+            self.canonical_modality in {"O", "P", "F"}
+            and bool(
+                uncovered_subject_exception_spans(
+                    self.source_text,
+                    [
+                        item.get("clause_span")
+                        for item in list(self.conditions) + list(self.exceptions)
+                        if isinstance(item, Mapping)
+                    ],
+                )
             )
         )
 

@@ -1250,6 +1250,7 @@ def _project_legal_norms(
         modal_predicate_blockers,
         separate_scope_provisos,
         subject_exception_spans,
+        uncovered_subject_exception_spans,
     )
 
     if not isinstance(vocabulary, CanonicalAtomVocabulary):
@@ -1328,10 +1329,22 @@ def _project_legal_norms(
                     norm=norm,
                     norm_index=norm_index,
                 ))
+            # An extracted circumstance-exception is a represented qualifier,
+            # not an unrepresentable actor-class carve-out. Only exclusions
+            # no qualifier span covers keep the subject-exception block.
+            uncovered_exclusions = uncovered_subject_exception_spans(
+                source_text,
+                [
+                    item.get("clause_span") or item.get("span")
+                    for field in ("conditions", "exceptions")
+                    for item in _many_values(data.get(field))
+                    if isinstance(item, Mapping)
+                ],
+            )
             if (
                 norm_index in source_exclusions
                 or SUBJECT_EXCEPTION_UNREPRESENTED in retained
-                or subject_exception_spans(source_text)
+                or uncovered_exclusions
             ):
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{SUBJECT_EXCEPTION_UNREPRESENTED}",
@@ -1510,7 +1523,21 @@ def _project_legal_norms(
                 norm_index=norm_index,
             ))
             continue
-        if _unrepresented_actor_coordination(actor_surface, actor, vocabulary.actors):
+        # Distributive coordinations (neither/nor under a necessity
+        # prohibition, and under stative ascription) project as joint atoms;
+        # the guard verifies the distribution from the norm's modality,
+        # surface modal, and predicate.
+        modal_word = ""
+        if isinstance(field_spans, Mapping):
+            modal_span = _local_span(field_spans.get("modal"), len(source_text))
+            if modal_span is not None:
+                modal_word = source_text[modal_span[0]:modal_span[1]]
+        if _unrepresented_actor_coordination(
+            actor_surface, actor, vocabulary.actors,
+            modality={"prohibition": "F", "obligation": "O", "permission": "P"}.get(norm_type),
+            modal_word=modal_word,
+            predicate=str(action_text or ""),
+        ):
             unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(_UnsupportedProjection(
                 code="typed_deontic.unrepresented_actor_coordination",

@@ -48,6 +48,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     passive_by_has_non_actor,
     subject_exception_boundary_view,
     subject_exception_spans,
+    uncovered_subject_exception_spans,
 )
 
 
@@ -2628,9 +2629,16 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
     head_view = sentence
     if exclusions:
         masked = list(sentence)
-        for cue, (_, _, operator) in exclusions.items():
+        for cue, (_, body_end, operator) in exclusions.items():
             start = len(sentence[:cue].rstrip(" ,"))
-            masked[start:operator] = " " * (operator - start)
+            end = _extend_through_subordinate_perfect(sentence, sentence[cue:body_end], body_end)
+            if end > operator and sentence[end:end + 1] in {",", ";"}:
+                # Swallow the closing comma so the matrix subject still
+                # meets the operative modal in the masked view.
+                end += 1
+            else:
+                end = operator
+            masked[start:end] = " " * (end - start)
         head_view = "".join(masked)
     matches = list(_MODAL_RE.finditer(head_view, head_start))
     for index, match in enumerate(matches):
@@ -5928,6 +5936,38 @@ def _without_subordinate_perfect_modals(action_text: str) -> str:
     return _SUBORDINATE_PERFECT_MODAL_RE.sub(
         lambda match: " " * len(match.group(0)), action_text,
     )
+
+
+_RELATIVE_INTRODUCER_RE = re.compile(
+    r"\b(?:who|which|that|whereof|wherein|whereby|whose|whom)\b", re.IGNORECASE,
+)
+# A subordinate perfect-modal tail ("shall have been duly convicted",
+# "shall not have attained") belongs to the relative clause that opens
+# it, never to the matrix duty. The exception reader and the operative
+# head mask must both see through it to the clause boundary.
+_SUBORDINATE_PERFECT_TAIL_RE = re.compile(
+    r"\s*(?:shall|must|may|will|can|could|should|might)\s+"
+    r"(?:not\s+|never\s+)?have\s+[A-Za-z][A-Za-z0-9'’\-]*",
+    re.IGNORECASE,
+)
+
+
+def _extend_through_subordinate_perfect(sentence: str, body: str, body_end: int) -> int:
+    """Extend an exception body through its subordinate perfect-modal clause.
+
+    Returns the first clause boundary after the perfect clause, or the
+    unchanged end when the body does not continue with a relative-clause
+    perfect (the next modal then stays a candidate operative head).
+    """
+    if not _RELATIVE_INTRODUCER_RE.search(body):
+        return body_end
+    tail = _SUBORDINATE_PERFECT_TAIL_RE.match(sentence, body_end)
+    if tail is None:
+        return body_end
+    boundary = re.search(r"[,;]", sentence[tail.end():])
+    if boundary is None:
+        return body_end
+    return tail.end() + boundary.start()
 _EMBEDDED_RELATIVE_SUBJECT_RE = re.compile(r"^(?:and|or|but)\s+those\b", re.IGNORECASE)
 _INFINITIVE_SUBJECT_RE = re.compile(r"^to\s+[A-Za-z]+$", re.IGNORECASE)
 _CLAUSE_LEAD_RE = re.compile(
@@ -7066,7 +7106,13 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
         warnings.append(APPROVAL_NECESSITY_UNRESOLVED)
     if element.get("purpose_adjuncts"):
         warnings.append(PURPOSE_ADJUNCT_UNREPRESENTED)
-    if norm_type in {"obligation", "permission", "prohibition"} and subject_exception_spans(element.get("text")):
+    if norm_type in {"obligation", "permission", "prohibition"} and uncovered_subject_exception_spans(
+        element.get("text"),
+        [
+            detail.get("clause_span")
+            for detail in (element.get("exception_details") or []) + (element.get("condition_details") or [])
+        ],
+    ):
         warnings.append(SUBJECT_EXCEPTION_UNREPRESENTED)
     if norm_type in {"obligation", "permission", "prohibition"}:
         if fronted_case_scope_is_unrepresented(
@@ -7717,6 +7763,11 @@ def _extract_clause_details(
             if match.start() in class_spans:
                 start, end, _ = class_spans[match.start()]
                 clause_end = end
+                extended = _extend_through_subordinate_perfect(
+                    sentence, sentence[start:end], end,
+                )
+                if extended > end:
+                    end = clause_end = extended
             while start < end and sentence[start].isspace():
                 start += 1
             while end > start and sentence[end - 1].isspace():

@@ -54,6 +54,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     FRONTED_CASE_SCOPE_UNREPRESENTED,
     FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
     POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
+    _NEITHER_NOR_ACTOR_RE,
     _opaque_quoted_view,
     _quoted_mask,
     _unrepresented_actor_coordination,
@@ -678,7 +679,11 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         )
     _require_unambiguous_clause_boundaries(rendered, parts)
     _require_operative_clause(rendered, actor, rule.modality)
-    if _unrepresented_actor_coordination(actor, actor, (actor,)):
+    if _unrepresented_actor_coordination(
+        actor, actor, (actor,),
+        modality=rule.modality,
+        predicate=f"{action} {object_surface}",
+    ):
         raise _UnsupportedQualifierSurface(
             "actor", "actor_coordination",
             message="The flat canonical rule cannot preserve this coordinated actor.",
@@ -725,10 +730,14 @@ def _require_operative_clause(text: str, actor: str, modality: str) -> None:
     )
 
     if _has_leading_negated_subject(actor):
-        raise _UnsupportedQualifierSurface(
-            "actor", "negated_subject",
-            message="canonical actor begins with a subject negation",
-        )
+        # A neither/nor actor under a prohibition distributes exactly, so
+        # the joint atom renders. Other negated subjects still abstain.
+        actor_name = " ".join(str(actor).split()).casefold().removeprefix("the ")
+        if not (modality == "F" and _NEITHER_NOR_ACTOR_RE.match(actor_name)):
+            raise _UnsupportedQualifierSurface(
+                "actor", "negated_subject",
+                message="canonical actor begins with a subject negation",
+            )
     # The parser can retain a whole modal disjunction under one operative
     # clause. A successful one-clause surface still cannot represent it.
     if unresolved_modal_disjunction_spans(text, quoted=_quoted_mask(text)) != ():

@@ -5555,6 +5555,83 @@ def test_nested_modal_guard_preserves_direct_modalities_ordinary_passives_and_ti
     assert build_deontic_formula_record_from_ir(norm)["proof_ready"] is True
 
 
+def test_distributive_neither_nor_prohibition_projects_joint_actor() -> None:
+    norm = _Norm(
+        {
+            "modality": "prohibition",
+            "norm_type": "prohibition",
+            "actor": "Neither the United States nor any State",
+            "action": "assume or pay any debt",
+            "action_verb": "assume",
+            "action_object": "or pay any debt",
+            "conditions": [],
+            "exceptions": [],
+            "temporal_constraints": [],
+        }
+    )
+    vocabulary = _vocabulary(
+        actors=("neither_the_united_states_nor_any_state",),
+        actions=("assume",),
+        objects=("or_pay_any_debt",),
+        qualifiers=(),
+    )
+    projected = project_legal_norms((norm,), vocabulary)
+    assert [(rule.modality, rule.actor, rule.action) for rule in projected.rules] == [
+        ("F", "neither_the_united_states_nor_any_state", "assume")
+    ]
+
+
+def test_distributive_stative_and_obligation_projects_joint_actor() -> None:
+    norm = _Norm(
+        {
+            "modality": "obligation",
+            "norm_type": "obligation",
+            "actor": "obligations and claims",
+            "action": "be held illegal and void",
+            "action_verb": "be",
+            "action_object": "held illegal and void",
+            "conditions": [],
+            "exceptions": [],
+            "temporal_constraints": [],
+        }
+    )
+    vocabulary = _vocabulary(
+        actors=("obligations_and_claims",),
+        actions=("be",),
+        objects=("held_illegal_and_void",),
+        qualifiers=(),
+    )
+    projected = project_legal_norms((norm,), vocabulary)
+    assert [(rule.modality, rule.actor, rule.action) for rule in projected.rules] == [
+        ("O", "obligations_and_claims", "be")
+    ]
+
+
+def test_covered_subject_exception_is_not_unrepresented() -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+        uncovered_subject_exception_spans,
+    )
+
+    source = (
+        "Neither slavery nor involuntary servitude, except as a punishment for crime "
+        "whereof the party shall have been duly convicted, shall exist."
+    )
+    assert uncovered_subject_exception_spans(source, [[43, 124]]) == {}
+    control = "Everyone except minors shall file notice."
+    assert uncovered_subject_exception_spans(control, []) != {}
+
+
+def test_bare_participant_carve_out_stays_unrepresented() -> None:
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+        uncovered_subject_exception_spans,
+    )
+
+    source = "No officer except the Director may sign reports."
+    covered = uncovered_subject_exception_spans(source, [[11, 30]])
+    assert covered != {}
+    assert list(covered.values()) == [(18, 30, 31)]
+
+
 def test_predicate_surface_match_ignores_comma_presentation() -> None:
     norm = _Norm(
         {

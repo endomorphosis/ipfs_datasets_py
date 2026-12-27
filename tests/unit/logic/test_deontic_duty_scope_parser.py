@@ -8,6 +8,7 @@ from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
 from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
     _bare_inverted_inheritance_witness,
     _explicit_duty_scope_ranges,
+    _extend_through_subordinate_perfect,
     _finalize_element,
     _inverted_role_witness,
     analyze_normative_sentence,
@@ -333,3 +334,50 @@ def test_inverted_role_witness_stays_single_when_nothing_flattens():
     assert candidates is not None
     assert len(candidates) == 1
     assert candidates[0][1]["action"] == "deprive any person of life"
+
+
+def test_except_phrase_perfect_modal_yields_operative_head():
+    source = (
+        "Neither slavery nor involuntary servitude, except as a punishment for crime "
+        "whereof the party shall have been duly convicted, shall exist within the United States, "
+        "or any place subject to their jurisdiction."
+    )
+    rows = analyze_normative_sentence(source, "general")
+    assert len(rows) == 1
+    assert rows[0]["norm_type"] == "prohibition"
+    assert rows[0]["modal"] == "shall"
+    assert rows[0]["subject"] == ["Neither slavery nor involuntary servitude"]
+    assert rows[0]["action"] == [
+        "exist within the United States, or any place subject to their jurisdiction"
+    ]
+    details = rows[0]["exception_details"]
+    assert len(details) == 1
+    assert details[0]["raw_text"] == (
+        "as a punishment for crime whereof the party shall have been duly convicted"
+    )
+    assert "unrepresented_subject_exception" not in (rows[0].get("parser_warnings") or [])
+    norm = LegalNormIR.from_parser_element(rows[0])
+    assert norm.actor == "Neither slavery nor involuntary servitude"
+    assert norm.modality == "F"
+
+
+def test_extend_through_subordinate_perfect_reaches_clause_boundary():
+    source = (
+        "Neither slavery nor involuntary servitude, except as a punishment for crime "
+        "whereof the party shall have been duly convicted, shall exist."
+    )
+    body = "except as a punishment for crime whereof the party"
+    body_end = source.index("whereof the party") + len("whereof the party")
+    assert source[body_end:body_end + 6] == " shall"
+    extended = _extend_through_subordinate_perfect(source, body, body_end)
+    assert source[body_end:extended] == " shall have been duly convicted"
+    assert source[extended] == ","
+
+
+def test_extend_through_subordinate_perfect_keeps_operative_modal():
+    source = "Everyone except minors shall file notice."
+    body_end = source.index("minors") + len("minors")
+    assert _extend_through_subordinate_perfect(source, "except minors", body_end) == body_end
+    plain = "Neither slavery nor involuntary servitude shall exist."
+    no_tail = _extend_through_subordinate_perfect(plain, plain, len(plain))
+    assert no_tail == len(plain)
