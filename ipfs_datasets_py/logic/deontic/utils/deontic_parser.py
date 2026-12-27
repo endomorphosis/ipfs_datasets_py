@@ -513,6 +513,19 @@ _CONSULTATION_TARGET_WORD = (
     r"(?!(?:unless|except|without|absent\s+(?:a|an|the|any|such|this)|if|when|where|provided\s+that|subject\s+to)\b)"
     r"[A-Za-z][A-Za-z0-9'’\-]*"
 )
+_DURING_EVENT_WORD = r"[A-Za-z][A-Za-z0-9'’\-]*"
+# A bare "the emergency" names no identifiable event (the attachment pins
+# require evidence before proof). Accept only an anchored nominal: a
+# possessive ("their Attendance", optionally with an of/at tail) or a
+# determiner phrase completed by an of/at tail ("the Session of Congress").
+_DURING_EVENT_NP = (
+    r"(?:(?:their|his|her|its)\s+" + _DURING_EVENT_WORD
+    + r"(?:\s+" + _DURING_EVENT_WORD + r")?"
+    + r"(?:\s+(?:of|at)\s+(?:the\s+)?" + _DURING_EVENT_WORD + r")?"
+    + r"|(?:the|a|an|such|this|that)\s+" + _DURING_EVENT_WORD
+    + r"(?:\s+" + _DURING_EVENT_WORD + r")?"
+    + r"\s+(?:of|at)\s+(?:the\s+)?" + _DURING_EVENT_WORD + r")"
+)
 _DEADLINE_CLAUSE_END = (
     rf"\s+and\s+{DEADLINE_QUANTITY_PATTERN}"
     r"|\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b"
@@ -623,6 +636,13 @@ _TEMPORAL_PATTERNS = [
         "within_duration",
         rf"\bwithin\s+((?:every\s+subsequent\s+term\s+of\s+)?{_SPELLED_DURATION}(?:\s*\([^)]*\))?(?:\s+(?:after|for|from|to)\s+.+?)?)"
         + _DEADLINE_END_OR_MODIFIER,
+    ),
+    # A bare "during <nominal>" event period (no duration amount, no
+    # coordination). Longer or coordinated tails fail closed downstream.
+    (
+        "period",
+        "during_event",
+        rf"\b(during\s+{_DURING_EVENT_NP})\b" + _DEADLINE_END,
     ),
 ]
 _DEFINITION_RE = re.compile(
@@ -6623,10 +6643,19 @@ _LEADING_ACTION_QUALIFIER_RE = re.compile(
     r")\b[^,;:]*[,;:]\s*"
 )
 _LEADING_INFINITIVE_TO_RE = re.compile(r"(?i)^\s*to(?:\s+|$)")
+# "in" can never be the operative verb. A leading "in all cases" universal
+# qualifier must not supply the verb or swallow the object head, with or
+# without its comma (the action text may already have lost punctuation).
+_LEADING_IN_ALL_CASES_RE = re.compile(r"(?i)^\s*in\s+all\s+cases\b[\s,;:]*")
+
+
+def _strip_leading_in_all_cases(text: str) -> str:
+    return _LEADING_IN_ALL_CASES_RE.sub("", text or "", count=1)
 
 
 def _first_verb(action: str) -> str:
     text = _action_without_mental_state(action) or ""
+    text = _strip_leading_in_all_cases(text)
     text = _LEADING_ACTION_QUALIFIER_RE.sub("", text, count=1)
     text = _LEADING_INFINITIVE_TO_RE.sub("", text, count=1)
     words = re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", text)
@@ -6645,7 +6674,7 @@ _OBJECT_TOKEN_RE = re.compile(
 
 
 def _action_object(action: str) -> str:
-    words = _OBJECT_TOKEN_RE.findall(_action_without_mental_state(action) or "")
+    words = _OBJECT_TOKEN_RE.findall(_strip_leading_in_all_cases(_action_without_mental_state(action) or ""))
     return " ".join(words[1:]).strip() if len(words) > 1 else ""
 
 

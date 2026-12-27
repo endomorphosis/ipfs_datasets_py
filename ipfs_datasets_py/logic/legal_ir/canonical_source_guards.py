@@ -1552,23 +1552,25 @@ def unresolved_postposed_temporal_period_spans(
     )
 
     # A receipt phrase inside a measured deadline is already explained when
-    # the retained detail agrees with the exact source observation.
-    retained_deadlines: dict[tuple[int, int], list[Mapping]] = {}
+    # the retained detail agrees with the exact source observation. The same
+    # holds for a retained non-deadline period (e.g. a "during" event) whose
+    # extracted detail agrees exactly: the cue is typed, not opaque prose.
+    retained_temporal: dict[tuple[int, int], list[Mapping]] = {}
     for item in temporal if isinstance(temporal, (list, tuple)) else ():
-        if isinstance(item, Mapping) and item.get("type") == "deadline":
+        if isinstance(item, Mapping):
             span = _local_span(item.get("span"), len(source))
             if span is not None:
-                retained_deadlines.setdefault(span, []).append(item)
-    deadline_spans = []
-    if retained_deadlines:
+                retained_temporal.setdefault(span, []).append(item)
+    explained_spans = []
+    if retained_temporal:
         for detail in extract_temporal_constraint_details(source):
             span = tuple(detail["span"])
-            copies = retained_deadlines.get(span)
-            if (copies and detail["type"] == "deadline"
+            copies = retained_temporal.get(span)
+            if (copies
                     and not detail["temporal_kind"].startswith("unsupported_")
                     and all(type(copy.get(key)) is type(value) and copy[key] == value
                             for copy in copies for key, value in detail.items())):
-                deadline_spans.append(span)
+                explained_spans.append(span)
     scopes: list[tuple[int, int]] = []
     for _, origin, finish in _legal_sentence_spans(source):
         raw = source[origin:finish]
@@ -1591,8 +1593,8 @@ def unresolved_postposed_temporal_period_spans(
                 if cue["delimited_on"] is not None and not predicate_prefix.endswith(","):
                     continue
                 start, stop = origin + cue.start(), origin + cue.end()
-                if cue["event"] is not None and any(
-                    left <= start and stop <= right for left, right in deadline_spans
+                if any(
+                    left <= start and stop <= right for left, right in explained_spans
                 ):
                     continue
                 if len(scopes) == MAX_DIAGNOSTICS:

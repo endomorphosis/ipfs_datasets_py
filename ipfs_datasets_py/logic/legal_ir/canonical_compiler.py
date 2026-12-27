@@ -781,6 +781,69 @@ def _minimum_duration_action(
     return action, _action_object(action), _clean_text(source[duration_start:duration_end])
 
 
+def _is_during_event(item: object) -> TypeGuard[Mapping[str, object]]:
+    return isinstance(item, Mapping) and item.get("temporal_kind") == "during_event"
+
+
+def _during_event_action(
+    data: Mapping[str, object], during: Mapping[str, object]
+) -> tuple[str, str, str] | None:
+    """Separate a trailing source-bound "during" period from the operative action.
+
+    The parser's action span covers only the support fragment, so separation
+    anchors on the extracted entry itself (exact span and raw text), the
+    action text ending in the same surface, and the entry closing the
+    source. The removed surface is retained as the temporal atom, never
+    dropped.
+    """
+
+    source = data.get("source_text")
+    raw = during.get("raw_text")
+    span = during.get("span")
+    if (
+        not isinstance(source, str)
+        or not isinstance(raw, str)
+        or not raw.strip()
+        or not isinstance(span, (list, tuple))
+        or len(span) != 2
+        or any(type(offset) is not int for offset in span)
+    ):
+        return None
+    during_start, during_end = span
+    if not 0 <= during_start < during_end <= len(source):
+        return None
+    if source[during_start:during_end] != raw:
+        return None
+    if source[during_end:].strip().strip(".,;") != "":
+        return None
+    action = data.get("action")
+    if isinstance(action, (list, tuple)):
+        action = " ".join(str(part) for part in action)
+    if not isinstance(action, str):
+        return None
+    action = _clean_text(action)
+    surface = _clean_text(raw)
+    if not action.endswith(surface):
+        return None
+    trimmed = action[: -len(surface)].rstrip(" \t,;:")
+    if not trimmed:
+        return None
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _action_object
+
+    return trimmed, _action_object(trimmed), surface
+
+
+def _has_opaque_during_event(atom: str) -> bool:
+    surface = _readable_atom_key(atom)
+    if "during " not in surface:
+        return False
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        extract_temporal_constraint_details,
+    )
+
+    return any(_is_during_event(item) for item in extract_temporal_constraint_details(surface))
+
+
 def _readable_atom_key(atom: str) -> str:
     return _clean_text(atom.replace("_", " ")).casefold()
 
@@ -1375,6 +1438,34 @@ def _project_legal_norms(
                     if not _has_opaque_minimum_duration(atom)
                 )
 
+        during_events = [item for item in temporal if _is_during_event(item)]
+        during_atom = ""
+        if during_events:
+            temporal = [item for item in temporal if not _is_during_event(item)]
+            during = (
+                _during_event_action(data, during_events[0])
+                if len(during_events) == 1
+                else None
+            )
+            if during is not None:
+                action_text, object_text, during_surface = during
+                key = _readable_atom_key(during_surface)
+                during_atom = min(
+                    (atom for atom in vocabulary.qualifiers if _readable_atom_key(atom) == key),
+                    key=lambda atom: (atom != during_surface, atom),
+                    default="",
+                )
+                # Lexical projection cannot reintroduce a parsed "during"
+                # period in an opaque action or object.
+                action_atoms = tuple(
+                    atom for atom in action_atoms
+                    if not _has_opaque_during_event(atom)
+                )
+                object_atoms = tuple(
+                    atom for atom in object_atoms
+                    if not _has_opaque_during_event(atom)
+                )
+
         actor_text = data.get("actor")
         actor_surface = " ".join(_flatten_strings(actor_text))
         actor = _best_atom(actor_text, vocabulary.actors)
@@ -1547,6 +1638,8 @@ def _project_legal_norms(
         unmapped_temporal = temporal_atoms.count("")
         if not minimum_atom:
             unmapped_temporal += len(minimum_durations)
+        if not during_atom:
+            unmapped_temporal += len(during_events)
         rule = CanonicalRule(
             modality=operator,
             actor=actor,
@@ -1557,6 +1650,7 @@ def _project_legal_norms(
             temporal=tuple(sorted(
                 {atom for atom in temporal_atoms if atom}
                 | ({minimum_atom} if minimum_atom else set())
+                | ({during_atom} if during_atom else set())
             )),
         )
         overlap = _overlapping_qualifiers(data)
