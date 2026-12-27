@@ -161,6 +161,7 @@ def main():
     ap.add_argument("--eval-every", type=int, default=500)
     ap.add_argument("--max-len", type=int, default=2048)
     ap.add_argument("--chunk", type=int, default=2048)
+    ap.add_argument("--grad-checkpoint", action="store_true")
     args = ap.parse_args()
 
     if args.init_hf:
@@ -210,6 +211,9 @@ def main():
         ckpt = torch.load(args.init_weights, map_location="cpu", weights_only=True)
         missing, unexpected = model.load_state_dict(ckpt["state"])
         assert not missing and not unexpected, f"load gaps: {missing[:3]} {unexpected[:3]}"
+    if args.grad_checkpoint:
+        model.gradient_checkpointing_enable()
+        model.config.use_cache = False
     model.train()
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.01)
 
