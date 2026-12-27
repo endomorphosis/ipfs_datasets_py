@@ -19,19 +19,32 @@ PRELUDE = '''set_option linter.unusedVariables false
 structure AuthAtom where
   predicate : String
   arguments : List String
-  deriving DecidableEq, BEq
+  deriving DecidableEq
 structure AuthFact where
   identity : String
   atom : AuthAtom
   issuer : String
+-- String `BEq` (`==` / `!=` / `List.contains`) pulls Classical.choice through
+-- `instBEqString` on current toolchains, while `String.decEq` needs no extra
+-- assumptions. Every string and atom comparison below goes through `decide (=)`
+-- instead. (`BEq` on the string-free inductives below stays clean and is kept.)
+def strEq (a b : String) : Bool := decide (a = b)
+def strContains : List String → String → Bool
+  | [], _ => false
+  | head :: tail, value => strEq head value || strContains tail value
+def atomEq (a b : AuthAtom) : Bool :=
+  decide (a.predicate = b.predicate) && decide (a.arguments = b.arguments)
+def atomContains : List AuthAtom → AuthAtom → Bool
+  | [], _ => false
+  | head :: tail, atom => atomEq head atom || atomContains tail atom
 inductive AuthGuard where
   | equal (left right : String)
   | unequal (left right : String)
   | member (value : String) (members : List String)
 def AuthGuard.holds : AuthGuard → Bool
-  | .equal left right => left == right
-  | .unequal left right => left != right
-  | .member value members => members.contains value
+  | .equal left right => strEq left right
+  | .unequal left right => !strEq left right
+  | .member value members => strContains members value
 inductive AuthEffect where
   | allow | deny | derive
   deriving DecidableEq, BEq
@@ -58,11 +71,11 @@ structure AuthQuery where
   goal : Option AuthAtom
 
 def issuerAuthorized (roots : List String) (rule : AuthRule) : Bool :=
-  !rule.secpal || roots.contains rule.issuer
+  !rule.secpal || strContains roots rule.issuer
 
 def bodySatisfied (facts : List AuthAtom) (rule : AuthRule) : Bool :=
-  rule.positive.all facts.contains &&
-  rule.negative.all (fun atom => !facts.contains atom) &&
+  rule.positive.all (atomContains facts) &&
+  rule.negative.all (fun atom => !atomContains facts atom) &&
   rule.guards.all AuthGuard.holds
 
 -- Exhaust the tail and nested option cases explicitly. Wildcards with overlapping
@@ -71,21 +84,21 @@ def bodySatisfied (facts : List AuthAtom) (rule : AuthRule) : Bool :=
 def headAligned (query : AuthQuery) (head : AuthAtom) : Bool :=
   match head.arguments with
   | [] => true
-  | [principal] => principal == query.principal
-  | [principal, action] => principal == query.principal && action == query.action
+  | [principal] => strEq principal query.principal
+  | [principal, action] => strEq principal query.principal && strEq action query.action
   | [principal, action, resource] =>
-      principal == query.principal && action == query.action && resource == query.resource
+      strEq principal query.principal && strEq action query.action && strEq resource query.resource
   | _::_::_::_::_ => false
 
 def evidenceMatches (query : AuthQuery) (atom : AuthAtom) : Bool :=
   match atom.arguments with
   | [] => true
-  | [value] => [query.principal, query.action, query.resource].contains value
-  | [principal, value] => principal == query.principal &&
-      [query.action, query.resource].contains value
+  | [value] => strContains [query.principal, query.action, query.resource] value
+  | [principal, value] => strEq principal query.principal &&
+      strContains [query.action, query.resource] value
   | [principal, action, resource] =>
-      principal == query.principal && action == query.action &&
-      (query.resource == "" || [query.resource, "*", ""].contains resource)
+      strEq principal query.principal && strEq action query.action &&
+      (strEq query.resource "" || strContains [query.resource, "*", ""] resource)
   | _::_::_::_::_ => false
 
 def resolveAuthorization (precedence : AuthPrecedence) (allow deny : Bool)
@@ -120,7 +133,7 @@ def evaluatedFacts (facts : List AuthAtom) (applicable : List AuthRule)
 def hasEffectEvidence (effect : AuthEffect) (rules : List AuthRule)
     (facts : List AuthAtom) (query : AuthQuery) : Bool :=
   rules.any (fun rule => rule.effect == effect && facts.any (fun atom =>
-    atom.predicate == rule.head.predicate && evidenceMatches query atom))
+    strEq atom.predicate rule.head.predicate && evidenceMatches query atom))
 
 def evaluateAuthorization (facts : List AuthAtom) (roots : List String)
     (rules : List AuthRule) (precedence : AuthPrecedence) (query : AuthQuery) : AuthOutcome :=
@@ -128,7 +141,7 @@ def evaluateAuthorization (facts : List AuthAtom) (roots : List String)
   let materialized := evaluatedFacts facts applicable query
   let goal := match query.goal with
     | none => false
-    | some atom => materialized.contains atom
+    | some atom => atomContains materialized atom
   let allow := goal || hasEffectEvidence .allow rules materialized query
   let deny := hasEffectEvidence .deny rules materialized query
   let first := ((queryDirectedRules query applicable).find?
