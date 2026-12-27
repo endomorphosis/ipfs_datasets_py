@@ -365,9 +365,14 @@ def _citation_item_surfaces(item: object) -> list[str]:
             if kind and not qualified:
                 add(f"{kind} ({value})")
                 add(f"{kind} {value}")
+            if value.startswith("this "):
+                # A deictic self-reference ("this section") cannot collide
+                # with another typed identifier the way a bare number such
+                # as "form 120" can for "section 120".
+                add(value)
             # A typed reference's bare identifier can occur in an unrelated
             # atom, such as "form 120" for "section 120".
-            if len(value) >= 3 and (not kind or value != identifier or qualified):
+            elif len(value) >= 3 and (not kind or value != identifier or qualified):
                 add(value)
         return surfaces
     return [

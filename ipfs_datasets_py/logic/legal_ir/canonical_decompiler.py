@@ -191,7 +191,26 @@ def _require_unambiguous_qualifier_surface(
     words = surface.casefold().split()
     for delimiter in delimiters:
         if delimiter in words:
+            if (delimiter == "within" and facet in {"action", "object"}
+                    and _has_deictic_document_scope(words)):
+                # "within this section/Act/title/..." is locative document
+                # scope, never a temporal qualifier ("within this week"
+                # stays reserved for the temporal facet).
+                continue
             raise _UnsupportedQualifierSurface(facet, delimiter)
+
+
+def _has_deictic_document_scope(words: Sequence[str]) -> bool:
+    """True when "within" introduces a deictic document scope."""
+    scope_nouns = {
+        "section", "act", "title", "chapter", "part", "subpart",
+        "subsection", "paragraph", "clause", "code",
+    }
+    return any(
+        word == "within" and index + 2 < len(words)
+        and words[index + 1] == "this" and words[index + 2] in scope_nouns
+        for index, word in enumerate(words)
+    )
 
 
 def _join_atoms(

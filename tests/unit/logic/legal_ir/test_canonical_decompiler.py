@@ -2968,3 +2968,26 @@ def test_plain_actor_keeps_its_explicit_modal_and_round_trips(calendar_profile, 
     )
     assert inverse.status is OperationStatus.SUCCESS
     assert inverse.canonical_ir == ir
+
+
+@pytest.mark.parametrize("scope", [
+    "within this section",
+    "within this act",
+    "within this title",
+])
+def test_deictic_document_scope_renders_inside_opaque_object(scope):
+    rule = CanonicalRule("O", "secretary", "make", f"publications available {scope}")
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == f"Secretary must make publications available {scope}."
+
+
+@pytest.mark.parametrize("phrase", [
+    "publications available within this week",
+    "publications available within 10 days",
+])
+def test_temporal_within_stays_reserved_for_the_temporal_facet(phrase):
+    rule = CanonicalRule("O", "secretary", "make", phrase)
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.ABSTAINED
+    assert rendered.error.details == {"facet": "object", "delimiter": "within"}
