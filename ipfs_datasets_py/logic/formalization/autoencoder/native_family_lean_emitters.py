@@ -469,6 +469,23 @@ def description_logic_document(payload):
             'Atomic inclusions are stated implications, not proved theorems; no DL reasoning is performed.']}
 
 
+def frame_logic_document(payload):
+    triples=[]
+    if isinstance(payload,list) and all(set(('subject','predicate','object'))<=set(x) for x in payload): triples=payload
+    elif isinstance(payload,dict):
+        triples=payload.get('payload',{}).get('frame_logic',{}).get('triples',[])
+        if not triples and set(payload)<= {'facts'}:
+            for fact in payload['facts']:
+                require(len(fact['args'])==2,'binary_frame_fact_required')
+                triples.append(dict(subject=fact['args'][0],predicate=fact['predicate'],object=fact['args'][1]))
+    require(triples,'actual_native_frame_triples_required')
+    definitions=[]
+    for index,triple in enumerate(triples):
+        definitions.append(f'def frame_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := i.frame (i.constant '+string(triple['subject'])+') '+string(triple['predicate'])+' (i.constant '+string(triple['object'])+')')
+    return '\n'.join(definitions),{'validator':'exact_native_frame_record_source_replay','operators':['frame_relation'],
+        'assumptions':['Frame triples are interpreted relations; declaration records do not establish the source proposition.']}
+
+
 def emit_projection(row):
     """Return actual Lean definitions or an explicit unsupported exception."""
     payload=row['payload'];family=row['logic_family'];pid=row['projection_id']
@@ -496,20 +513,7 @@ def emit_projection(row):
         # Lean model cannot validate those by silently dropping the artifact.
         raise UnsupportedNativeLean('TLA_artifact_semantics_require_additional_Lean_lowering' if 'tla_plus' in pid else 'native_state_document_required')
     if family=='frame_logic':
-        triples=[]
-        if isinstance(payload,list) and all(set(('subject','predicate','object'))<=set(x) for x in payload): triples=payload
-        elif isinstance(payload,dict):
-            triples=payload.get('payload',{}).get('frame_logic',{}).get('triples',[])
-            if not triples and set(payload)<= {'facts'}:
-                for fact in payload['facts']:
-                    require(len(fact['args'])==2,'binary_frame_fact_required')
-                    triples.append(dict(subject=fact['args'][0],predicate=fact['predicate'],object=fact['args'][1]))
-        require(triples,'actual_native_frame_triples_required')
-        definitions=[]
-        for index,triple in enumerate(triples):
-            definitions.append(f'def frame_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := i.frame (i.constant '+string(triple['subject'])+') '+string(triple['predicate'])+' (i.constant '+string(triple['object'])+')')
-        return '\n'.join(definitions),{'validator':'exact_native_frame_record_source_replay','operators':['frame_relation'],
-            'assumptions':['Frame triples are interpreted relations; declaration records do not establish the source proposition.']}
+        return frame_logic_document(payload)
     if family=='description_logic' and isinstance(payload,dict):
         return description_logic_document(payload)
     if family=='argumentation' and isinstance(payload,dict):
