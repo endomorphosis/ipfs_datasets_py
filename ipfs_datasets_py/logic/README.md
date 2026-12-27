@@ -82,6 +82,15 @@ These features are for demonstration or research purposes:
 
 ---
 
+## Verified Properties vs Legal Meaning
+
+Machine-checked results in this module (Lean elaboration, zero-axiom
+`#print axioms` receipts, parser roundtrips, coverage counts) establish formal
+properties of the emitted artifacts only. They do not establish the legal
+meaning of any statute, regulation, or constitutional provision, and no
+percentage, receipt, or passing suite warrants legal reliance. Generated
+formalizations must be reviewed by qualified counsel before any reliance.
+
 ## Overview
 
 The IPFS Datasets Python logic module provides a **complete neurosymbolic reasoning system** combining:
