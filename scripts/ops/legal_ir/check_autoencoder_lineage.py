@@ -25,7 +25,12 @@ RECEIPT_SCHEMA = "legal-autoencoder-lineage-check/v1"
 DEFAULT_REGISTRY = Path(__file__).resolve().parents[3] / "configs/autoencoders/legal_autoencoder_lineages.json"
 MAX_REGISTRY_BYTES = 1024 * 1024
 HASH_CHUNK_BYTES = 1024 * 1024
-LINEAGES = {"legacy_hub_v1", "current_legal_v2"}
+LINEAGES = {"legacy_hub_v1", "current_legal_v2", "track_a_new_lineage_360m"}
+REQUIRED_POLICY_MODES = {
+    "legacy_hub_v1": "fixed_sha256",
+    "current_legal_v2": "explicit_sha256",
+    "track_a_new_lineage_360m": "fixed_sha256",
+}
 # These historic checkpoints must never be relabeled as a current architecture.
 HISTORICAL_CHECKPOINTS = frozenset({
     "7236de26bd3d7f8414ffa04805f1b6e8a8849f9e0103cec6edb4985b911658be",
@@ -100,7 +105,7 @@ def validate_registry(registry: Any) -> dict[str, Any]:
         raise ValueError(f"registry schema must be {SCHEMA}")
     lineages = registry.get("lineages")
     if not isinstance(lineages, dict) or set(lineages) != LINEAGES:
-        raise ValueError("registry must define legacy_hub_v1 and current_legal_v2 exactly")
+        raise ValueError(f"registry must define exactly: {', '.join(sorted(LINEAGES))}")
     namespaces = set()
     for name, item in lineages.items():
         if not isinstance(item, dict) or item.get("lineage_id") != name:
@@ -120,7 +125,7 @@ def validate_registry(registry: Any) -> dict[str, Any]:
             raise ValueError(f"{name}: unknown checkpoint policy mode")
         if set(policy) - {"mode", "sha256", "size_bytes", "forbidden_sha256"}:
             raise ValueError(f"{name}: unknown checkpoint policy fields")
-        required_mode = "fixed_sha256" if name == "legacy_hub_v1" else "explicit_sha256"
+        required_mode = REQUIRED_POLICY_MODES[name]
         if policy["mode"] != required_mode:
             raise ValueError(f"{name}: checkpoint policy must use {required_mode}")
         if policy["mode"] == "fixed_sha256":
