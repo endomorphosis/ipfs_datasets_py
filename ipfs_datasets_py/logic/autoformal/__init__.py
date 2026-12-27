@@ -750,13 +750,26 @@ def _qualifier_surfaces(value: Any) -> list[str]:
     They are not the clause. A caller-supplied string is kept.
     """
 
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import split_enumeration_list
+
+    def collect(text: str) -> None:
+        # Keep the complete surface and add enumeration items. Dropping the
+        # whole would unmap comma phrases that project as one atom today.
+        if text not in found:
+            found.append(text)
+        pieces = split_enumeration_list(text)
+        if pieces is not None:
+            for piece in pieces:
+                if piece and piece not in found:
+                    found.append(piece)
+
     rows = value if isinstance(value, (list, tuple)) else [value]
     found: list[str] = []
     for item in rows:
         if isinstance(item, str):
             text = " ".join(item.split())
-            if text and text not in found:
-                found.append(text)
+            if text:
+                collect(text)
             continue
         if not isinstance(item, dict):
             continue
@@ -765,8 +778,8 @@ def _qualifier_surfaces(value: Any) -> list[str]:
             if not isinstance(raw, str):
                 continue
             text = " ".join(raw.split())
-            if text and text not in found:
-                found.append(text)
+            if text:
+                collect(text)
     return [item for item in found if item.casefold() not in _SCHEMA_QUALIFIER_LABELS]
 
 

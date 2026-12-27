@@ -489,6 +489,47 @@ def _has_qualifier_connective(text: str) -> bool:
     return bool(re.search(r"\b(?:and|or)\b", _opaque_quoted_view(_readable_atom_key(text))))
 
 
+def split_enumeration_list(text: str) -> tuple[str, ...] | None:
+    """Split a flat comma enumeration (``A, B and C``) into its items.
+
+    Returns None unless the text is a top-level comma list whose every
+    item is free of commas, Boolean connectives and quoted literals.
+    A binary ``A and B`` / ``A or B`` (no comma) is not an enumeration:
+    it keeps the historical compound path and its abstention pins.
+    """
+
+    if not isinstance(text, str):
+        return None
+    view = _opaque_quoted_view(text)
+    if "\ufffc" in view or "," not in view:
+        return None
+    raws = [part.strip(" \t") for part in text.split(",")]
+    views = [part.strip(" \t") for part in view.split(",")]
+    if len(raws) < 2 or any(not part for part in views):
+        return None
+    items: list[str] = []
+    for index, (raw, part) in enumerate(zip(raws, views)):
+        if index < len(views) - 1:
+            if re.search(r"\b(?:and|or)\b", part, flags=re.IGNORECASE):
+                return None
+            items.append(raw)
+            continue
+        tail = re.sub(r"^(?:and|or)\b\s*", "", part, flags=re.IGNORECASE)
+        tail_raw = re.sub(r"^(?:and|or)\b\s*", "", raw, flags=re.IGNORECASE)
+        halves = re.split(r"\b(?:and|or)\b", tail, flags=re.IGNORECASE)
+        halves_raw = re.split(r"\b(?:and|or)\b", tail_raw, flags=re.IGNORECASE)
+        if len(halves) > 2:
+            return None
+        for piece, piece_raw in zip(halves, halves_raw):
+            piece, piece_raw = piece.strip(" \t"), piece_raw.strip(" \t")
+            if not piece or re.search(r"\b(?:and|or)\b", piece, flags=re.IGNORECASE):
+                return None
+            items.append(piece_raw)
+    if len(items) < 2:
+        return None
+    return tuple(items)
+
+
 def _project_qualifiers(
     value: object,
     candidates: Sequence[str],
@@ -501,6 +542,23 @@ def _project_qualifiers(
     by_surface: dict[str, list[str]] = {}
     for candidate in candidates:
         by_surface.setdefault(key(candidate), []).append(candidate)
+
+    def match_surface(surface: str, mapping: Mapping | None) -> str | None:
+        options = by_surface.get(key(surface))
+        if (
+            not options
+            and isinstance(mapping, Mapping)
+            and mapping.get("type") == "exception"
+            and mapping.get("clause_type") == "except"
+            and surface[:5].lower() == "when "
+        ):
+            # The parser uses "except" as the clause marker and places
+            # "when" at the start of its body for this compound connector.
+            surface = surface[5:]
+            options = by_surface.get(key(surface))
+        if not options:
+            return None
+        return min(options, key=lambda atom: (atom != surface, atom))
 
     atoms: set[str] = set()
     unmapped = 0
@@ -518,24 +576,27 @@ def _project_qualifiers(
             continue
         text = _clean_text(item_text)
         if _has_qualifier_connective(text):
+            pieces = split_enumeration_list(text)
+            if pieces is not None:
+                expanded = [match_surface(_clean_text(piece), item) for piece in pieces]
+                if all(match is not None for match in expanded):
+                    atoms.update(match for match in expanded if match is not None)
+                    continue
             compound = True
             continue
-        matches = by_surface.get(key(text))
-        if (
-            not matches
-            and isinstance(item, Mapping)
-            and item.get("type") == "exception"
-            and item.get("clause_type") == "except"
-            and text[:5].lower() == "when "
-        ):
-            # The parser uses "except" as the clause marker and places
-            # "when" at the start of its body for this compound connector.
-            text = text[5:]
-            matches = by_surface.get(key(text))
-        if matches:
-            atoms.add(min(matches, key=lambda atom: (atom != text, atom)))
-        else:
-            unmapped += 1
+        match = match_surface(text, item if isinstance(item, Mapping) else None)
+        if match is not None:
+            atoms.add(match)
+            continue
+        # A comma list without a connective ("A, B") historically went
+        # unmapped; expand it only when the whole surface has no atom.
+        pieces = split_enumeration_list(text)
+        if pieces is not None:
+            expanded = [match_surface(_clean_text(piece), item) for piece in pieces]
+            if all(match is not None for match in expanded):
+                atoms.update(match for match in expanded if match is not None)
+                continue
+        unmapped += 1
     return tuple(sorted(atoms)), unmapped, compound
 
 
