@@ -65,7 +65,25 @@ def inverted_modal_unresolved(
     for cue in _INVERTED_NEGATIVE.finditer(source):
         if quoted[cue.start()]:
             continue
-        if not support or not modal or not action:
+        if not support or not action:
+            return True
+        if not modal:
+            # A modal-less nor/neither tail inherits its modal and actor
+            # from the preceding duty of the same semicolon scope. The
+            # witness re-derives that chain from the source; anything it
+            # cannot verify stays unresolved.
+            if evidence is None:
+                return True
+            if cue.end() <= support[0] or cue.start() >= support[1]:
+                from .utils.deontic_parser import _bare_inverted_inheritance_witness
+
+                if _bare_inverted_inheritance_witness(
+                    source,
+                    support,
+                    actor=str(evidence.get("actor") or ""),
+                    action=str(evidence.get("action") or ""),
+                ):
+                    continue
             return True
         if not (support[0] <= modal[0] < modal[1] <= support[1]
                 and support[0] <= action[0] < action[1] <= support[1]):

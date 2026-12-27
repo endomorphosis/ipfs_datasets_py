@@ -2991,3 +2991,14 @@ def test_temporal_within_stays_reserved_for_the_temporal_facet(phrase):
     rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
     assert rendered.status is OperationStatus.ABSTAINED
     assert rendered.error.details == {"facet": "object", "delimiter": "within"}
+
+
+@pytest.mark.parametrize("scope", [
+    "within its jurisdiction",
+    "within their jurisdiction",
+])
+def test_locative_jurisdiction_scope_renders_inside_opaque_object(scope):
+    rule = CanonicalRule("F", "state", "deny", f"to any person {scope} the equal protection of the laws")
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == f"State must not deny to any person {scope} the equal protection of the laws."

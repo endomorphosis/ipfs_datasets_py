@@ -2013,6 +2013,16 @@ def _fronted_modal_duty(sentence: str) -> tuple[bool, int | None]:
     return False, None
 
 
+_RELATIVE_PRONOUN_TAIL_RE = re.compile(
+    r"\b(?:which|who|that|whereof|whereby|wherein|whose|whom)\s*$", re.IGNORECASE,
+)
+_BARE_INVERTED_HEAD_RE = re.compile(
+    r"(?:nor|neither)\b(?!\s+(?:shall|may|must|will|can|could|should|might)\b)"
+    r"\s*(?P<rest>\S(?:.*\S)?)\s*",
+    re.IGNORECASE,
+)
+
+
 def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
     """Return original ranges for unambiguous duties separated by semicolons."""
     if ";" not in sentence:
@@ -2023,6 +2033,7 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
     if not separators:
         return ranges
     boundaries = [-1, *separators, len(sentence)]
+    prev_inverted_modal: str | None = None
     for index, (previous, following) in enumerate(zip(boundaries, boundaries[1:])):
         start, end = previous + 1, following
         while start < end and sentence[start].isspace():
@@ -2041,9 +2052,19 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
                     or not _split_inverted_action(inverted["action"], inverted["modal"].lower())
                     or [m.start("modal") for m in _OPERATIVE_MODAL_RE.finditer(sentence, start, end)
                         if m.start("modal") in top_level] != [inverted.start("modal")]):
-                return []
+                # A bare "nor/neither + predicate" with no modal of its own
+                # inherits the modal of the preceding duty, whether that
+                # duty was itself inverted or carried an explicit modal.
+                bare = _BARE_INVERTED_HEAD_RE.match(sentence, start, end)
+                if (bare is None or prev_inverted_modal not in {"shall", "may"}
+                        or re.search(r"\b(?:nor|neither)\b", bare.group("rest"), re.I)):
+                    return []
+                ranges.append((start, end))
+                continue
+            prev_inverted_modal = inverted["modal"].lower()
             ranges.append((start, end))
             continue
+        prev_inverted_modal = None
         if start >= end or re.match(r"(?:or|nor|but|and)\b", sentence[start:end], re.IGNORECASE):
             return []
         operative = _leading_modal_qualifier_end(sentence, start, end, top_level)
@@ -2077,6 +2098,13 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
                         and not re.search(r"\b(?:and|or|nor|but)\b", subordinate.group("subject"), re.IGNORECASE)):
                     subordinate_modals.add(subordinate.span("modal"))
             heads = [head for head in heads if head.span("modal") not in subordinate_modals]
+            for head in heads:
+                # A modal whose subject ends in a relative pronoun belongs
+                # to the relative clause ("law which shall abridge"), never
+                # to a coordinated duty.
+                if _RELATIVE_PRONOUN_TAIL_RE.search(head.group("subject") or ""):
+                    subordinate_modals.add(head.span("modal"))
+            heads = [head for head in heads if head.span("modal") not in subordinate_modals]
         if len(heads) != 1:
             return []
         head = heads[0]
@@ -2097,6 +2125,10 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
                        for item in details):
                 return []
         ranges.append((start, end))
+        # A later bare inverted range inherits this duty's operative modal.
+        prev_inverted_modal = re.sub(
+            r"\s+not$", "", " ".join(head.group("modal").split()).lower()
+        )
     return ranges
 
 
@@ -2289,6 +2321,74 @@ def _duty_scope_source(element: Dict[str, Any]) -> tuple[str, int]:
     return text, 0
 
 
+def _inverted_ellipsis_elements(
+    sentence: str,
+    start: int,
+    end: int,
+    document_type: str,
+    scoped_elements: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Build one element for a bare inverted scope range ("nor ..."/"neither ...").
+
+    The range carries the action but no actor or modal; both inherit from the
+    immediately preceding element of the same semicolon scope. The "nor" /
+    "neither" connector always contributes the prohibition, so the anchor may
+    itself be an obligation, a permission, or a prohibition.
+    Returns [] unless every inheritance precondition holds.
+    """
+    if not scoped_elements:
+        return []
+    prev = scoped_elements[-1]
+    if prev.get("norm_type") not in {"obligation", "permission", "prohibition"}:
+        return []
+    modal = prev.get("modal") or ""
+    if not isinstance(modal, str):
+        return []
+    modal = re.sub(r"\s+not$", "", " ".join(modal.split()).lower())
+    if modal not in {"shall", "may"}:
+        return []
+    prev_subject = prev.get("subject") or []
+    actor = prev_subject[0] if prev_subject and isinstance(prev_subject[0], str) else ""
+    if not actor or _skip_subject(actor):
+        return []
+    bare = _BARE_INVERTED_HEAD_RE.match(sentence, start, end)
+    if not bare:
+        return []
+    # Cut trailing qualifiers at the same operative-tail boundaries the
+    # plain modal path uses, so the qualifier lives in its detail slot
+    # instead of being duplicated in the action.
+    action_match = _MODAL_ACTION_RE.match(sentence, bare.start("rest"), end)
+    action_text = _clean_action(
+        action_match.group("action") if action_match else bare.group("rest")
+    )
+    # Match the plain modal path: a sentence-final stop is punctuation,
+    # never action prose. Only the final character is affected, so
+    # interior abbreviations ("U.S.", "sec.") survive intact.
+    if action_text.endswith("."):
+        action_text = action_text[:-1].rstrip()
+    if not action_text:
+        return []
+    range_text = sentence[start:end]
+    action_span = _find_span(range_text, action_text)
+    if len(action_span) != 2:
+        return []
+    element = _build_element(
+        sentence=range_text,
+        document_type=document_type,
+        norm_type="prohibition",
+        deontic_operator="F",
+        modal=modal,
+        subject_text=actor,
+        action_text=action_text,
+        support_span=(0, end - start),
+        field_spans={"action": action_span},
+        extraction_method="deterministic_inverted_ellipsis_v1",
+    )
+    element["modal_inherited_from_scope"] = True
+    element["actor_inherited_from_scope"] = True
+    return [element]
+
+
 def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[str, Any]]:
     sentence = sentence.strip()
     duty_scopes = _explicit_duty_scope_ranges(sentence)
@@ -2296,6 +2396,10 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
         scoped_elements: List[Dict[str, Any]] = []
         for start, end in duty_scopes:
             local_elements = analyze_normative_sentence(sentence[start:end], document_type)
+            if len(local_elements) != 1:
+                local_elements = _inverted_ellipsis_elements(
+                    sentence, start, end, document_type, scoped_elements,
+                )
             if len(local_elements) != 1:
                 break
             element = _offset_source_spans(local_elements[0], start)
@@ -6101,6 +6205,71 @@ def _inverted_role_witness(
         "recipient": extract_action_recipient(predicate),
     }
     return scope or head.span(), values, spans
+
+
+def _bare_inverted_inheritance_witness(
+    sentence: str, support: tuple[int, int], *, actor: str, action: str,
+) -> bool:
+    """Verify a modal-less nor/neither tail against its scope anchor.
+
+    A bare inverted range ("nor ..."/"neither ...") carries the action but
+    no actor or modal of its own; both inherit from the nearest preceding
+    duty range of the same semicolon scope. Returns True only when the
+    support selects such a range, the anchor chain resolves to an explicit
+    or literal-inverted shall/may duty, and the supplied actor and action
+    match the re-derived values. Anything else stays unresolved.
+    """
+    def _canon(value: str) -> str:
+        text = re.sub(r"^(?:the|a|an)\s+", "", " ".join(str(value or "").split()).lower())
+        return text
+
+    try:
+        support_span = (int(support[0]), int(support[1]))
+    except (TypeError, ValueError, IndexError):
+        return False
+    if not (0 <= support_span[0] < support_span[1] <= len(sentence)):
+        return False
+    scopes = _explicit_duty_scope_ranges(sentence)
+    index = next(
+        (position for position, scope in enumerate(scopes) if tuple(scope) == support_span),
+        None,
+    )
+    if index is None or index == 0:
+        return False
+    bare = _BARE_INVERTED_HEAD_RE.match(sentence, support_span[0], support_span[1])
+    if bare is None:
+        return False
+    rest = bare.group("rest")
+    if not rest.strip() or re.search(r"\b(?:nor|neither)\b", rest, re.IGNORECASE):
+        return False
+    anchor = index - 1
+    while anchor > 0:
+        previous = sentence[scopes[anchor][0] : scopes[anchor][1]]
+        if _BARE_INVERTED_HEAD_RE.match(previous.strip()):
+            anchor -= 1
+            continue
+        break
+    previous = sentence[scopes[anchor][0] : scopes[anchor][1]]
+    head = _MODAL_RE.match(previous)
+    if head is None:
+        return False
+    modal = re.sub(r"\s+not$", "", " ".join(head.group("modal").split()).lower())
+    if modal not in {"shall", "may"}:
+        return False
+    if head.group("subject").lower() in {"nor", "neither"}:
+        parts = _split_inverted_action(head.group("action"), head.group("modal").lower())
+        if parts is None:
+            return False
+        anchor_actor = _clean_phrase(parts.group("subject"))
+    else:
+        anchor_actor = _clean_phrase(head.group("subject"))
+    if not anchor_actor or _canon(anchor_actor) != _canon(actor):
+        return False
+    action_match = _MODAL_ACTION_RE.match(sentence, bare.start("rest"), support_span[1])
+    expected = _clean_action(action_match.group("action") if action_match else rest)
+    if expected.endswith("."):
+        expected = expected[:-1].rstrip()
+    return bool(expected) and _canon(expected) == _canon(action)
 
 
 def _with_condition(element: dict, surface: str) -> dict:
