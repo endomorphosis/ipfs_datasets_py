@@ -257,6 +257,7 @@ def main():
 
     step_ptr = 0
     for step in range(args.max_steps):
+        t_step = time.time()
         batch_idx = [order[(step_ptr + i) % len(order)] for i in range(args.batch_size)]
         step_ptr += args.batch_size
         prompts = [PROMPT % rows[i]["text"] for i in batch_idx]
@@ -279,6 +280,7 @@ def main():
                                  eos_token_id=eos_id, pad_token_id=eos_id)
         model.gradient_checkpointing_enable()
         model.config.use_cache = False
+        t_gen = time.time()
         new_tok = gen[:, rep_ids.shape[1]:]
         texts = tok.batch_decode(new_tok, skip_special_tokens=False)
         model.train()
@@ -296,6 +298,7 @@ def main():
         for (_k, _p, b), done, gi in zip(items, complete, [g for g in golds for _ in range(args.k)]):
             rewards.append(reward_for(next(ok_iter) if done else False, b, gi) if done else -1.0)
         R = torch.tensor(rewards, dtype=torch.float32).view(args.batch_size, args.k)
+        t_verify = time.time()
 
         # Leave-one-out advantages + gold NLL (lean-policy loss form).
         full = torch.cat([rep_ids, new_tok], dim=1)[:, -args.max_len:]
@@ -348,7 +351,9 @@ def main():
         if (step + 1) % 10 == 0 or step == 0:
             print(f"step {step+1}: loss {loss:.4f} R {R.mean():.3f} "
                   f"valid {(R > -1).float().mean():.2f} hits {n_hit} new {n_new} "
-                  f"t={time.time()-t_start:.0f}s", flush=True)
+                  f"t={time.time()-t_start:.0f}s "
+                  f"[gen {t_gen-t_step:.1f}s verify {t_verify-t_gen:.1f}s "
+                  f"train {time.time()-t_verify:.1f}s]", flush=True)
 
         if (step + 1) % args.eval_every == 0:
             model.eval()
