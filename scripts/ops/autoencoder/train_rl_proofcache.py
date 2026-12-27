@@ -170,7 +170,20 @@ def main():
     assert sha256_file(args.init_weights) == args.init_sha256, "init weights hash mismatch"
     random.seed(args.seed)
     torch.manual_seed(args.seed)
-    torch.cuda.manual_seed_all(args.seed)
+    # Remote-node CUDA init is transiently flaky (cuInit error 3 comes and
+    # goes with no intervention); wait it out instead of crashing.
+    ok = False
+    for attempt in range(20):
+        try:
+            torch.cuda.init()
+            torch.cuda.manual_seed_all(args.seed)
+            ok = True
+            break
+        except RuntimeError as e:
+            print(f"cuda init attempt {attempt + 1} failed: {e}; retrying in 30s",
+                  flush=True)
+            time.sleep(30)
+    assert ok, "CUDA never initialized after 20 attempts"
     torch.backends.cuda.matmul.allow_tf32 = True
 
     tok = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer, bos_token="<|im_start|>",
