@@ -21,7 +21,9 @@ Adaptations for on-policy LM training (documented, not silent):
 - Reconstruction term is gold-response NLL (the bilateral SFT objective).
 
 A generation earns positive reward only when it is complete (reaches EOS),
-non-empty, and elaborates under Lean 4.34.1 with no errors and no sorry.
+non-empty, and verifies: profile-grammar admission plus elaboration with zero
+axioms under Lean 4.34.1, via uscode_roundtrip.standalone_lean closed modules.
+No `import USCode` reconstruction is attempted; the standalone path needs none.
 """
 import argparse
 import concurrent.futures as cf
@@ -103,35 +105,35 @@ def reward_for(ok, body, gold_lean):
 
 
 class LeanProject:
-    """One persistent Lake project; per-sample `lake env lean` checks."""
+    """Per-sample checks via uscode_roundtrip.standalone_lean (closed, import-free).
 
-    def __init__(self, root, prelude, elan_home):
+    Grammar admission comes from the profile parser inside standalone_lean
+    (raises on malformed terms, no Lean invoked). Elaboration + zero-axiom
+    comes from plain `lean` on the closed module plus a #print axioms line.
+    """
+
+    def __init__(self, root, elan_home, roundtrip):
         self.root = root
-        self.elan_home = elan_home
-        os.makedirs(os.path.join(root, "Legal"), exist_ok=True)
-        with open(os.path.join(root, "lakefile.toml"), "w") as f:
-            f.write('name = "rl_proof_cache"\nversion = "0.1.0"\n\n'
-                    '[[lean_lib]]\nname = "legal"\nroots = ["Legal"]\n')
-        with open(os.path.join(root, "lean-toolchain"), "w") as f:
-            f.write(TOOLCHAIN + "\n")
-        with open(os.path.join(root, "Legal", "Prelude.lean"), "w") as f:
-            f.write("namespace Legal\n" + prelude + "\nend Legal\n")
-        with open(os.path.join(root, "Legal.lean"), "w") as f:
-            f.write("import Legal.Prelude\n")
-        env = dict(os.environ, ELAN_HOME=elan_home, ELAN_TOOLCHAIN=TOOLCHAIN)
-        r = subprocess.run(["lake", "build", "legal"], cwd=root, env=env,
-                           capture_output=True, text=True, timeout=600)
-        assert r.returncode == 0, f"prelude build failed: {r.stderr[-2000:]}"
-        self.env = dict(env, LEAN_NUM_THREADS="1")
+        self.rt = roundtrip
+        os.makedirs(root, exist_ok=True)
+        tc_dir = "leanprover--lean4---" + TOOLCHAIN.split(":")[1]
+        self.lean = os.path.join(elan_home, "toolchains", tc_dir, "bin", "lean")
+        assert os.path.exists(self.lean), f"no lean binary at {self.lean}"
+        self.env = dict(os.environ, LEAN_NUM_THREADS="1")
 
-    def check(self, name, body):
-        path = os.path.join(self.root, "Legal", f"{name}.lean")
-        has_formula = "def formula" in body
-        stmt = "\n#print axioms formula\n" if has_formula else "\n"
-        with open(path, "w") as f:
-            f.write(f"import Legal.Prelude\nnamespace {name}\n{body}{stmt}end {name}\n")
+    def check(self, name, profile, body):
+        if "sorry" in body:
+            return False, "sorry"
         try:
-            r = subprocess.run(["lake", "env", "lean", path], cwd=self.root,
+            doc = self.rt.standalone_lean(profile, body)
+        except Exception:
+            return False, "grammar"
+        ns = "USLMExample" + profile.capitalize()
+        path = os.path.join(self.root, f"{name}.lean")
+        with open(path, "w") as f:
+            f.write(doc + f"\n#print axioms {ns}.candidate\n")
+        try:
+            r = subprocess.run([self.lean, path], cwd=self.root,
                                env=self.env, capture_output=True, text=True,
                                timeout=120)
         except subprocess.TimeoutExpired:
@@ -139,9 +141,7 @@ class LeanProject:
         combined = (r.stdout or "") + "\n" + (r.stderr or "")
         if r.returncode != 0 or "error" in combined.lower():
             return False, "elaborate-fail"
-        if "sorry" in body or "sorry" in combined:
-            return False, "sorry"
-        if has_formula and "does not depend on any axioms" not in combined:
+        if "does not depend on any axioms" not in combined:
             return False, "axioms"
         return True, "ok"
 
@@ -153,7 +153,7 @@ def main():
     ap.add_argument("--tokenizer", required=True)
     ap.add_argument("--init-weights", required=True)
     ap.add_argument("--init-sha256", required=True)
-    ap.add_argument("--emitters", required=True, help="path to native_family_lean_emitters.py")
+    ap.add_argument("--repo-root", required=True, help="ipfs_datasets_py checkout root")
     ap.add_argument("--output-dir", required=True)
     ap.add_argument("--elan-home", default=os.path.expanduser("~/.elan"))
     ap.add_argument("--max-steps", type=int, default=200)
@@ -200,13 +200,11 @@ def main():
     model.train()
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr)
 
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("emitters", args.emitters)
-    emitters = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(emitters)
+    sys.path.insert(0, args.repo_root)
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
 
     os.makedirs(args.output_dir, exist_ok=True)
-    proj = LeanProject(os.path.join(args.output_dir, "leanproj"), emitters.PRELUDE, args.elan_home)
+    proj = LeanProject(os.path.join(args.output_dir, "leanproj"), args.elan_home, rt)
     cache_path = os.path.join(args.output_dir, "proof_cache.jsonl")
     cache = {}
     if os.path.exists(cache_path):
@@ -233,26 +231,26 @@ def main():
     pool = cf.ThreadPoolExecutor(max_workers=args.lean_workers)
 
     def verify_batch(items):
-        """items: list of (key, body). Returns list of ok bools, cache-first."""
+        """items: list of (key, profile, body). Returns ok bools, cache-first."""
         nonlocal n_new, n_hit
         oks, fresh, fresh_idx = [None] * len(items), [], []
-        for i, (key, body) in enumerate(items):
+        for i, (key, _prof, _body) in enumerate(items):
             if key in cache:
                 oks[i] = cache[key]
                 n_hit += 1
             else:
-                fresh.append((key, body))
+                fresh.append(items[i])
                 fresh_idx.append(i)
         if fresh:
-            futs = [pool.submit(proj.check, f"G{abs(hash(k)) % 10**8}_{j}", b)
-                    for j, (k, b) in enumerate(fresh)]
+            futs = [pool.submit(proj.check, f"G{abs(hash(k)) % 10**8}_{j}", p, b)
+                    for j, (k, p, b) in enumerate(fresh)]
             new_entries = []
-            for (k, b), fut, i in zip(fresh, futs, fresh_idx):
+            for (k, p, b), fut, i in zip(fresh, futs, fresh_idx):
                 ok, why = fut.result()
                 oks[i] = ok
                 n_new += 1
                 cache[k] = ok
-                new_entries.append({"sha256": k, "ok": ok, "why": why,
+                new_entries.append({"sha256": k, "profile": p, "ok": ok, "why": why,
                                     "bytes": len(b.encode("utf-8"))})
             save_cache(new_entries)
         return oks
@@ -263,6 +261,7 @@ def main():
         step_ptr += args.batch_size
         prompts = [PROMPT % rows[i]["text"] for i in batch_idx]
         golds = [rows[i]["lean"] for i in batch_idx]
+        profs = [rows[i].get("profile", "") for i in batch_idx]
         enc = tok(prompts, return_tensors="pt", padding=True, truncation=True,
                   max_length=args.max_len - args.max_new).to("cuda")
         in_ids, in_mask = enc["input_ids"], enc["attention_mask"]
@@ -279,15 +278,16 @@ def main():
         model.train()
 
         items, complete = [], []
-        for t in texts:
+        k_profs = [p for p in profs for _ in range(args.k)]
+        for t, kp in zip(texts, k_profs):
             body = t.split("<|im_end|>")[0]
             done = "<|im_end|>" in t and bool(body.strip()) and "sorry" not in body
             complete.append(done)
-            items.append((hashlib.sha256(body.encode()).hexdigest(), body) if done else (None, ""))
-        oks = verify_batch([(k, b) for k, b in items if k])
+            items.append((hashlib.sha256(body.encode()).hexdigest(), kp, body) if done else (None, "", ""))
+        oks = verify_batch([it for it in items if it[0]])
         ok_iter = iter(oks)
         rewards = []
-        for (k, b), done, gi in zip(items, complete, [g for g in golds for _ in range(args.k)]):
+        for (_k, _p, b), done, gi in zip(items, complete, [g for g in golds for _ in range(args.k)]):
             rewards.append(reward_for(next(ok_iter) if done else False, b, gi) if done else -1.0)
         R = torch.tensor(rewards, dtype=torch.float32).view(args.batch_size, args.k)
 
@@ -349,9 +349,11 @@ def main():
                     k = hashlib.sha256(body.encode()).hexdigest()
                     ok = cache.get(k)
                     if ok is None:
-                        ok, _ = proj.check(f"E{abs(hash(k)) % 10**8}", body)
+                        ok, _ = proj.check(f"E{abs(hash(k)) % 10**8}",
+                                           vr.get("profile", ""), body)
                         cache[k] = ok
-                        save_cache([{"sha256": k, "ok": bool(ok), "why": "eval",
+                        save_cache([{"sha256": k, "profile": vr.get("profile", ""),
+                                     "ok": bool(ok), "why": "eval",
                                      "bytes": len(body.encode())}])
                         n_new += 1
                     else:
