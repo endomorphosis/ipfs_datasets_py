@@ -50,25 +50,26 @@ def sha256_file(path):
 
 
 def load_rows(data_root, split):
+    rows = []
     manifest = json.load(open(os.path.join(data_root, "unified/v3/datasets/manifest.json")))
 
-    def walk(node, prefix=""):
-        if isinstance(node, dict):
-            for k, v in node.items():
-                yield from walk(v, f"{prefix}/{k}")
-        elif isinstance(node, list):
-            for v in node:
-                yield from walk(v, prefix)
-        elif isinstance(node, str):
-            yield prefix, node
+    def walk(v):
+        if isinstance(v, dict):
+            if set(v) >= {"path", "rows", "sha256"}:
+                yield v["path"], v["rows"], v["sha256"]
+            else:
+                for x in v.values():
+                    yield from walk(x)
 
     wanted = [w for w in walk(manifest) if w[0].endswith(f"/{split}.jsonl")]
     assert wanted, f"no {split} files in manifest"
-    rows = []
-    for _, rel in wanted:
-        p = rel if os.path.isabs(rel) else os.path.join(data_root, rel)
-        with open(p) as f:
+    for path, expect_rows, expect_sha in wanted:
+        fp = os.path.join(data_root, path)
+        got = sha256_file(fp)
+        assert got == expect_sha, f"hash mismatch {path}"
+        with open(fp) as f:
             lines = [json.loads(line) for line in f if line.strip()]
+        assert len(lines) == expect_rows, f"row count mismatch {path}"
         rows.extend(lines)
     return rows
 
@@ -221,7 +222,7 @@ def main():
                 f.write(json.dumps(e) + "\n")
 
     rows = [r for r in load_rows(args.data_root, "train") if r.get("lean") and r.get("text")]
-    val_rows = [r for r in load_rows(args.data_root, "valid") if r.get("lean") and r.get("text")]
+    val_rows = [r for r in load_rows(args.data_root, "validation") if r.get("lean") and r.get("text")]
     print(f"train rows: {len(rows)} val rows: {len(val_rows)} cache entries: {len(cache)}", flush=True)
     order = list(range(len(rows)))
     random.Random(args.seed).shuffle(order)
