@@ -4838,7 +4838,7 @@
     {
       "context": "source_format",
       "label": "lean4",
-      "line": 171,
+      "line": 176,
       "root": "logic/backends",
       "source": "logic/backends/kernel/lean.py"
     },
@@ -7883,14 +7883,21 @@
     {
       "context": "family",
       "label": "agency",
-      "line": 805,
+      "line": 933,
       "root": "logic/formalization",
       "source": "logic/formalization/autoencoder/native_family_lean_emitters.py"
     },
     {
       "context": "family",
       "label": "intention_agency",
-      "line": 820,
+      "line": 948,
+      "root": "logic/formalization",
+      "source": "logic/formalization/autoencoder/native_family_lean_emitters.py"
+    },
+    {
+      "context": "family",
+      "label": "first_order",
+      "line": 2735,
       "root": "logic/formalization",
       "source": "logic/formalization/autoencoder/native_family_lean_emitters.py"
     },
@@ -8555,7 +8562,7 @@
     {
       "context": "family",
       "label": "tdfol",
-      "line": 257,
+      "line": 300,
       "root": "logic/legal_ir",
       "source": "logic/legal_ir/extended_compiler.py"
     },
@@ -8618,7 +8625,7 @@
     {
       "context": "family",
       "label": "legal_ir",
-      "line": 2069,
+      "line": 2082,
       "root": "logic/legal_ir",
       "source": "logic/legal_ir/proof_cache.py"
     },
@@ -9826,7 +9833,7 @@
       "unknown": 25,
       "view": 20
     },
-    "observation_count": 827,
+    "observation_count": 828,
     "root_count": 8,
     "scanned_roots": [
       "logic/backends",
