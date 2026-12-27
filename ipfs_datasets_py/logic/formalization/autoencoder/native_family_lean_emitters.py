@@ -178,6 +178,14 @@ def native_modal(payload,family,*,sorted_carriers=False):
             'Supported temporal operators use discrete unbounded Nat traces.']}
 
 
+def tdfol_document(payload):
+    return native_modal(payload,'tdfol')
+
+
+def dcec_document(payload):
+    return native_modal(payload,'dcec')
+
+
 def temporal_document(payload):
     from ...software_verification.temporal import TemporalFormula
     bridge_payload = None
@@ -494,7 +502,7 @@ def emit_projection(row):
         return supplied_formula(payload)
     if family in ('tdfol','dcec') and isinstance(payload,dict) and (
             'ast' in payload or payload.get('format') in ('native_tdfol_ast','native_dcec_ast')):
-        return native_modal(payload,family)
+        return tdfol_document(payload) if family=='tdfol' else dcec_document(payload)
     if family=='higher_order' and isinstance(payload,dict):
         source=payload.get('source') if payload.get('format')=='lean4-source' else payload.get('payload',{}).get('lean_source')
         require(source and ('namespace IntentProjection' in source or 'namespace TypedSlotFixture' in source),'known_native_Lean_generator_required')

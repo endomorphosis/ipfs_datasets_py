@@ -52,6 +52,16 @@ def test_dcec_deontic_event_lowers():
     assert meta["operators"] == ["DeonticFormula", "O", "AtomicFormula"]
 
 
+def test_tdfol_dcec_document_fns_match_routed():
+    tpayload, dpayload = _tdfol_payload(TDFOL_FORMULA), _dcec_payload(DCEC_FORMULA)
+    trouted, _ = emitters.emit_projection(
+        {"payload": tpayload, "logic_family": "tdfol", "projection_id": "test/tdfol/1"})
+    drouted, _ = emitters.emit_projection(
+        {"payload": dpayload, "logic_family": "dcec", "projection_id": "test/dcec/1"})
+    assert emitters.tdfol_document(tpayload)[0] == trouted
+    assert emitters.dcec_document(dpayload)[0] == drouted
+
+
 def test_tdfol_dcec_refuse_unqualified():
     with pytest.raises(Exception):
         emitters.emit_projection(
