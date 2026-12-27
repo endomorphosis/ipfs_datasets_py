@@ -267,12 +267,18 @@ def main():
         in_ids, in_mask = enc["input_ids"], enc["attention_mask"]
 
         model.eval()
+        # KV-cache generate: use_cache=False recompute makes sampling ~10x
+        # slower and SM-idle. Cache fits (no-grad, ~11GB worst case).
+        model.gradient_checkpointing_disable()
+        model.config.use_cache = True
         with torch.no_grad():
             rep_ids = in_ids.repeat_interleave(args.k, dim=0)
             rep_mask = in_mask.repeat_interleave(args.k, dim=0)
             gen = model.generate(rep_ids, attention_mask=rep_mask, max_new_tokens=args.max_new,
                                  do_sample=True, temperature=args.temperature,
                                  eos_token_id=eos_id, pad_token_id=eos_id)
+        model.gradient_checkpointing_enable()
+        model.config.use_cache = False
         new_tok = gen[:, rep_ids.shape[1]:]
         texts = tok.batch_decode(new_tok, skip_special_tokens=False)
         model.train()
@@ -346,6 +352,8 @@ def main():
 
         if (step + 1) % args.eval_every == 0:
             model.eval()
+            model.gradient_checkpointing_disable()
+            model.config.use_cache = True
             with torch.no_grad():
                 er, exact = [], 0
                 for vr in val_rows[:16]:
@@ -371,6 +379,8 @@ def main():
                     exact += body.strip() == vr["lean"].strip()
                 trace[-1].update({"eval_R": sum(er) / len(er), "eval_exact": exact / 16})
                 print(f"  eval: R {sum(er)/len(er):.3f} exact {exact}/16", flush=True)
+            model.gradient_checkpointing_enable()
+            model.config.use_cache = False
             model.train()
 
     torch.save({"state": {k: v.cpu() for k, v in model.state_dict().items()}},
