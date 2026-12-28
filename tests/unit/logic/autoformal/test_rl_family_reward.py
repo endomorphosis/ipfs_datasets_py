@@ -91,6 +91,24 @@ def test_microbatch_bounds_cover_every_row_without_dropping_tail():
     assert covered == list(range(35))
 
 
+def test_rollout_backend_names_are_validated():
+    assert TRAINER.resolve_rollout_backend("hf") == "hf"
+    assert TRAINER.resolve_rollout_backend("vllm") == "vllm"
+    try:
+        TRAINER.resolve_rollout_backend("beam")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("beam search must not be a valid rollout backend")
+
+
+def test_vllm_file_paths_are_step_scoped():
+    req, resp, snap = TRAINER.vllm_file_paths("/out/rl-run5", 51)
+    assert req == "/out/rl-run5/vllm/req-51.json"
+    assert resp == "/out/rl-run5/vllm/resp-51.json"
+    assert snap == "/out/rl-run5/vllm/snap-51"
+
+
 def test_async_eval_result_files_onto_its_trace_entry_once():
     trace = [{"step": 50, "loss": 1.0}, {"step": 51, "loss": 1.0}]
     assert TRAINER.attach_eval_result(trace, {"step": 50, "eval_R": 0.9, "eval_exact": 15}) is True

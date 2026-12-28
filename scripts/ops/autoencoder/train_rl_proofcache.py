@@ -149,6 +149,21 @@ def attach_eval_result(trace, payload):
     return False
 
 
+def resolve_rollout_backend(name):
+    """Validate the rollout inference engine. Only 'hf' and 'vllm' exist."""
+    if name not in ("hf", "vllm"):
+        raise ValueError(f"unknown rollout backend {name!r}; want 'hf' or 'vllm'")
+    return name
+
+
+def vllm_file_paths(output_dir, step):
+    """Request/response/snapshot paths for the vLLM rollout worker."""
+    base = os.path.join(output_dir, "vllm")
+    return (os.path.join(base, f"req-{step}.json"),
+            os.path.join(base, f"resp-{step}.json"),
+            os.path.join(base, f"snap-{step}"))
+
+
 def stratified_order(profiles, seed):
     """Round-robin across profiles so rare families are seen every cycle."""
     import random as _random
@@ -303,6 +318,113 @@ def _collect_eval_results(trace, output_dir):
                   f"R {payload['eval_R']:.3f} exact {payload['eval_exact']}/16", flush=True)
 
 
+def _write_vllm_snapshot(base, config_src, tokenizer_src, snap_dir):
+    """Materialize an HF-format snapshot dir the vLLM worker can load."""
+    import shutil
+    from safetensors.torch import save_file as _save_statedict
+    os.makedirs(snap_dir, exist_ok=True)
+    shutil.copy(config_src, os.path.join(snap_dir, "config.json"))
+    shutil.copy(tokenizer_src, os.path.join(snap_dir, "tokenizer.json"))
+    _save_statedict({k: v.cpu() for k, v in base.state_dict().items()},
+                    os.path.join(snap_dir, "model.safetensors"))
+
+
+def _vllm_worker_main(output_dir, devices, tp, gpu_mem):
+    """Own the vLLM engine: serve rollout requests, sleep between them.
+
+    Requires vLLM >= 0.8 (sleep/wake API) and safetensors snapshots written
+    by the trainer. Dies with the parent (daemon); also honors vllm/stop.
+    """
+    import importlib.metadata as _md
+    os.environ["CUDA_VISIBLE_DEVICES"] = devices
+    ver = _md.version("vllm")
+    assert tuple(int(x) for x in ver.split(".")[:2]) >= (0, 8), f"vllm>=0.8 needed, got {ver}"
+    from vllm import LLM, SamplingParams
+    box = os.path.join(output_dir, "vllm")
+    llm, loaded_snap, idle_rounds = None, None, 0
+    while True:
+        if os.path.exists(os.path.join(box, "stop")):
+            return
+        reqs = sorted(glob.glob(os.path.join(box, "req-*.json")),
+                      key=lambda p: int(p.rsplit("-", 1)[1].split(".")[0]))
+        progressed = False
+        for req_path in reqs:
+            step = int(req_path.rsplit("-", 1)[1].split(".")[0])
+            _, resp_path, _ = vllm_file_paths(output_dir, step)
+            if os.path.exists(resp_path):
+                continue
+            req = json.load(open(req_path))
+            if llm is None or loaded_snap != req["snapshot"]:
+                if llm is not None:
+                    del llm
+                    import torch as _torch
+                    _torch.cuda.empty_cache()
+                llm = LLM(model=req["snapshot"], tensor_parallel_size=tp,
+                          dtype="bfloat16", gpu_memory_utilization=gpu_mem,
+                          trust_remote_code=False)
+                loaded_snap = req["snapshot"]
+            else:
+                llm.wake_up()
+            try:
+                sp = SamplingParams(temperature=req["temperature"], top_p=1.0,
+                                    max_tokens=req["max_new"], n=req["k"],
+                                    seed=req["seed"],
+                                    stop=["<|im_end|>"], include_stop_str_in_output=True,
+                                    skip_special_tokens=False)
+                outs = llm.generate(req["prompts"], sp)
+                texts = [t.text for o in outs for t in o.outputs]
+            finally:
+                llm.sleep(level=2)
+            json.dump({"step": step, "texts": texts}, open(resp_path, "w"))
+            progressed = True
+        idle_rounds = 0 if progressed else idle_rounds + 1
+        time.sleep(2)
+
+
+def _vllm_rollout(args, base, tok, prompts, step, rank, world, is_main, state):
+    """Rollouts via the vLLM worker; snapshot re-sync bounds staleness.
+
+    Near-policy, not strictly on-policy: tokens come from weights synced at
+    most --vllm-sync-every steps ago. Called by every rank; only rank 0
+    touches the request files, texts are broadcast to the others.
+    """
+    resolve_rollout_backend("vllm")
+    req_path, resp_path, snap_dir = vllm_file_paths(args.output_dir, step + 1)
+    if is_main:
+        if state["worker"] is None:
+            os.makedirs(os.path.join(args.output_dir, "vllm"), exist_ok=True)
+            ctx = mp.get_context("spawn")
+            w = ctx.Process(target=_vllm_worker_main, daemon=True,
+                            args=(args.output_dir, args.vllm_devices,
+                                  args.vllm_tp, args.vllm_gpu_mem))
+            w.start()
+            state["worker"] = w
+        one_based = step + 1
+        if state["last_sync"] < 0 or one_based - state["last_sync"] >= args.vllm_sync_every:
+            _write_vllm_snapshot(base, args.config, args.tokenizer, snap_dir)
+            state["last_sync"] = one_based
+            snap = snap_dir
+        else:
+            snap = os.path.join(args.output_dir, "vllm", f"snap-{state['last_sync']}")
+        json.dump({"snapshot": snap, "prompts": prompts, "k": args.k,
+                   "max_new": args.max_new, "temperature": args.temperature,
+                   "seed": args.seed + step}, open(req_path, "w"))
+        deadline = time.time() + 1800
+        while not os.path.exists(resp_path):
+            if time.time() > deadline:
+                raise TimeoutError(f"vLLM worker silent for step {step + 1}")
+            time.sleep(2)
+        texts = json.load(open(resp_path))["texts"]
+    else:
+        texts = None
+    if world > 1:
+        obj = [texts]
+        dist.broadcast_object_list(obj, src=0)
+        texts = obj[0]
+    assert len(texts) == len(prompts) * args.k, "vLLM worker short response"
+    return texts
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-root", required=True)
@@ -331,6 +453,20 @@ def main():
                     help="score eval probes in a background worker from a saved snapshot")
     ap.add_argument("--eval-device", default="",
                     help="worker device for --eval-async (default: cuda if available else cpu)")
+    ap.add_argument("--rollout-backend", default="hf",
+                    help="'hf' generate or 'vllm' worker (needs vllm>=0.8 installed)")
+    ap.add_argument("--compile", action="store_true",
+                    help="torch.compile the policy before DDP wrap (experimental)")
+    ap.add_argument("--compile-mode", default="default",
+                    help="torch.compile mode (default; reduce-overhead needs static shapes)")
+    ap.add_argument("--vllm-sync-every", type=int, default=10,
+                    help="steps between vLLM weight re-syncs (bounded staleness)")
+    ap.add_argument("--vllm-tp", type=int, default=1,
+                    help="vLLM tensor-parallel degree")
+    ap.add_argument("--vllm-devices", default="1",
+                    help="CUDA_VISIBLE_DEVICES for the vLLM worker process")
+    ap.add_argument("--vllm-gpu-mem", type=float, default=0.25,
+                    help="vLLM gpu_memory_utilization fraction")
     ap.add_argument("--resume-from", default=None,
                     help="optional checkpoint path to resume weights from")
     ap.add_argument("--ddp", action="store_true",
@@ -387,6 +523,8 @@ def main():
         resume_sha = sha256_file(args.resume_from)
     base.gradient_checkpointing_enable()
     base.config.use_cache = False
+    if args.compile:
+        base = torch.compile(base, mode=args.compile_mode, dynamic=True)
     net = DDP(base, device_ids=[int(os.environ.get("LOCAL_RANK", 0))]) if args.ddp else base
     net.train()
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr)
@@ -439,6 +577,8 @@ def main():
     pool = cf.ThreadPoolExecutor(max_workers=args.lean_workers)
 
     step_holder = {"step": 0}
+    vllm_state = {"worker": None, "last_sync": -1}
+    resolve_rollout_backend(args.rollout_backend)
 
     def verify_batch(items):
         """items: list of (key, profile, body). Returns ok bools, cache-first."""
@@ -493,14 +633,21 @@ def main():
         with torch.no_grad():
             rep_ids = in_ids.repeat_interleave(args.k, dim=0)
             rep_mask = in_mask.repeat_interleave(args.k, dim=0)
-            gen = base.generate(rep_ids, attention_mask=rep_mask, max_new_tokens=args.max_new,
-                                do_sample=True, temperature=args.temperature,
-                                eos_token_id=eos_id, pad_token_id=eos_id)
+            if args.rollout_backend == "vllm":
+                gen_texts = _vllm_rollout(args, base, tok, prompts, step,
+                                          rank, world, is_main, vllm_state)
+                new_tok = tok(gen_texts, return_tensors="pt", padding=True,
+                              truncation=True, max_length=args.max_new).to(device)["input_ids"]
+                texts = gen_texts
+            else:
+                gen = base.generate(rep_ids, attention_mask=rep_mask, max_new_tokens=args.max_new,
+                                    do_sample=True, temperature=args.temperature,
+                                    eos_token_id=eos_id, pad_token_id=eos_id)
+                new_tok = gen[:, rep_ids.shape[1]:]
+                texts = tok.batch_decode(new_tok, skip_special_tokens=False)
         base.gradient_checkpointing_enable()
         base.config.use_cache = False
         t_gen = time.time()
-        new_tok = gen[:, rep_ids.shape[1]:]
-        texts = tok.batch_decode(new_tok, skip_special_tokens=False)
         base.train()
 
         items, complete = [], []
@@ -730,10 +877,15 @@ def main():
         "20261220-ipfs-uscode-lean-policy-gb10-v1: loss = recon + 2*(1-E[R])",
         "20261216-checked-cache-proof-token-learning: cache-first, verify-new-only",
         "20261228-family-attributed-credit-v1: brevity scaled by non-literal share, "
-        "stratified profile order, per-profile R + candidates.jsonl"],
+        "stratified profile order, per-profile R + candidates.jsonl",
+        "20261228-efficiency-v1: batched eval + async eval worker, adaptive "
+        "microbatching, optional torch.compile and vLLM rollouts (bounded staleness)"],
         "toolchain": TOOLCHAIN, "init_sha256": args.init_sha256,
         "resume_sha256": resume_sha,
         "ckpt_every": args.ckpt_every, "checkpoints": checkpoints,
+        "rollout_backend": args.rollout_backend,
+        "compile_mode": args.compile_mode if args.compile else None,
+        "vllm_sync_every": args.vllm_sync_every,
         "ddp_world": world,
         "model_sha256": sha256_file(os.path.join(args.output_dir, "model.pt")),
         "cache_entries": len(merged),
