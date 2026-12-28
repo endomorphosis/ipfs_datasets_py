@@ -1,8 +1,8 @@
 #!/bin/bash
-# Run-4 RL launch: DDP over 2 GPUs with stage-1 efficiency work.
-# Batched eval probes, file-based async eval, adaptive microbatching,
-# elite export. Row-shard flags are exposed for multi-box runs; this
-# single-box launch keeps the full rows (num-shards 1).
+# Run-5 RL launch: DDP over 2 GPUs with vLLM rollouts + torch.compile.
+# vLLM worker lives in an isolated venv (see --vllm-python) pinned to GPU 1;
+# training DDP spans both GPUs. First launch needs INIT_SHA256 from the
+# checkpoint the run resumes from.
 #
 # Fill INIT_* from the finished run-3 receipt before launching:
 #   INIT_SHA256=$(python3 -c "import json;print(json.load(open('$HOME/legal-rl/rl-run3/receipt.json'))['model_sha256'])")
@@ -53,4 +53,7 @@ exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/tr
   --output-dir "$OUTPUT_DIR" \
   --max-steps 200 --eval-every 50 --ckpt-every 50 \
   --batch-size 8 --k 8 --microbatch-seqs 8 --lean-workers 32 \
-  --eval-async --shard-id 0 --num-shards 1 --elite-min-r 0.8 --ddp
+  --eval-async --shard-id 0 --num-shards 1 --elite-min-r 0.8 \
+  --compile --rollout-backend vllm --vllm-sync-every 10 \
+  --vllm-python "$HOME/legal-rl/.vllm-venv/bin/python" \
+  --ddp

@@ -393,12 +393,13 @@ def _vllm_rollout(args, base, tok, prompts, step, rank, world, is_main, state):
     if is_main:
         if state["worker"] is None:
             os.makedirs(os.path.join(args.output_dir, "vllm"), exist_ok=True)
-            ctx = mp.get_context("spawn")
-            w = ctx.Process(target=_vllm_worker_main, daemon=True,
-                            args=(args.output_dir, args.vllm_devices,
-                                  args.vllm_tp, args.vllm_gpu_mem))
-            w.start()
-            state["worker"] = w
+            launcher = os.path.join(args.repo_root, "scripts/ops/autoencoder/vllm_worker.py")
+            logf = open(os.path.join(args.output_dir, "vllm", "worker.log"), "a")
+            state["worker"] = subprocess.Popen(
+                [args.vllm_python, launcher, os.path.abspath(__file__),
+                 args.output_dir, args.vllm_devices,
+                 str(args.vllm_tp), str(args.vllm_gpu_mem)],
+                stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         one_based = step + 1
         if state["last_sync"] < 0 or one_based - state["last_sync"] >= args.vllm_sync_every:
             _write_vllm_snapshot(base, args.config, args.tokenizer, snap_dir)
@@ -411,6 +412,8 @@ def _vllm_rollout(args, base, tok, prompts, step, rank, world, is_main, state):
                    "seed": args.seed + step}, open(req_path, "w"))
         deadline = time.time() + 1800
         while not os.path.exists(resp_path):
+            if state["worker"].poll() is not None:
+                raise RuntimeError("vLLM worker exited; see vllm/worker.log")
             if time.time() > deadline:
                 raise TimeoutError(f"vLLM worker silent for step {step + 1}")
             time.sleep(2)
@@ -467,6 +470,8 @@ def main():
                     help="CUDA_VISIBLE_DEVICES for the vLLM worker process")
     ap.add_argument("--vllm-gpu-mem", type=float, default=0.25,
                     help="vLLM gpu_memory_utilization fraction")
+    ap.add_argument("--vllm-python", default=sys.executable,
+                    help="python for the vLLM worker (isolated vLLM venv recommended)")
     ap.add_argument("--resume-from", default=None,
                     help="optional checkpoint path to resume weights from")
     ap.add_argument("--ddp", action="store_true",
@@ -820,6 +825,9 @@ def main():
     if args.ddp:
         dist.barrier()
         dist.destroy_process_group()
+    if is_main and vllm_state.get("worker") is not None:
+        open(os.path.join(args.output_dir, "vllm", "stop"), "w").close()
+        vllm_state["worker"].terminate()
     if not is_main:
         return
     torch.save({"state": {k: v.cpu() for k, v in base.state_dict().items()}},
