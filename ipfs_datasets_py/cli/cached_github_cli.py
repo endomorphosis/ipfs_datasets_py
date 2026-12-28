@@ -11,7 +11,7 @@ import logging
 from typing import Optional, List, Dict, Any
 from functools import wraps
 
-from .distributed_cache import get_cache, DistributedGitHubCache
+from ipfs_datasets_py.caching.distributed_cache import get_cache, DistributedGitHubCache
 from ipfs_datasets_py.utils.anyio_compat import run as run_anyio
 from ipfs_datasets_py.utils.anyio_compat import in_async_context
 
@@ -254,7 +254,7 @@ async def start_cache_network(listen_port: int = 9000, bootstrap_peers: Optional
         listen_port: Port to listen on
         bootstrap_peers: List of peer addresses to connect to
     """
-    from .distributed_cache import initialize_cache
+    from ipfs_datasets_py.caching.distributed_cache import initialize_cache
 
     cache = await initialize_cache(listen_port=listen_port, bootstrap_peers=bootstrap_peers)
 
