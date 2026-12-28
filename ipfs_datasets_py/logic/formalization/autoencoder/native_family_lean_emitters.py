@@ -7,6 +7,7 @@ Unsupported annotations or opaque surface formulas never become atomic stand-ins
 """
 from __future__ import annotations
 import json
+import re
 from decimal import Decimal, InvalidOperation
 
 
@@ -176,6 +177,14 @@ def native_modal(payload,family,*,sorted_carriers=False):
         'assumptions':['Object carrier and atomic predicates are arbitrary interpretation parameters.',
             'Deontic/cognitive operators are distinct interpretation parameters; no modal axioms or source truth are asserted.',
             'Supported temporal operators use discrete unbounded Nat traces.']}
+
+
+def tdfol_document(payload):
+    return native_modal(payload,'tdfol')
+
+
+def dcec_document(payload):
+    return native_modal(payload,'dcec')
 
 
 def temporal_document(payload):
@@ -369,6 +378,11 @@ def supplied_formula(payload):
             'assumptions':['Scalar methods are interpreted functions; multivalued slots and class relations are interpreted predicates.']}
     raise UnsupportedNativeLean('unsupported_source_bound_AST_format:'+str(kind))
 
+def deontic_document(payload, pid):
+    source, meta = canonical_norms(payload)
+    return source, dict(meta, projection_id=pid)
+
+
 def canonical_norms(payload):
     from ...legal_ir.canonical_contracts import CanonicalRoundTripIR
     native=CanonicalRoundTripIR.from_dict(payload)
@@ -469,15 +483,119 @@ def description_logic_document(payload):
             'Atomic inclusions are stated implications, not proved theorems; no DL reasoning is performed.']}
 
 
+_LEAN_KEYWORDS = frozenset("""abbrev axiom class def do else end example extends fun
+    if import in inductive infix instance let match namespace notation opaque open
+    parameter private protected section structure theorem using variable where
+    forall exists fun sorry admit""".split())
+
+
+def _ho_ident(name):
+    require(re.fullmatch(r"[A-Za-z][A-Za-z0-9_']*", name or "") and name not in _LEAN_KEYWORDS,
+            'lean_safe_higher_order_identifier_required')
+    return name
+
+
+def _ho_expr(node, env, depth=0):
+    require(depth <= 64, 'bounded_higher_order_term_required')
+    kind = node["kind"]
+    if kind == "var":
+        require(node["name"] in env, 'bound_higher_order_variable_required')
+        return env[node["name"]]
+    if kind == "atom":
+        require(node["name"] in env, 'declared_higher_order_atom_required')
+        return env[node["name"]]
+    if kind in ("true", "false"):
+        return "True" if kind == "true" else "False"
+    if kind == "app":
+        f, x = (_ho_expr(a, env, depth + 1) for a in node["arguments"])
+        return f"({f} {x})"
+    if kind == "lambda":
+        require(len(node["binders"]) == 1, 'single_binder_higher_order_abstraction_required')
+        var, typ = node["binders"][0]
+        lean_var = _ho_ident("v_" + var)
+        inner = dict(env)
+        inner[var] = lean_var
+        return f"(fun {lean_var} : {typ} => {_ho_expr(node['arguments'][0], inner, depth + 1)})"
+    if kind in ("forall", "exists"):
+        quants = []
+        inner = dict(env)
+        for var, typ in node["binders"]:
+            lean_var = _ho_ident("v_" + var)
+            inner[var] = lean_var
+            quants.append(f"({lean_var} : {typ})")
+        binder = "∀" if kind == "forall" else "∃"
+        return f"({binder} {' '.join(quants)}, {_ho_expr(node['arguments'][0], inner, depth + 1)})"
+    if kind == "not":
+        return f"¬ {_ho_expr(node['arguments'][0], env, depth + 1)}"
+    if kind in ("and", "or", "implies", "iff", "eq", "neq"):
+        op = {"and": "∧", "or": "∨", "implies": "→", "iff": "↔", "eq": "=", "neq": "≠"}[kind]
+        l, r = (_ho_expr(a, env, depth + 1) for a in node["arguments"])
+        return f"({l} {op} {r})"
+    raise UnsupportedNativeLean('unsupported_higher_order_node:' + str(kind))
+
+
+def higher_order_document(payload):
+    from ...parsers.thf import THFCoreError, parse_thf_document
+    require(isinstance(payload, dict) and payload.get('format') == 'thf0'
+            and isinstance(payload.get('source'), str), 'thf0_source_payload_required')
+    try:
+        items = parse_thf_document(payload['source'])
+    except THFCoreError as exc:
+        raise UnsupportedNativeLean('thf0_core_subset_required:' + str(exc)) from exc
+    decls = {}
+    for item in items:
+        if item["ast"]["kind"] == "type_decl":
+            dname = item["ast"]["name"]
+            require(dname not in decls, 'duplicate_higher_order_declaration')
+            decls[dname] = item["ast"]
+    require(decls, 'higher_order_declarations_required')
+    env = {}
+    for name, decl in decls.items():
+        env[name] = _ho_ident("c_" + name)
+    defs, operators = [], ["thf0"]
+    for item in items:
+        if item["ast"]["kind"] == "type_decl":
+            continue
+        fname = _ho_ident("ho_" + re.sub(r"[^A-Za-z0-9_]", "_", item["name"]))
+        params = " ".join(f"({env[name]} : {decl['type_expr']})"
+                          for name, decl in decls.items())
+        body = _ho_expr(item["ast"], env)
+        defs.append(f"def {fname} {{Entity : Type}} {params} : Prop := {body}")
+    require(defs, 'higher_order_formula_required')
+    return '\n'.join(defs), {'validator': 'thf0_core_parse_and_closed_elaboration',
+        'operators': operators,
+        'assumptions': ['Free atoms are explicit parameters, not asserted constants.',
+            'Roles are recorded metadata, never interpreted as truth.']}
+
+
+def frame_logic_document(payload):
+    triples=[]
+    if isinstance(payload,list) and all(set(('subject','predicate','object'))<=set(x) for x in payload): triples=payload
+    elif isinstance(payload,dict):
+        triples=payload.get('payload',{}).get('frame_logic',{}).get('triples',[])
+        if not triples and set(payload)<= {'facts'}:
+            for fact in payload['facts']:
+                require(len(fact['args'])==2,'binary_frame_fact_required')
+                triples.append(dict(subject=fact['args'][0],predicate=fact['predicate'],object=fact['args'][1]))
+    require(triples,'actual_native_frame_triples_required')
+    definitions=[]
+    for index,triple in enumerate(triples):
+        definitions.append(f'def frame_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := i.frame (i.constant '+string(triple['subject'])+') '+string(triple['predicate'])+' (i.constant '+string(triple['object'])+')')
+    return '\n'.join(definitions),{'validator':'exact_native_frame_record_source_replay','operators':['frame_relation'],
+        'assumptions':['Frame triples are interpreted relations; declaration records do not establish the source proposition.']}
+
+
 def emit_projection(row):
     """Return actual Lean definitions or an explicit unsupported exception."""
     payload=row['payload'];family=row['logic_family'];pid=row['projection_id']
-    if pid=='legal-ir/canonical-norms/v1' and family=='deontic': return canonical_norms(payload)
+    if family=='deontic': return deontic_document(payload, pid)
     if isinstance(payload,dict) and {'formula','printed','native_ast','ast_format','source_ref','requirement_id','operator_counts'}<=set(payload):
         return supplied_formula(payload)
     if family in ('tdfol','dcec') and isinstance(payload,dict) and (
             'ast' in payload or payload.get('format') in ('native_tdfol_ast','native_dcec_ast')):
-        return native_modal(payload,family)
+        return tdfol_document(payload) if family=='tdfol' else dcec_document(payload)
+    if family=='higher_order' and isinstance(payload,dict) and payload.get('format')=='thf0':
+        return higher_order_document(payload)
     if family=='higher_order' and isinstance(payload,dict):
         source=payload.get('source') if payload.get('format')=='lean4-source' else payload.get('payload',{}).get('lean_source')
         require(source and ('namespace IntentProjection' in source or 'namespace TypedSlotFixture' in source),'known_native_Lean_generator_required')
@@ -496,20 +614,7 @@ def emit_projection(row):
         # Lean model cannot validate those by silently dropping the artifact.
         raise UnsupportedNativeLean('TLA_artifact_semantics_require_additional_Lean_lowering' if 'tla_plus' in pid else 'native_state_document_required')
     if family=='frame_logic':
-        triples=[]
-        if isinstance(payload,list) and all(set(('subject','predicate','object'))<=set(x) for x in payload): triples=payload
-        elif isinstance(payload,dict):
-            triples=payload.get('payload',{}).get('frame_logic',{}).get('triples',[])
-            if not triples and set(payload)<= {'facts'}:
-                for fact in payload['facts']:
-                    require(len(fact['args'])==2,'binary_frame_fact_required')
-                    triples.append(dict(subject=fact['args'][0],predicate=fact['predicate'],object=fact['args'][1]))
-        require(triples,'actual_native_frame_triples_required')
-        definitions=[]
-        for index,triple in enumerate(triples):
-            definitions.append(f'def frame_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := i.frame (i.constant '+string(triple['subject'])+') '+string(triple['predicate'])+' (i.constant '+string(triple['object'])+')')
-        return '\n'.join(definitions),{'validator':'exact_native_frame_record_source_replay','operators':['frame_relation'],
-            'assumptions':['Frame triples are interpreted relations; declaration records do not establish the source proposition.']}
+        return frame_logic_document(payload)
     if family=='description_logic' and isinstance(payload,dict):
         return description_logic_document(payload)
     if family=='argumentation' and isinstance(payload,dict):

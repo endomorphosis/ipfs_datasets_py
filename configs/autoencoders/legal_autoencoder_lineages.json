@@ -147,6 +147,54 @@
       },
       "runtime_namespace": "ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_lineages.current_v2",
       "runtime_dimension": 384
+    },
+    "track_a_new_lineage_360m": {
+      "lineage_id": "track_a_new_lineage_360m",
+      "hub_lineage_name": "track-a-new-lineage-360m",
+      "role": "frozen_bilateral_decoder",
+      "source_baseline_commit": "34fd9914c0baa78009cfc9e731f2844e0c054f2a",
+      "source_branch": "main",
+      "source_baseline_meaning": "Registry-entry reference commit; not the recorded producer of the Hub weights. Recorded producer is the Hub experiment below (pinned train_bilateral.py snapshot + receipt.json).",
+      "artifact_namespace": "autoencoders/legal/track_a_new_lineage_360m",
+      "checkpoint_policy": {
+        "mode": "fixed_sha256",
+        "sha256": "095f492d010c8737363e59c66dd0317191064401b84b8d20e6e24bf58280e1cc",
+        "size_bytes": 818087911,
+        "forbidden_sha256": [
+          "7236de26bd3d7f8414ffa04805f1b6e8a8849f9e0103cec6edb4985b911658be",
+          "1446cb1859ddf4ed40fb5576f6e320eece4cec268a008c5c07bffeaf959cd8dd"
+        ]
+      },
+      "checkpoint": {
+        "repository_id": "Publicus/legal-ir-smollm2-360m",
+        "repository_type": "model",
+        "revision": "084d6aa1d9b6c0af45ab02d51b5afe183c0c726d",
+        "path": "model.pt",
+        "receipt_path": "receipt.json",
+        "lineage_path": "lineage.json",
+        "recipe_path": "train_bilateral.py",
+        "mirror_experiment": "Publicus/legal-ir-autoencoder experiments/20261226-smollm2-360m-bilateral-epoch1-tracka-v1",
+        "optimizer_sha256": "2dcf5a7fc65e3e738f615cb49f3e58aadc9b0d43017dd8db7324c43d9eb881ae",
+        "optimizer_size_bytes": 1447529163
+      },
+      "model_family": "SmolLM2-360M-Instruct bilateral SFT (formalize+verbalize), Track A epoch 1",
+      "representation": {
+        "saved_params": 409007040,
+        "init": "HuggingFaceTB/SmolLM2-360M-Instruct model.safetensors",
+        "init_sha256": "e6bffe7435d7ddc10fd3b9a9efd429dafbacb1cb17015fb5562664e7532bf86e",
+        "init_revision": "a10cc1512eabd3dde888204e902eca88bddb4951",
+        "tokenizer": "v5 custom (verified identical encoding to upstream SmolLM2)",
+        "data_manifest": "Publicus/autoformalization-artifacts releases/uslm-119-102-files-v1/unified/v3/datasets/manifest.json",
+        "train_examples": 220104,
+        "steps": 13757
+      },
+      "execution_policy": {
+        "freeze_original_checkpoint": true,
+        "training_original_in_place": false,
+        "compatibility_resave_is_new_artifact": true,
+        "runtime_and_checkpoint_identities_separate": true,
+        "learned_formula_decoder_available": true
+      }
     }
   },
   "distillation": {

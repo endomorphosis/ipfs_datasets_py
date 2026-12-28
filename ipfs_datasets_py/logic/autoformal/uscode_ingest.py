@@ -1332,7 +1332,13 @@ def uscode_occurrence_span_selectors(hit: dict[str, Any]) -> tuple[dict, list[di
 
 
 def _quote_section_nodes(page):
-    """Resolve each hit to a unique section node without following citation edges."""
+    """Resolve each hit to a unique section node without following citation edges.
+
+    The returned index holds one node per legal ID: when several occurrences
+    share a legal ID, the first hit wins and later entry CIDs fold into it.
+    Callers that need occurrence cardinality must count page["results"]
+    themselves; several do and raise unless the count is exactly one.
+    """
     graph = page.get("graph")
     if (type(graph) is not dict or type(graph.get("nodes")) is not dict
             or type(graph.get("section_nodes")) is not dict

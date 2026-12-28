@@ -37,6 +37,13 @@ def inputs(tmp_path):
                 "source_baseline_commit": "b" * 40, "artifact_namespace": "current/v2",
                 "checkpoint_policy": {"mode": "explicit_sha256", "forbidden_sha256": [sha(checkpoint.read_bytes())]},
             },
+            "track_a_new_lineage_360m": {
+                "lineage_id": "track_a_new_lineage_360m", "role": "frozen bilateral decoder",
+                "source_baseline_commit": "c" * 40, "artifact_namespace": "tracka/360m",
+                "checkpoint_policy": {"mode": "fixed_sha256", "sha256": sha(b"frozen track-a checkpoint"),
+                                      "size_bytes": len(b"frozen track-a checkpoint"),
+                                      "forbidden_sha256": [sha(checkpoint.read_bytes())]},
+            },
         },
     }
     path = tmp_path / "registry.json"
@@ -57,6 +64,21 @@ def test_fixed_checkpoint_identity_receipt_has_no_qualification(inputs, tmp_path
     assert result["execution_not_started"] is True
     for key in ("runtime_compatibility_checked", "qualification", "admitted"):
         assert result[key] is False
+
+
+def test_frozen_tracka_lineage_pins_published_weights(inputs, tmp_path):
+    registry, checkpoint, _ = inputs
+    frozen = tmp_path / "tracka-360m.pt"
+    frozen.write_bytes(b"frozen track-a checkpoint")
+    result = guard.check_lineage(registry, "track_a_new_lineage_360m", frozen)
+    assert result["lineage_id"] == "track_a_new_lineage_360m"
+    assert result["checkpoint_identity_verified"] is True
+    assert result["admitted"] is False
+    with pytest.raises(ValueError, match="differs from fixed"):
+        guard.check_lineage(registry, "track_a_new_lineage_360m", frozen,
+                            expected_sha256="f" * 64)
+    with pytest.raises(ValueError, match="forbidden lineage"):
+        guard.check_lineage(registry, "track_a_new_lineage_360m", checkpoint)
 
 
 def test_tampered_checkpoint_rejected_without_receipt(inputs, tmp_path):

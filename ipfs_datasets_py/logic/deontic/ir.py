@@ -25,7 +25,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     unresolved_postposed_temporal_period_spans,
     within_event_spans,
     SUBJECT_EXCEPTION_UNREPRESENTED,
-    subject_exception_spans,
+    uncovered_subject_exception_spans,
     _opaque_quoted_view,
     approval_requirement_markers,
     modal_predicate_blockers,
@@ -65,7 +65,25 @@ def inverted_modal_unresolved(
     for cue in _INVERTED_NEGATIVE.finditer(source):
         if quoted[cue.start()]:
             continue
-        if not support or not modal or not action:
+        if not support or not action:
+            return True
+        if not modal:
+            # A modal-less nor/neither tail inherits its modal and actor
+            # from the preceding duty of the same semicolon scope. The
+            # witness re-derives that chain from the source; anything it
+            # cannot verify stays unresolved.
+            if evidence is None:
+                return True
+            if cue.end() <= support[0] or cue.start() >= support[1]:
+                from .utils.deontic_parser import _bare_inverted_inheritance_witness
+
+                if _bare_inverted_inheritance_witness(
+                    source,
+                    support,
+                    actor=str(evidence.get("actor") or ""),
+                    action=str(evidence.get("action") or ""),
+                ):
+                    continue
             return True
         if not (support[0] <= modal[0] < modal[1] <= support[1]
                 and support[0] <= action[0] < action[1] <= support[1]):
@@ -84,22 +102,28 @@ def inverted_modal_unresolved(
             return True
         if evidence is None or evidence.get("support_text") != source[slice(*support)]:
             return True
-        witness = _inverted_role_witness(source, cue.start())
-        if witness is None:
+        candidates = _inverted_role_witness(source, cue.start())
+        if not candidates:
             return True
-        clause, expected, spans = witness
-        if clause != support or any(evidence.get(key, "") != value for key, value in expected.items()):
-            return True
-        for key in ("subject", "modal", "action", "action_verb", "action_object", "action_recipient", "mental_state"):
-            actual = fields.get(key)
-            if spans[key]:
-                if _local_span(actual, len(source)) != tuple(spans[key]):
-                    return True
-            elif actual or key in {"subject", "modal", "action", "action_verb"}:
-                return True
-        for alias, key in (("actor", "subject"), ("modality", "modal"), ("deontic_operator", "modal")):
-            if alias in fields and _local_span(fields[alias], len(source)) != tuple(spans[key]):
-                return True
+        for clause, expected, spans in candidates:
+            if clause != support or any(
+                evidence.get(key, "") != value for key, value in expected.items()
+            ):
+                continue
+            for key in ("subject", "modal", "action", "action_verb", "action_object", "action_recipient", "mental_state"):
+                actual = fields.get(key)
+                if spans[key]:
+                    if _local_span(actual, len(source)) != tuple(spans[key]):
+                        break
+                elif actual or key in {"subject", "modal", "action", "action_verb"}:
+                    break
+            else:
+                for alias, key in (("actor", "subject"), ("modality", "modal"), ("deontic_operator", "modal")):
+                    if alias in fields and _local_span(fields[alias], len(source)) != tuple(spans[key]):
+                        break
+                else:
+                    return False
+        return True
     return False
 
 
@@ -3724,11 +3748,17 @@ class LegalNormIR:
 
     @property
     def has_unresolved_subject_exception(self) -> bool:
-        return (
-            SUBJECT_EXCEPTION_UNREPRESENTED in self.quality.parser_warnings
-            or (
-                self.canonical_modality in {"O", "P", "F"}
-                and bool(subject_exception_spans(self.source_text))
+        return SUBJECT_EXCEPTION_UNREPRESENTED in self.quality.parser_warnings or (
+            self.canonical_modality in {"O", "P", "F"}
+            and bool(
+                uncovered_subject_exception_spans(
+                    self.source_text,
+                    [
+                        item.get("clause_span")
+                        for item in list(self.conditions) + list(self.exceptions)
+                        if isinstance(item, Mapping)
+                    ],
+                )
             )
         )
 

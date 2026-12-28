@@ -7,6 +7,16 @@ This document provides transparency about what's production-ready, what's in dev
 
 ---
 
+## Verified Properties Are Not Legal Meaning
+
+No verified artifact in this repository — Lean elaboration, zero-axiom
+receipts, parser roundtrips, retrieval recall, coverage counts — establishes
+the legal meaning of any source text. Formal verification checks the artifact;
+it does not interpret the law. Do not rely on generated formalizations without
+review by qualified counsel.
+
+---
+
 ## Current Implementation Status
 
 ### ✅ Production-Ready Components

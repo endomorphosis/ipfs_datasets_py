@@ -174,7 +174,14 @@ def main():
                 break
             time.sleep(10)
         assert len(sfs) == 1, f"expected one safetensors file in {args.init_hf}, found: {sfs}"
-        assert sha256_file(sfs[0]) == args.init_sha256, "init weights hash mismatch"
+        init_digest = None
+        for _ in range(5):
+            init_digest = sha256_file(sfs[0])
+            if init_digest == args.init_sha256:
+                break
+            # Network storage can serve a torn read; re-hash before failing.
+            time.sleep(30)
+        assert init_digest == args.init_sha256, "init weights hash mismatch"
     else:
         assert args.init_weights and sha256_file(args.init_weights) == args.init_sha256, "init weights hash mismatch"
     random.seed(args.seed)

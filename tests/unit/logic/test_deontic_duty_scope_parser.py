@@ -6,8 +6,11 @@ import pytest
 
 from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
 from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+    _bare_inverted_inheritance_witness,
     _explicit_duty_scope_ranges,
+    _extend_through_subordinate_perfect,
     _finalize_element,
+    _inverted_role_witness,
     analyze_normative_sentence,
     extract_normative_elements,
 )
@@ -195,3 +198,186 @@ def test_parenthesized_semicolon_inside_exception_does_not_create_an_extra_duty(
     assert [row["subject"] for row in rows] == [["Secretary"], ["Registrar"]]
     assert rows[0]["exception_details"][0]["raw_text"] == "the Clerk objects; the Director concurs"
     assert rows[1]["exception_details"] == []
+
+
+def test_bare_nor_inherits_actor_and_modal_as_prohibition():
+    source = "The Secretary shall approve the application; nor deny any timely petition without cause."
+    scopes = _explicit_duty_scope_ranges(source)
+    assert [source[start:end] for start, end in scopes] == [
+        "The Secretary shall approve the application",
+        "nor deny any timely petition without cause.",
+    ]
+    rows = analyze_normative_sentence(source, "statute")
+    assert len(rows) == 2
+    assert [row["norm_type"] for row in rows] == ["obligation", "prohibition"]
+    assert [row["modal"] for row in rows] == ["shall", "shall"]
+    assert [row["subject"] for row in rows] == [["Secretary"], ["Secretary"]]
+    assert [row["action"] for row in rows] == [["approve the application"], ["deny any timely petition"]]
+    inherited = rows[1]
+    assert inherited["extraction_method"] == "deterministic_inverted_ellipsis_v1"
+    assert inherited["modal_inherited_from_scope"] is True
+    assert inherited["actor_inherited_from_scope"] is True
+    assert [item["raw_text"] for item in inherited["exception_details"]] == ["cause"]
+    assert_local_records(inherited, [inherited["exception_details"]])
+    norms = [LegalNormIR.from_parser_element(row) for row in rows]
+    assert [norm.actor for norm in norms] == ["Secretary", "Secretary"]
+    assert [norm.modality for norm in norms] == ["O", "F"]
+
+
+def test_bare_neither_after_permission_inherits_may_actor():
+    source = "The officer may enter the premises; neither seize property without a warrant."
+    rows = analyze_normative_sentence(source, "statute")
+    assert len(rows) == 2
+    assert [row["norm_type"] for row in rows] == ["permission", "prohibition"]
+    assert [row["modal"] for row in rows] == ["may", "may"]
+    assert [row["subject"] for row in rows] == [["officer"], ["officer"]]
+    assert [row["action"] for row in rows] == [["enter the premises"], ["seize property"]]
+    assert rows[1]["extraction_method"] == "deterministic_inverted_ellipsis_v1"
+    assert [item["raw_text"] for item in rows[1]["exception_details"]] == ["a warrant"]
+    norms = [LegalNormIR.from_parser_element(row) for row in rows]
+    assert [norm.actor for norm in norms] == ["officer", "officer"]
+    assert [norm.modality for norm in norms] == ["P", "F"]
+
+
+def test_chained_bare_nor_inherits_from_literal_inverted_duty():
+    source = "The Secretary shall approve the application; nor shall the Clerk deny petitions; nor refuse any waiver."
+    rows = analyze_normative_sentence(source, "statute")
+    assert len(rows) == 3
+    assert [row["norm_type"] for row in rows] == ["obligation", "prohibition", "prohibition"]
+    assert [row["subject"] for row in rows] == [["Secretary"], ["Clerk"], ["Clerk"]]
+    assert [row["action"] for row in rows] == [
+        ["approve the application"], ["deny petitions"], ["refuse any waiver"],
+    ]
+    assert rows[2]["extraction_method"] == "deterministic_inverted_ellipsis_v1"
+    assert rows[2]["modal_inherited_from_scope"] is True
+    assert rows[2]["actor_inherited_from_scope"] is True
+
+
+@pytest.mark.parametrize("source", [
+    "The Secretary must approve the application; nor deny any timely petition.",
+    "The Secretary shall approve the application; and deny any timely petition.",
+])
+def test_bare_nor_without_inheritable_modal_keeps_single_element(source):
+    assert _explicit_duty_scope_ranges(source) == []
+    assert len(analyze_normative_sentence(source, "statute")) == 1
+
+
+def test_bare_inverted_inheritance_witness_verifies_the_scope_chain():
+    source = (
+        "No State shall make or enforce any law which shall abridge the privileges or immunities "
+        "of citizens of the United States; nor shall any State deprive any person of life, liberty, "
+        "or property, without due process of law; nor deny to any person within its jurisdiction "
+        "the equal protection of the laws."
+    )
+    scopes = _explicit_duty_scope_ranges(source)
+    assert len(scopes) == 3
+    assert _bare_inverted_inheritance_witness(
+        source, scopes[2], actor="State",
+        action="deny to any person within its jurisdiction the equal protection of the laws",
+    ) is True
+
+
+@pytest.mark.parametrize(("actor", "action"), [
+    ("Clerk", "deny to any person within its jurisdiction the equal protection of the laws"),
+    ("State", "deny any timely petition"),
+    ("State", ""),
+])
+def test_bare_inverted_inheritance_witness_rejects_mismatched_slots(actor, action):
+    source = "The Secretary shall approve the application; nor deny any timely petition without cause."
+    scopes = _explicit_duty_scope_ranges(source)
+    assert len(scopes) == 2
+    assert _bare_inverted_inheritance_witness(source, scopes[1], actor=actor, action=action) is False
+
+
+def test_bare_inverted_inheritance_witness_rejects_a_non_scope_support():
+    source = "The Secretary shall approve the application; nor deny any timely petition without cause."
+    assert _bare_inverted_inheritance_witness(source, (0, 10), actor="Secretary", action="deny") is False
+
+
+def test_subordinate_perfect_modal_keeps_neither_shall_element():
+    source = (
+        "neither shall any Person be eligible to that Office who shall not have attained "
+        "to the Age of thirty five Years."
+    )
+    rows = analyze_normative_sentence(source, "general")
+    assert len(rows) == 1
+    assert rows[0]["norm_type"] == "prohibition"
+    assert rows[0]["subject"] == ["Person"]
+    assert rows[0]["action"] == [
+        "be eligible to that Office who has not attained to the Age of thirty five Years"
+    ]
+    norm = LegalNormIR.from_parser_element(rows[0])
+    assert norm.actor == "Person"
+    assert norm.modality == "F"
+
+
+def test_main_predicate_negation_still_rejects_inverted_head():
+    assert analyze_normative_sentence("nor shall he never return the property.", "general") == []
+
+
+def test_inverted_role_witness_offers_raw_and_flattened_candidates():
+    source = (
+        "neither shall any Person be eligible to that Office who shall not have attained "
+        "to the Age of thirty five Years."
+    )
+    candidates = _inverted_role_witness(source, 0)
+    assert candidates is not None
+    assert [expected["action"] for _, expected, _ in candidates] == [
+        "be eligible to that Office who shall not have attained to the Age of thirty five Years",
+        "be eligible to that Office who has not attained to the Age of thirty five Years",
+    ]
+
+
+def test_inverted_role_witness_stays_single_when_nothing_flattens():
+    source = "nor shall any State deprive any person of life."
+    candidates = _inverted_role_witness(source, 0)
+    assert candidates is not None
+    assert len(candidates) == 1
+    assert candidates[0][1]["action"] == "deprive any person of life"
+
+
+def test_except_phrase_perfect_modal_yields_operative_head():
+    source = (
+        "Neither slavery nor involuntary servitude, except as a punishment for crime "
+        "whereof the party shall have been duly convicted, shall exist within the United States, "
+        "or any place subject to their jurisdiction."
+    )
+    rows = analyze_normative_sentence(source, "general")
+    assert len(rows) == 1
+    assert rows[0]["norm_type"] == "prohibition"
+    assert rows[0]["modal"] == "shall"
+    assert rows[0]["subject"] == ["Neither slavery nor involuntary servitude"]
+    assert rows[0]["action"] == [
+        "exist within the United States, or any place subject to their jurisdiction"
+    ]
+    details = rows[0]["exception_details"]
+    assert len(details) == 1
+    assert details[0]["raw_text"] == (
+        "as a punishment for crime whereof the party shall have been duly convicted"
+    )
+    assert "unrepresented_subject_exception" not in (rows[0].get("parser_warnings") or [])
+    norm = LegalNormIR.from_parser_element(rows[0])
+    assert norm.actor == "Neither slavery nor involuntary servitude"
+    assert norm.modality == "F"
+
+
+def test_extend_through_subordinate_perfect_reaches_clause_boundary():
+    source = (
+        "Neither slavery nor involuntary servitude, except as a punishment for crime "
+        "whereof the party shall have been duly convicted, shall exist."
+    )
+    body = "except as a punishment for crime whereof the party"
+    body_end = source.index("whereof the party") + len("whereof the party")
+    assert source[body_end:body_end + 6] == " shall"
+    extended = _extend_through_subordinate_perfect(source, body, body_end)
+    assert source[body_end:extended] == " shall have been duly convicted"
+    assert source[extended] == ","
+
+
+def test_extend_through_subordinate_perfect_keeps_operative_modal():
+    source = "Everyone except minors shall file notice."
+    body_end = source.index("minors") + len("minors")
+    assert _extend_through_subordinate_perfect(source, "except minors", body_end) == body_end
+    plain = "Neither slavery nor involuntary servitude shall exist."
+    no_tail = _extend_through_subordinate_perfect(plain, plain, len(plain))
+    assert no_tail == len(plain)

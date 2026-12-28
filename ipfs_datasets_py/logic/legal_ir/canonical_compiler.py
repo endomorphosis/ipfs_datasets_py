@@ -365,9 +365,14 @@ def _citation_item_surfaces(item: object) -> list[str]:
             if kind and not qualified:
                 add(f"{kind} ({value})")
                 add(f"{kind} {value}")
+            if value.startswith("this "):
+                # A deictic self-reference ("this section") cannot collide
+                # with another typed identifier the way a bare number such
+                # as "form 120" can for "section 120".
+                add(value)
             # A typed reference's bare identifier can occur in an unrelated
             # atom, such as "form 120" for "section 120".
-            if len(value) >= 3 and (not kind or value != identifier or qualified):
+            elif len(value) >= 3 and (not kind or value != identifier or qualified):
                 add(value)
         return surfaces
     return [
@@ -489,6 +494,47 @@ def _has_qualifier_connective(text: str) -> bool:
     return bool(re.search(r"\b(?:and|or)\b", _opaque_quoted_view(_readable_atom_key(text))))
 
 
+def split_enumeration_list(text: str) -> tuple[str, ...] | None:
+    """Split a flat comma enumeration (``A, B and C``) into its items.
+
+    Returns None unless the text is a top-level comma list whose every
+    item is free of commas, Boolean connectives and quoted literals.
+    A binary ``A and B`` / ``A or B`` (no comma) is not an enumeration:
+    it keeps the historical compound path and its abstention pins.
+    """
+
+    if not isinstance(text, str):
+        return None
+    view = _opaque_quoted_view(text)
+    if "\ufffc" in view or "," not in view:
+        return None
+    raws = [part.strip(" \t") for part in text.split(",")]
+    views = [part.strip(" \t") for part in view.split(",")]
+    if len(raws) < 2 or any(not part for part in views):
+        return None
+    items: list[str] = []
+    for index, (raw, part) in enumerate(zip(raws, views)):
+        if index < len(views) - 1:
+            if re.search(r"\b(?:and|or)\b", part, flags=re.IGNORECASE):
+                return None
+            items.append(raw)
+            continue
+        tail = re.sub(r"^(?:and|or)\b\s*", "", part, flags=re.IGNORECASE)
+        tail_raw = re.sub(r"^(?:and|or)\b\s*", "", raw, flags=re.IGNORECASE)
+        halves = re.split(r"\b(?:and|or)\b", tail, flags=re.IGNORECASE)
+        halves_raw = re.split(r"\b(?:and|or)\b", tail_raw, flags=re.IGNORECASE)
+        if len(halves) > 2:
+            return None
+        for piece, piece_raw in zip(halves, halves_raw):
+            piece, piece_raw = piece.strip(" \t"), piece_raw.strip(" \t")
+            if not piece or re.search(r"\b(?:and|or)\b", piece, flags=re.IGNORECASE):
+                return None
+            items.append(piece_raw)
+    if len(items) < 2:
+        return None
+    return tuple(items)
+
+
 def _project_qualifiers(
     value: object,
     candidates: Sequence[str],
@@ -501,6 +547,23 @@ def _project_qualifiers(
     by_surface: dict[str, list[str]] = {}
     for candidate in candidates:
         by_surface.setdefault(key(candidate), []).append(candidate)
+
+    def match_surface(surface: str, mapping: Mapping | None) -> str | None:
+        options = by_surface.get(key(surface))
+        if (
+            not options
+            and isinstance(mapping, Mapping)
+            and mapping.get("type") == "exception"
+            and mapping.get("clause_type") == "except"
+            and surface[:5].lower() == "when "
+        ):
+            # The parser uses "except" as the clause marker and places
+            # "when" at the start of its body for this compound connector.
+            surface = surface[5:]
+            options = by_surface.get(key(surface))
+        if not options:
+            return None
+        return min(options, key=lambda atom: (atom != surface, atom))
 
     atoms: set[str] = set()
     unmapped = 0
@@ -518,24 +581,27 @@ def _project_qualifiers(
             continue
         text = _clean_text(item_text)
         if _has_qualifier_connective(text):
+            pieces = split_enumeration_list(text)
+            if pieces is not None:
+                expanded = [match_surface(_clean_text(piece), item) for piece in pieces]
+                if all(match is not None for match in expanded):
+                    atoms.update(match for match in expanded if match is not None)
+                    continue
             compound = True
             continue
-        matches = by_surface.get(key(text))
-        if (
-            not matches
-            and isinstance(item, Mapping)
-            and item.get("type") == "exception"
-            and item.get("clause_type") == "except"
-            and text[:5].lower() == "when "
-        ):
-            # The parser uses "except" as the clause marker and places
-            # "when" at the start of its body for this compound connector.
-            text = text[5:]
-            matches = by_surface.get(key(text))
-        if matches:
-            atoms.add(min(matches, key=lambda atom: (atom != text, atom)))
-        else:
-            unmapped += 1
+        match = match_surface(text, item if isinstance(item, Mapping) else None)
+        if match is not None:
+            atoms.add(match)
+            continue
+        # A comma list without a connective ("A, B") historically went
+        # unmapped; expand it only when the whole surface has no atom.
+        pieces = split_enumeration_list(text)
+        if pieces is not None:
+            expanded = [match_surface(_clean_text(piece), item) for piece in pieces]
+            if all(match is not None for match in expanded):
+                atoms.update(match for match in expanded if match is not None)
+                continue
+        unmapped += 1
     return tuple(sorted(atoms)), unmapped, compound
 
 
@@ -720,6 +786,69 @@ def _minimum_duration_action(
     return action, _action_object(action), _clean_text(source[duration_start:duration_end])
 
 
+def _is_during_event(item: object) -> TypeGuard[Mapping[str, object]]:
+    return isinstance(item, Mapping) and item.get("temporal_kind") == "during_event"
+
+
+def _during_event_action(
+    data: Mapping[str, object], during: Mapping[str, object]
+) -> tuple[str, str, str] | None:
+    """Separate a trailing source-bound "during" period from the operative action.
+
+    The parser's action span covers only the support fragment, so separation
+    anchors on the extracted entry itself (exact span and raw text), the
+    action text ending in the same surface, and the entry closing the
+    source. The removed surface is retained as the temporal atom, never
+    dropped.
+    """
+
+    source = data.get("source_text")
+    raw = during.get("raw_text")
+    span = during.get("span")
+    if (
+        not isinstance(source, str)
+        or not isinstance(raw, str)
+        or not raw.strip()
+        or not isinstance(span, (list, tuple))
+        or len(span) != 2
+        or any(type(offset) is not int for offset in span)
+    ):
+        return None
+    during_start, during_end = span
+    if not 0 <= during_start < during_end <= len(source):
+        return None
+    if source[during_start:during_end] != raw:
+        return None
+    if source[during_end:].strip().strip(".,;") != "":
+        return None
+    action = data.get("action")
+    if isinstance(action, (list, tuple)):
+        action = " ".join(str(part) for part in action)
+    if not isinstance(action, str):
+        return None
+    action = _clean_text(action)
+    surface = _clean_text(raw)
+    if not action.endswith(surface):
+        return None
+    trimmed = action[: -len(surface)].rstrip(" \t,;:")
+    if not trimmed:
+        return None
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _action_object
+
+    return trimmed, _action_object(trimmed), surface
+
+
+def _has_opaque_during_event(atom: str) -> bool:
+    surface = _readable_atom_key(atom)
+    if "during " not in surface:
+        return False
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        extract_temporal_constraint_details,
+    )
+
+    return any(_is_during_event(item) for item in extract_temporal_constraint_details(surface))
+
+
 def _readable_atom_key(atom: str) -> str:
     return _clean_text(atom.replace("_", " ")).casefold()
 
@@ -820,6 +949,16 @@ def _observed_predicate_surfaces(
 
 
 def _matches_core_predicate(observed: str, observed_object: str, rule: CanonicalRule) -> bool:
+    if _matches_core_predicate_text(observed, observed_object, rule):
+        return True
+    # Commas are presentation: the object atom normalizes them away while
+    # the observed predicate retains the source punctuation.
+    return _matches_core_predicate_text(
+        observed.replace(",", ""), observed_object.replace(",", ""), rule,
+    )
+
+
+def _matches_core_predicate_text(observed: str, observed_object: str, rule: CanonicalRule) -> bool:
     predicate = _core_surface_key(observed)
     action = _core_surface_key(rule.action)
     if predicate == action:
@@ -1111,6 +1250,7 @@ def _project_legal_norms(
         modal_predicate_blockers,
         separate_scope_provisos,
         subject_exception_spans,
+        uncovered_subject_exception_spans,
     )
 
     if not isinstance(vocabulary, CanonicalAtomVocabulary):
@@ -1189,10 +1329,22 @@ def _project_legal_norms(
                     norm=norm,
                     norm_index=norm_index,
                 ))
+            # An extracted circumstance-exception is a represented qualifier,
+            # not an unrepresentable actor-class carve-out. Only exclusions
+            # no qualifier span covers keep the subject-exception block.
+            uncovered_exclusions = uncovered_subject_exception_spans(
+                source_text,
+                [
+                    item.get("clause_span") or item.get("span")
+                    for field in ("conditions", "exceptions")
+                    for item in _many_values(data.get(field))
+                    if isinstance(item, Mapping)
+                ],
+            )
             if (
                 norm_index in source_exclusions
                 or SUBJECT_EXCEPTION_UNREPRESENTED in retained
-                or subject_exception_spans(source_text)
+                or uncovered_exclusions
             ):
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{SUBJECT_EXCEPTION_UNREPRESENTED}",
@@ -1314,6 +1466,34 @@ def _project_legal_norms(
                     if not _has_opaque_minimum_duration(atom)
                 )
 
+        during_events = [item for item in temporal if _is_during_event(item)]
+        during_atom = ""
+        if during_events:
+            temporal = [item for item in temporal if not _is_during_event(item)]
+            during = (
+                _during_event_action(data, during_events[0])
+                if len(during_events) == 1
+                else None
+            )
+            if during is not None:
+                action_text, object_text, during_surface = during
+                key = _readable_atom_key(during_surface)
+                during_atom = min(
+                    (atom for atom in vocabulary.qualifiers if _readable_atom_key(atom) == key),
+                    key=lambda atom: (atom != during_surface, atom),
+                    default="",
+                )
+                # Lexical projection cannot reintroduce a parsed "during"
+                # period in an opaque action or object.
+                action_atoms = tuple(
+                    atom for atom in action_atoms
+                    if not _has_opaque_during_event(atom)
+                )
+                object_atoms = tuple(
+                    atom for atom in object_atoms
+                    if not _has_opaque_during_event(atom)
+                )
+
         actor_text = data.get("actor")
         actor_surface = " ".join(_flatten_strings(actor_text))
         actor = _best_atom(actor_text, vocabulary.actors)
@@ -1343,7 +1523,21 @@ def _project_legal_norms(
                 norm_index=norm_index,
             ))
             continue
-        if _unrepresented_actor_coordination(actor_surface, actor, vocabulary.actors):
+        # Distributive coordinations (neither/nor under a necessity
+        # prohibition, and under stative ascription) project as joint atoms;
+        # the guard verifies the distribution from the norm's modality,
+        # surface modal, and predicate.
+        modal_word = ""
+        if isinstance(field_spans, Mapping):
+            modal_span = _local_span(field_spans.get("modal"), len(source_text))
+            if modal_span is not None:
+                modal_word = source_text[modal_span[0]:modal_span[1]]
+        if _unrepresented_actor_coordination(
+            actor_surface, actor, vocabulary.actors,
+            modality={"prohibition": "F", "obligation": "O", "permission": "P"}.get(norm_type),
+            modal_word=modal_word,
+            predicate=str(action_text or ""),
+        ):
             unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(_UnsupportedProjection(
                 code="typed_deontic.unrepresented_actor_coordination",
@@ -1486,6 +1680,8 @@ def _project_legal_norms(
         unmapped_temporal = temporal_atoms.count("")
         if not minimum_atom:
             unmapped_temporal += len(minimum_durations)
+        if not during_atom:
+            unmapped_temporal += len(during_events)
         rule = CanonicalRule(
             modality=operator,
             actor=actor,
@@ -1496,6 +1692,7 @@ def _project_legal_norms(
             temporal=tuple(sorted(
                 {atom for atom in temporal_atoms if atom}
                 | ({minimum_atom} if minimum_atom else set())
+                | ({during_atom} if during_atom else set())
             )),
         )
         overlap = _overlapping_qualifiers(data)

@@ -2,6 +2,10 @@
 
 This directory contains all documentation for the IPFS Datasets Logic Module.
 
+> Verified formal properties (elaboration, zero-axiom receipts, roundtrips,
+> coverage counts) are not legal meaning. Nothing documented here warrants
+> legal reliance; generated formalizations require review by qualified counsel.
+
 ## 📚 Documentation Overview
 
 ### Core Documentation

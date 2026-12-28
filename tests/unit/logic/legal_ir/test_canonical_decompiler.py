@@ -2968,3 +2968,72 @@ def test_plain_actor_keeps_its_explicit_modal_and_round_trips(calendar_profile, 
     )
     assert inverse.status is OperationStatus.SUCCESS
     assert inverse.canonical_ir == ir
+
+
+@pytest.mark.parametrize("scope", [
+    "within this section",
+    "within this act",
+    "within this title",
+])
+def test_deictic_document_scope_renders_inside_opaque_object(scope):
+    rule = CanonicalRule("O", "secretary", "make", f"publications available {scope}")
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == f"Secretary must make publications available {scope}."
+
+
+@pytest.mark.parametrize("phrase", [
+    "publications available within this week",
+    "publications available within 10 days",
+])
+def test_temporal_within_stays_reserved_for_the_temporal_facet(phrase):
+    rule = CanonicalRule("O", "secretary", "make", phrase)
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.ABSTAINED
+    assert rendered.error.details == {"facet": "object", "delimiter": "within"}
+
+
+@pytest.mark.parametrize("scope", [
+    "within its jurisdiction",
+    "within their jurisdiction",
+])
+def test_locative_jurisdiction_scope_renders_inside_opaque_object(scope):
+    rule = CanonicalRule("F", "state", "deny", f"to any person {scope} the equal protection of the laws")
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == f"State must not deny to any person {scope} the equal protection of the laws."
+
+
+def test_locative_place_scope_renders_inside_opaque_object():
+    rule = CanonicalRule("F", "person", "be", "eligible to that office who has not attained within the united states")
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == (
+        "Person must not be eligible to that office who has not attained within the united states."
+    )
+
+
+def test_distributive_neither_nor_actor_renders_under_prohibition():
+    rule = CanonicalRule(
+        "F",
+        "neither the united states nor any state",
+        "assume",
+        "or pay any debt or obligation incurred in aid of insurrection",
+    )
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == (
+        "Neither the united states nor any state must not assume "
+        "or pay any debt or obligation incurred in aid of insurrection."
+    )
+
+
+@pytest.mark.parametrize("phrase", [
+    "publications available within the week",
+    "publications available within the day",
+])
+def test_temporal_within_phrase_stays_reserved_for_the_temporal_facet(phrase):
+    rule = CanonicalRule("O", "secretary", "make", phrase)
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.ABSTAINED
+    assert rendered.error.details == {"facet": "object", "delimiter": "within"}
