@@ -417,13 +417,18 @@ def _vllm_rollout(args, base, tok, prompts, step, rank, world, is_main, state):
             os.makedirs(os.path.join(args.output_dir, "vllm"), exist_ok=True)
             launcher = os.path.join(args.repo_root, "scripts/ops/autoencoder/vllm_worker.py")
             state["workers"] = []
+            worker_env = dict(os.environ)
+            # System nvcc (CUDA 12.0) cannot JIT FlashInfer kernels; use the
+            # stock sampler instead (no JIT needed).
+            worker_env["VLLM_USE_FLASHINFER_SAMPLER"] = "0"
             for i, dev in enumerate(devices):
                 logf = open(os.path.join(args.output_dir, f"vllm/worker-s{i}.log"), "a")
                 state["workers"].append(subprocess.Popen(
                     [args.vllm_python, launcher, os.path.abspath(__file__),
                      args.output_dir, dev, str(args.vllm_tp), str(args.vllm_gpu_mem),
                      str(i), str(nshards)],
-                    stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL))
+                    stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                    env=worker_env))
         one_based = step + 1
         if state["last_sync"] < 0 or one_based - state["last_sync"] >= args.vllm_sync_every:
             _, _, snap_dir = vllm_file_paths(args.output_dir, one_based)
