@@ -91,6 +91,33 @@ def test_microbatch_bounds_cover_every_row_without_dropping_tail():
     assert covered == list(range(35))
 
 
+def test_saveable_state_reads_through_compile_wrapper():
+    class FakeTensor:
+        def cpu(self):
+            return "cpu-tensor"
+
+    class FakeOrig:
+        def state_dict(self):
+            return {"lm_head.weight": FakeTensor(),
+                    "model.norm.weight": FakeTensor()}
+
+    class FakeCompiled:
+        def __init__(self):
+            self._orig_mod = FakeOrig()
+
+        def state_dict(self):
+            raise AssertionError("compiled state_dict has _orig_mod prefix; must bypass")
+
+    class FakePlain:
+        def state_dict(self):
+            return {"w": FakeTensor()}
+
+    out = TRAINER._saveable_state(FakeCompiled())
+    assert set(out) == {"lm_head.weight", "model.norm.weight"}
+    assert all(k == k.removeprefix("_orig_mod.") for k in out)
+    assert set(TRAINER._saveable_state(FakePlain())) == {"w"}
+
+
 def test_rollout_backend_names_are_validated():
     assert TRAINER.resolve_rollout_backend("hf") == "hf"
     assert TRAINER.resolve_rollout_backend("vllm") == "vllm"

@@ -156,6 +156,12 @@ def resolve_rollout_backend(name):
     return name
 
 
+def _saveable_state(base):
+    """State dict without torch.compile's _orig_mod prefix (loadable anywhere)."""
+    mod = getattr(base, "_orig_mod", base)
+    return {k: v.cpu() for k, v in mod.state_dict().items()}
+
+
 def vllm_file_paths(output_dir, step):
     """Request/response/snapshot paths for the vLLM rollout worker."""
     base = os.path.join(output_dir, "vllm")
@@ -325,7 +331,7 @@ def _write_vllm_snapshot(base, config_src, tokenizer_src, snap_dir):
     os.makedirs(snap_dir, exist_ok=True)
     shutil.copy(config_src, os.path.join(snap_dir, "config.json"))
     shutil.copy(tokenizer_src, os.path.join(snap_dir, "tokenizer.json"))
-    _save_statedict({k: v.cpu() for k, v in base.state_dict().items()},
+    _save_statedict(_saveable_state(base),
                     os.path.join(snap_dir, "model.safetensors"))
 
 
@@ -747,7 +753,7 @@ def main():
         if (step + 1) % args.eval_every == 0 and is_main:
             if args.eval_async:
                 snap = os.path.join(args.output_dir, f"eval-snapshot-step-{step + 1}.pt")
-                torch.save({"state": {k: v.cpu() for k, v in base.state_dict().items()}}, snap)
+                torch.save({"state": _saveable_state(base)}, snap)
                 dev = args.eval_device or ("cuda" if torch.cuda.is_available() else "cpu")
                 ctx = mp.get_context("spawn")
                 w = ctx.Process(target=_async_eval_main, daemon=True, args=(
@@ -817,7 +823,7 @@ def main():
 
         if should_checkpoint(step + 1, args.ckpt_every) and is_main:
             ckpt_name = f"checkpoint-step-{step + 1}.pt"
-            torch.save({"state": {k: v.cpu() for k, v in base.state_dict().items()}},
+            torch.save({"state": _saveable_state(base)},
                        os.path.join(args.output_dir, ckpt_name))
             checkpoints.append(ckpt_name)
             print(f"  checkpoint: {ckpt_name}", flush=True)
@@ -830,7 +836,7 @@ def main():
         vllm_state["worker"].terminate()
     if not is_main:
         return
-    torch.save({"state": {k: v.cpu() for k, v in base.state_dict().items()}},
+    torch.save({"state": _saveable_state(base)},
                os.path.join(args.output_dir, "model.pt"))
     merged, seen = [], set()
     if args.ddp:
