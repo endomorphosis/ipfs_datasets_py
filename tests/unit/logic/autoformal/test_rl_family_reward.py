@@ -134,6 +134,12 @@ def test_vllm_file_paths_are_step_scoped():
     assert req == "/out/rl-run5/vllm/req-51.json"
     assert resp == "/out/rl-run5/vllm/resp-51.json"
     assert snap == "/out/rl-run5/vllm/snap-51"
+    req1, resp1, snap1 = TRAINER.vllm_file_paths("/out/rl-run6", 7, 1, 2)
+    assert (req1, resp1, snap1) == ("/out/rl-run6/vllm/req-7-s1.json",
+                                    "/out/rl-run6/vllm/resp-7-s1.json",
+                                    "/out/rl-run6/vllm/snap-7")
+    assert TRAINER._vllm_req_step("/out/rl-run6/vllm/req-7-s1.json") == 7
+    assert TRAINER._vllm_req_step("/out/rl-run6/vllm/req-51.json") == 51
 
 
 def test_async_eval_result_files_onto_its_trace_entry_once():

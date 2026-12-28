@@ -162,11 +162,19 @@ def _saveable_state(base):
     return {k: v.cpu() for k, v in mod.state_dict().items()}
 
 
-def vllm_file_paths(output_dir, step):
-    """Request/response/snapshot paths for the vLLM rollout worker."""
+def _vllm_req_step(path):
+    """Numeric step from a req-{step}[-s{shard}].json filename."""
+    import re as _re
+    m = _re.search(r"req-(\d+)(?:-s\d+)?\.json$", path)
+    return int(m.group(1)) if m else -1
+
+
+def vllm_file_paths(output_dir, step, shard=0, nshards=1):
+    """Request/response/snapshot paths for the vLLM rollout worker(s)."""
     base = os.path.join(output_dir, "vllm")
-    return (os.path.join(base, f"req-{step}.json"),
-            os.path.join(base, f"resp-{step}.json"),
+    tag = "" if nshards == 1 else f"-s{shard}"
+    return (os.path.join(base, f"req-{step}{tag}.json"),
+            os.path.join(base, f"resp-{step}{tag}.json"),
             os.path.join(base, f"snap-{step}"))
 
 
@@ -335,24 +343,30 @@ def _write_vllm_snapshot(base, config_src, tokenizer_src, snap_dir):
                     os.path.join(snap_dir, "model.safetensors"))
 
 
-def _vllm_worker_main(output_dir, devices, tp, gpu_mem):
-    """Own the vLLM engine: serve rollout requests, sleep between them.
+def _vllm_worker_main(output_dir, device, tp, gpu_mem, shard=0, nshards=1):
+    """Own one vLLM engine: serve this shard's rollout requests, sleep between them.
 
-    Requires vLLM >= 0.8 (sleep/wake API) and safetensors snapshots written
-    by the trainer. Dies with the parent (daemon); also honors vllm/stop.
+    Data-parallel across workers (one per GPU) since head counts that are not
+    divisible by the GPU count (e.g. 15 heads on 2 GPUs) rule out tensor
+    parallelism. Requires vLLM >= 0.8 (sleep/wake API) and safetensors
+    snapshots written by the trainer. Dies with the parent; also honors
+    vllm/stop.
     """
     import importlib.metadata as _md
-    os.environ["CUDA_VISIBLE_DEVICES"] = devices
+    os.environ["CUDA_VISIBLE_DEVICES"] = device
     ver = _md.version("vllm")
     assert tuple(int(x) for x in ver.split(".")[:2]) >= (0, 8), f"vllm>=0.8 needed, got {ver}"
     from vllm import LLM, SamplingParams
     box = os.path.join(output_dir, "vllm")
-    llm, loaded_snap, idle_rounds = None, None, 0
+    llm, loaded_snap = None, None
     while True:
         if os.path.exists(os.path.join(box, "stop")):
             return
-        reqs = sorted(glob.glob(os.path.join(box, "req-*.json")),
-                      key=lambda p: int(p.rsplit("-", 1)[1].split(".")[0]))
+        if nshards == 1:
+            pat = os.path.join(box, "req-*.json")
+        else:
+            pat = os.path.join(box, f"req-*-s{shard}.json")
+        reqs = sorted(glob.glob(pat), key=_vllm_req_step)
         progressed = False
         for req_path in reqs:
             step = int(req_path.rsplit("-", 1)[1].split(".")[0])
@@ -395,35 +409,48 @@ def _vllm_rollout(args, base, tok, prompts, step, rank, world, is_main, state):
     touches the request files, texts are broadcast to the others.
     """
     resolve_rollout_backend("vllm")
-    req_path, resp_path, snap_dir = vllm_file_paths(args.output_dir, step + 1)
+    devices = [d.strip() for d in args.vllm_devices.split(",") if d.strip()]
+    nshards = len(devices)
+    chunks = [prompts[i::nshards] for i in range(nshards)]
     if is_main:
-        if state["worker"] is None:
+        if not state.get("workers"):
             os.makedirs(os.path.join(args.output_dir, "vllm"), exist_ok=True)
             launcher = os.path.join(args.repo_root, "scripts/ops/autoencoder/vllm_worker.py")
-            logf = open(os.path.join(args.output_dir, "vllm", "worker.log"), "a")
-            state["worker"] = subprocess.Popen(
-                [args.vllm_python, launcher, os.path.abspath(__file__),
-                 args.output_dir, args.vllm_devices,
-                 str(args.vllm_tp), str(args.vllm_gpu_mem)],
-                stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            state["workers"] = []
+            for i, dev in enumerate(devices):
+                logf = open(os.path.join(args.output_dir, f"vllm/worker-s{i}.log"), "a")
+                state["workers"].append(subprocess.Popen(
+                    [args.vllm_python, launcher, os.path.abspath(__file__),
+                     args.output_dir, dev, str(args.vllm_tp), str(args.vllm_gpu_mem),
+                     str(i), str(nshards)],
+                    stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL))
         one_based = step + 1
         if state["last_sync"] < 0 or one_based - state["last_sync"] >= args.vllm_sync_every:
+            _, _, snap_dir = vllm_file_paths(args.output_dir, one_based)
             _write_vllm_snapshot(base, args.config, args.tokenizer, snap_dir)
             state["last_sync"] = one_based
-            snap = snap_dir
-        else:
-            snap = os.path.join(args.output_dir, "vllm", f"snap-{state['last_sync']}")
-        json.dump({"snapshot": snap, "prompts": prompts, "k": args.k,
-                   "max_new": args.max_new, "temperature": args.temperature,
-                   "seed": args.seed + step}, open(req_path, "w"))
+        snap = os.path.join(args.output_dir, "vllm", f"snap-{state['last_sync']}")
+        for i, chunk in enumerate(chunks):
+            req_path, _, _ = vllm_file_paths(args.output_dir, one_based, i, nshards)
+            json.dump({"snapshot": snap, "prompts": chunk, "k": args.k,
+                       "max_new": args.max_new, "temperature": args.temperature,
+                       "seed": args.seed + step + i}, open(req_path, "w"))
         deadline = time.time() + 1800
-        while not os.path.exists(resp_path):
-            if state["worker"].poll() is not None:
-                raise RuntimeError("vLLM worker exited; see vllm/worker.log")
-            if time.time() > deadline:
-                raise TimeoutError(f"vLLM worker silent for step {step + 1}")
-            time.sleep(2)
-        texts = json.load(open(resp_path))["texts"]
+        shard_texts = []
+        for i in range(nshards):
+            _, resp_path, _ = vllm_file_paths(args.output_dir, one_based, i, nshards)
+            while not os.path.exists(resp_path):
+                if any(w.poll() is not None for w in state["workers"]):
+                    raise RuntimeError("vLLM worker exited; see vllm/worker-s*.log")
+                if time.time() > deadline:
+                    raise TimeoutError(f"vLLM worker silent for step {step + 1}")
+                time.sleep(2)
+            shard_texts.append(json.load(open(resp_path))["texts"])
+        texts = []
+        for k in range(max(len(c) for c in chunks)):
+            for s in range(nshards):
+                if k < len(chunks[s]):
+                    texts.extend(shard_texts[s][k * args.k:(k + 1) * args.k])
     else:
         texts = None
     if world > 1:
@@ -588,7 +615,7 @@ def main():
     pool = cf.ThreadPoolExecutor(max_workers=args.lean_workers)
 
     step_holder = {"step": 0}
-    vllm_state = {"worker": None, "last_sync": -1}
+    vllm_state = {"workers": [], "last_sync": -1}
     resolve_rollout_backend(args.rollout_backend)
 
     def verify_batch(items):
@@ -831,9 +858,10 @@ def main():
     if args.ddp:
         dist.barrier()
         dist.destroy_process_group()
-    if is_main and vllm_state.get("worker") is not None:
+    if is_main and vllm_state.get("workers"):
         open(os.path.join(args.output_dir, "vllm", "stop"), "w").close()
-        vllm_state["worker"].terminate()
+        for w in vllm_state["workers"]:
+            w.terminate()
     if not is_main:
         return
     torch.save({"state": _saveable_state(base)},

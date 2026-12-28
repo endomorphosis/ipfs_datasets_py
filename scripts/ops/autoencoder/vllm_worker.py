@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
 """Standalone vLLM rollout worker entry point.
 
-Runs under the vLLM venv (separate from the training venv) and hosts the
-trainer's _vllm_worker_main loop. The trainer spawns exactly one of these
-per run; it exits via the vllm/stop file or with its parent.
+Hosts one data-parallel shard of the trainer's _vllm_worker_main loop under
+the vLLM venv. The trainer spawns one of these per GPU in --vllm-devices.
 
 Usage:
-    vllm_worker.py <trainer_file> <output_dir> <devices> <tp> <gpu_mem>
+    vllm_worker.py <trainer_file> <output_dir> <device> <tp> <gpu_mem> <shard> <nshards>
 """
-
 import importlib.util
 import sys
 
 
 def main(argv):
-    trainer_file, output_dir, devices, tp, gpu_mem = argv[1:6]
+    trainer_file, output_dir, device, tp, gpu_mem, shard, nshards = argv[1:8]
     spec = importlib.util.spec_from_file_location("rl_trainer_mod", trainer_file)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    module._vllm_worker_main(output_dir, devices, int(tp), float(gpu_mem))
+    module._vllm_worker_main(output_dir, device, int(tp), float(gpu_mem),
+                             int(shard), int(nshards))
 
 
 if __name__ == "__main__":
