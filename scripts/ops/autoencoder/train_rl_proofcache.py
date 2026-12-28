@@ -409,6 +409,7 @@ def _vllm_worker_main(output_dir, device, tp, gpu_mem, shard=0, nshards=1):
                 # No seed: a single request seed would give identical
                 # completions, collapsing the LOO baseline to zero.
                 sp = SamplingParams(temperature=req["temperature"], top_p=1.0,
+                                    top_k=req.get("top_k", 50),
                                     max_tokens=req["max_new"], n=req["k"],
                                     stop=["<|im_end|>"], include_stop_str_in_output=True,
                                     skip_special_tokens=False)
@@ -461,6 +462,7 @@ def _vllm_rollout(args, base, tok, prompts, step, rank, world, is_main, state):
             json.dump({"snapshot": snap, "prompts": chunk, "k": args.k,
                        "max_new": args.max_new,
                        "temperature": resolve_rollout_temperature(args),
+                       "top_k": args.vllm_top_k,
                        "seed": args.seed + step + i}, open(req_path, "w"))
         deadline = time.time() + 1800
         shard_texts = []
@@ -539,6 +541,8 @@ def main():
                     help="CUDA_VISIBLE_DEVICES for the vLLM worker process")
     ap.add_argument("--vllm-gpu-mem", type=float, default=0.25,
                     help="vLLM gpu_memory_utilization fraction")
+    ap.add_argument("--vllm-top-k", type=int, default=50,
+                    help="vLLM top-k (50 mirrors the HF generate default)")
     ap.add_argument("--vllm-python", default=sys.executable,
                     help="python for the vLLM worker (isolated vLLM venv recommended)")
     ap.add_argument("--resume-from", default=None,
@@ -721,6 +725,9 @@ def main():
                                     eos_token_id=eos_id, pad_token_id=eos_id)
                 new_tok = gen[:, rep_ids.shape[1]:]
                 texts = tok.batch_decode(new_tok, skip_special_tokens=False)
+                if identical_group_fraction(texts, args.k) > 0.5:
+                    print(f"  WARNING: {identical_group_fraction(texts, args.k):.0%} of HF rollout "
+                          f"groups identical (LOO baseline has no signal)", flush=True)
         base.gradient_checkpointing_enable()
         base.config.use_cache = False
         t_gen = time.time()
