@@ -12,6 +12,7 @@ INIT_SHA256="${INIT_SHA256:?set INIT_SHA256 from rl-run3/receipt.json model_sha2
 OUTPUT_DIR="${OUTPUT_DIR:-$HOME/legal-rl/rl-run4}"
 VLLM_TP="${VLLM_TP:-1}"
 VLLM_DEVICES="${VLLM_DEVICES:-1}"
+ROLLOUT_TEMP="${ROLLOUT_TEMP:-1.5}"
 SEED_CACHES="${SEED_CACHES:-$HOME/legal-rl/rl-run3/proof_cache.jsonl $HOME/legal-rl/incoming-federation.jsonl}"
 
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -54,7 +55,7 @@ exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/tr
   --repo-root ~/legal-rl/ipfs_datasets_py \
   --output-dir "$OUTPUT_DIR" \
   --max-steps 200 --eval-every 50 --ckpt-every 50 \
-  --batch-size 8 --k 8 --microbatch-seqs 8 --lean-workers 32 --rollout-temperature 1.2 \
+  --batch-size 8 --k 8 --microbatch-seqs 8 --lean-workers 32 --rollout-temperature "$ROLLOUT_TEMP" \
   --eval-async --shard-id 0 --num-shards 1 --elite-min-r 0.8 \
   --compile --rollout-backend vllm --vllm-sync-every 10 \
   --vllm-python "$HOME/legal-rl/.vllm-venv/bin/python" \
