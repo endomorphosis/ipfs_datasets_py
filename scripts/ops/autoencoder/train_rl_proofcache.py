@@ -45,6 +45,7 @@ from transformers import (LlamaConfig, LlamaForCausalLM, Qwen3_5Config,
                                Qwen3_5ForCausalLM, PreTrainedTokenizerFast)
 
 PROMPT = "<|im_start|>formalize:\n%s<|im_end|>\n<|im_start|>answer:\n"
+PROMPT_REV = "<|im_start|>verbalize:\n%s<|im_end|>\n<|im_start|>answer:\n"
 TOOLCHAIN = "leanprover/lean4:v4.34.1"
 
 
@@ -173,6 +174,12 @@ def _vllm_req_step(path):
 def resolve_rollout_temperature(args):
     """Exploration temperature for rollouts (hotter than eval greedy)."""
     return args.rollout_temperature if args.rollout_temperature else args.temperature
+
+
+def split_directions(batch_size, frac):
+    """Per-prompt direction flags: first int(batch*frac) prompts verbalize."""
+    n_verb = min(batch_size, max(0, int(batch_size * frac)))
+    return [i < n_verb for i in range(batch_size)]
 
 
 def identical_group_fraction(texts, k):
@@ -540,6 +547,8 @@ def main():
                     help="sampling temperature for rollouts (defaults to --temperature)")
     ap.add_argument("--reward-shaping", default="family",
                     help="'family' (structure-scaled brevity) or 'classic' (pre-attribution)")
+    ap.add_argument("--verbalize-frac", type=float, default=0.0,
+                    help="share of each batch trained lean->text with round-trip reward (0 disables)")
     ap.add_argument("--vllm-sync-every", type=int, default=10,
                     help="steps between vLLM weight re-syncs (bounded staleness)")
     ap.add_argument("--vllm-tp", type=int, default=1,
@@ -707,7 +716,9 @@ def main():
         batch_idx = [order[(step_ptr + rank * args.batch_size + i) % len(order)]
                      for i in range(args.batch_size)]
         step_ptr += args.batch_size * world
-        prompts = [PROMPT % rows[i]["text"] for i in batch_idx]
+        dirs = split_directions(args.batch_size, args.verbalize_frac)
+        prompts = [(PROMPT_REV if v else PROMPT) % (rows[i]["lean"] if v else rows[i]["text"])
+                   for i, v in zip(batch_idx, dirs)]
         golds = [rows[i]["lean"] for i in batch_idx]
         profs = [rows[i].get("profile", "") for i in batch_idx]
         enc = tok(prompts, return_tensors="pt", padding=True, truncation=True,
@@ -744,17 +755,48 @@ def main():
 
         items, complete = [], []
         k_profs = [p for p in profs for _ in range(args.k)]
-        for t, kp in zip(texts, k_profs):
+        k_dirs = [d for d in dirs for _ in range(args.k)]
+        for t, kp, v in zip(texts, k_profs, k_dirs):
             body = t.split("<|im_end|>")[0]
             done = "<|im_end|>" in t and bool(body.strip()) and "sorry" not in body
             complete.append(done)
-            items.append((hashlib.sha256(body.encode()).hexdigest(), kp, body) if done else (None, "", ""))
+            if v:
+                items.append((None, "", ""))  # replaced by round-trip below
+            else:
+                items.append((hashlib.sha256(body.encode()).hexdigest(), kp, body) if done else (None, "", ""))
         oks = verify_batch([it for it in items if it[0]])
         ok_iter = iter(oks)
+        # Round trip: greedy re-formalize of verbalized texts, then verify.
+        # The verbalizer earns reward_for() on its re-formalized Lean, so the
+        # cache keeps filing verified Lean bodies in both directions.
+        releans, re_ok = [""] * len(texts), [False] * len(texts)
+        v_idx = [i for i, v in enumerate(k_dirs)
+                 if v and complete[i] and i < len(texts)]
+        if v_idx:
+            base.eval()
+            with torch.no_grad():
+                renc = tok([PROMPT % texts[i].split("<|im_end|>")[0] for i in v_idx],
+                           return_tensors="pt", padding=True, truncation=True,
+                           max_length=args.max_len - args.max_new).to(device)
+                rpad = renc["input_ids"].shape[1]
+                rgen = base.generate(**renc, max_new_tokens=args.max_new, do_sample=False,
+                                     eos_token_id=eos_id, pad_token_id=eos_id)
+                for i, row in zip(v_idx, rgen):
+                    releans[i] = tok.decode(row[rpad:], skip_special_tokens=False).split("<|im_end|>")[0]
+            base.train()
+            re_items = [(hashlib.sha256(releans[i].encode()).hexdigest(), k_profs[i], releans[i])
+                        for i in v_idx if releans[i].strip()]
+            for i, ok in zip([i for i in v_idx if releans[i].strip()], verify_batch(re_items)):
+                re_ok[i] = ok
+                if ok:
+                    items[i] = (hashlib.sha256(releans[i].encode()).hexdigest(), k_profs[i], releans[i])
         rewards = []
-        for (_k, _p, b), done, gi in zip(items, complete, [g for g in golds for _ in range(args.k)]):
-            rewards.append(reward_for(next(ok_iter) if done else False, b, gi, _p,
-                                      args.reward_shaping) if done else -1.0)
+        for j, ((_k, _p, b), done, gi) in enumerate(zip(items, complete, [g for g in golds for _ in range(args.k)])):
+            if done and k_dirs[j]:
+                rewards.append(reward_for(re_ok[j], releans[j], gi, _p, args.reward_shaping))
+            else:
+                rewards.append(reward_for(next(ok_iter) if done else False, b, gi, _p,
+                                          args.reward_shaping) if done else -1.0)
         R = torch.tensor(rewards, dtype=torch.float32).view(args.batch_size, args.k)
         t_verify = time.time()
         if is_main:
@@ -817,17 +859,21 @@ def main():
                 if done:
                     struct_sum += structure_ratio(b)
                     struct_n += 1
+            n_verb = sum(1 for j, v in enumerate(k_dirs) if v and complete[j])
+            rt_ok = (sum(1 for j, v in enumerate(k_dirs) if v and complete[j] and re_ok[j]) / n_verb
+                     if n_verb else -1.0)
             entry = {"step": step + 1, "loss": float(loss), "recon": float(recon),
                      "mean_R": float(R.mean()), "frac_valid": float((R > -1).float().mean()),
                      "cache_hits": n_hit, "cache_new": n_new,
                      "mean_structure": (struct_sum / struct_n) if struct_n else 0.0,
                      "profile_R": {k: per_prof[k] / per_n[k] for k in per_n},
-                     "profile_n": per_n,
+                     "profile_n": per_n, "n_verb": n_verb, "rt_ok": round(rt_ok, 4),
                      "t": round(time.time() - t_start)}
             trace.append(entry)
         if is_main and ((step + 1) % 10 == 0 or step == 0):
             print(f"step {step+1}: loss {loss:.4f} R {R.mean():.3f} "
                   f"valid {(R > -1).float().mean():.2f} hits {n_hit} new {n_new} "
+                  + (f"rt {rt_ok:.2f} " if n_verb else "") +
                   f"t={time.time()-t_start:.0f}s "
                   f"[gen {t_gen-t_step:.1f}s verify {t_verify-t_gen:.1f}s "
                   f"train {time.time()-t_verify:.1f}s]", flush=True)

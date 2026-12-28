@@ -185,3 +185,17 @@ def test_async_eval_result_files_onto_its_trace_entry_once():
     assert TRAINER.attach_eval_result(trace, {"step": 50, "eval_R": 0.1, "eval_exact": 0}) is False
     assert trace[0]["eval_R"] == 0.9
     assert TRAINER.attach_eval_result(trace, {"step": 99, "eval_R": 0.9, "eval_exact": 15}) is False
+
+
+def test_split_directions_is_deterministic_and_zero_disables():
+    assert TRAINER.split_directions(8, 0.0) == [False] * 8
+    assert TRAINER.split_directions(8, 0.5) == [True] * 4 + [False] * 4
+    assert TRAINER.split_directions(8, 1.0) == [True] * 8
+    assert TRAINER.split_directions(8, 2.0) == [True] * 8
+    assert TRAINER.split_directions(0, 0.5) == []
+
+
+def test_reverse_prompt_names_the_verbalize_task():
+    assert "verbalize" in TRAINER.PROMPT_REV
+    assert "%s" in TRAINER.PROMPT_REV
+    assert TRAINER.PROMPT_REV != TRAINER.PROMPT
