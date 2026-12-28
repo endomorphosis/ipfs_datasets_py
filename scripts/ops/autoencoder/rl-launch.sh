@@ -1,6 +1,17 @@
 #!/bin/bash
-# Preflight-gated RL launch: fresh-process cuInit probes until the GPU takes
-# init (in-process torch retries never recover), then execs the trainer.
+# Run-4 RL launch: DDP over 2 GPUs with stage-1 efficiency work.
+# Batched eval probes, file-based async eval, adaptive microbatching,
+# elite export. Row-shard flags are exposed for multi-box runs; this
+# single-box launch keeps the full rows (num-shards 1).
+#
+# Fill INIT_* from the finished run-3 receipt before launching:
+#   INIT_SHA256=$(python3 -c "import json;print(json.load(open('$HOME/legal-rl/rl-run3/receipt.json'))['model_sha256'])")
+set -u
+INIT_WEIGHTS="${INIT_WEIGHTS:-$HOME/legal-rl/rl-run3/model.pt}"
+INIT_SHA256="${INIT_SHA256:?set INIT_SHA256 from rl-run3/receipt.json model_sha256}"
+OUTPUT_DIR="${OUTPUT_DIR:-$HOME/legal-rl/rl-run4}"
+SEED_CACHES="${SEED_CACHES:-$HOME/legal-rl/rl-run3/proof_cache.jsonl $HOME/legal-rl/incoming-federation.jsonl}"
+
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export PATH="$HOME/.elan/bin:$PATH"
 for i in $(seq 1 60); do
@@ -11,12 +22,35 @@ for i in $(seq 1 60); do
   echo "preflight $i: gpu refusing init, waiting 30s"
   sleep 30
 done
-exec ~/legal-rl/.venv/bin/python ~/legal-rl/train_rl_proofcache.py \
+
+mkdir -p "$OUTPUT_DIR"
+if [ ! -e "$OUTPUT_DIR/proof_cache.jsonl" ]; then
+  ~/legal-rl/.venv/bin/python - "$OUTPUT_DIR/proof_cache.jsonl" $SEED_CACHES <<'PY'
+import json, sys
+out, seen, n = open(sys.argv[1], 'w'), set(), 0
+for p in sys.argv[2:]:
+    for line in open(p):
+        if not line.strip():
+            continue
+        k = json.loads(line)['sha256']
+        if k not in seen:
+            seen.add(k)
+            out.write(line if line.endswith('\n') else line + '\n')
+            n += 1
+print(f"seeded {n} cache entries")
+PY
+fi
+
+# Bigger rollout batch (k=8, 64 seqs/step) with microbatch cap for 24GB cards.
+# NOTE: k changes LOO variance, so R is not directly comparable to run 3 (k=4).
+exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/train_rl_proofcache.py \
   --data-root ~/legal-rl/data/releases/uslm-119-102-files-v1 \
   --config ~/legal-rl/weights/smollm2-360m/config.json \
   --tokenizer ~/legal-rl/weights/smollm2-360m/tokenizer.json \
-  --init-weights ~/legal-rl/weights/smollm2-360m/model.pt \
-  --init-sha256 095f492d010c8737363e59c66dd0317191064401b84b8d20e6e24bf58280e1cc \
+  --init-weights "$INIT_WEIGHTS" \
+  --init-sha256 "$INIT_SHA256" \
   --repo-root ~/legal-rl/ipfs_datasets_py \
-  --output-dir ~/legal-rl/rl-run1 \
-  --max-steps 200 --eval-every 50 --batch-size 8 --k 4 --lean-workers 32
+  --output-dir "$OUTPUT_DIR" \
+  --max-steps 200 --eval-every 50 --ckpt-every 50 \
+  --batch-size 8 --k 8 --microbatch-seqs 8 --lean-workers 32 \
+  --eval-async --shard-id 0 --num-shards 1 --elite-min-r 0.8 --ddp

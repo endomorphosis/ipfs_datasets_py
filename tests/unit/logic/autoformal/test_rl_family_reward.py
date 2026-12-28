@@ -81,3 +81,20 @@ def test_checkpoint_schedule_and_candidate_records_feed_cache():
     rec = TRAINER.candidate_record("abc123", "quantity", "pairOnly 1", 7)
     assert rec == {"sha256": "abc123", "profile": "quantity",
                    "body": "pairOnly 1", "bytes": len("pairOnly 1".encode()), "step": 7}
+
+
+def test_microbatch_bounds_cover_every_row_without_dropping_tail():
+    assert TRAINER.microbatch_bounds(32, 8) == [(0, 8), (8, 16), (16, 24), (24, 32)]
+    assert TRAINER.microbatch_bounds(35, 8) == [(0, 8), (8, 16), (16, 24), (24, 32), (32, 35)]
+    assert TRAINER.microbatch_bounds(5, 8) == [(0, 5)]
+    covered = [i for s, e in TRAINER.microbatch_bounds(35, 8) for i in range(s, e)]
+    assert covered == list(range(35))
+
+
+def test_async_eval_result_files_onto_its_trace_entry_once():
+    trace = [{"step": 50, "loss": 1.0}, {"step": 51, "loss": 1.0}]
+    assert TRAINER.attach_eval_result(trace, {"step": 50, "eval_R": 0.9, "eval_exact": 15}) is True
+    assert trace[0]["eval_R"] == 0.9 and trace[0]["eval_exact"] == 15
+    assert TRAINER.attach_eval_result(trace, {"step": 50, "eval_R": 0.1, "eval_exact": 0}) is False
+    assert trace[0]["eval_R"] == 0.9
+    assert TRAINER.attach_eval_result(trace, {"step": 99, "eval_R": 0.9, "eval_exact": 15}) is False

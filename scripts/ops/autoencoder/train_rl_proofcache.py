@@ -27,8 +27,10 @@ No `import USCode` reconstruction is attempted; the standalone path needs none.
 """
 import argparse
 import concurrent.futures as cf
+import glob
 import hashlib
 import json
+import multiprocessing as mp
 import os
 import random
 import shutil
@@ -131,6 +133,22 @@ def should_checkpoint(step, every):
     return every > 0 and step % every == 0
 
 
+def microbatch_bounds(total, per_mb):
+    """Contiguous [start, end) slices covering all rows (no dropped tail)."""
+    per_mb = max(1, per_mb)
+    return [(s, min(s + per_mb, total)) for s in range(0, total, per_mb)]
+
+
+def attach_eval_result(trace, payload):
+    """File a worker-reported eval score onto its trace entry. Idempotent."""
+    for e in trace:
+        if e.get("step") == payload.get("step") and "eval_R" not in e:
+            e["eval_R"] = payload["eval_R"]
+            e["eval_exact"] = payload["eval_exact"]
+            return True
+    return False
+
+
 def stratified_order(profiles, seed):
     """Round-robin across profiles so rare families are seen every cycle."""
     import random as _random
@@ -211,6 +229,80 @@ class LeanProject:
         return True, "ok"
 
 
+def _async_eval_main(snapshot, config, tokenizer, data_root, repo_root, elan_home,
+                     output_dir, step, max_new, max_len, device, n_probes=16):
+    """Background eval worker: score probes from a saved snapshot, never the live model."""
+    import torch as _torch
+    from transformers import (LlamaConfig as _Cfg, LlamaForCausalLM as _LM,
+                              PreTrainedTokenizerFast as _Tok)
+    sys.path.insert(0, repo_root)
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+    tok = _Tok(tokenizer_file=tokenizer, bos_token="<|im_start|>",
+               eos_token="<|im_end|>", pad_token="<|im_end|>")
+    cfg = _Cfg.from_json_file(config)
+    cfg.attn_implementation = "sdpa"
+    net = _LM(cfg).to(device, _torch.bfloat16).eval()
+    ckpt = _torch.load(snapshot, map_location="cpu", weights_only=True)
+    net.load_state_dict(ckpt["state"])
+    del ckpt
+    rows = [r for r in load_rows(data_root, "validation") if r.get("lean") and r.get("text")]
+    probes = rows[:n_probes]
+    enc = tok([PROMPT % vr["text"] for vr in probes], return_tensors="pt",
+              padding=True, truncation=True, max_length=max_len - max_new).to(device)
+    lens = enc["attention_mask"].sum(-1).tolist()
+    eos_id = tok.eos_token_id
+    with _torch.no_grad():
+        gen = net.generate(**enc, max_new_tokens=max_new, do_sample=False,
+                           eos_token_id=eos_id, pad_token_id=eos_id)
+    bodies = [tok.decode(row[ln:], skip_special_tokens=False).split("<|im_end|>")[0]
+              for row, ln in zip(gen, lens)]
+    proj = LeanProject(os.path.join(output_dir, "evalproj"), elan_home, rt)
+    cache_path = os.path.join(output_dir, f"proof_cache_eval_{step}.jsonl")
+    cand_path = os.path.join(output_dir, f"candidates_eval_{step}.jsonl")
+    er, exact = [], 0
+    with cf.ThreadPoolExecutor(max_workers=8) as pool:
+        futs = []
+        for vr, body in zip(probes, bodies):
+            done = bool(body.strip())
+            key = hashlib.sha256(body.encode()).hexdigest()
+            if done:
+                futs.append((vr, body, key, done,
+                             pool.submit(proj.check, f"W{abs(hash(key)) % 10**8}",
+                                         vr.get("profile", ""), body)))
+            else:
+                futs.append((vr, body, key, done, None))
+        with open(cache_path, "a") as fcache, open(cand_path, "a") as fcand:
+            for vr, body, key, done, fut in futs:
+                ok = fut.result()[0] if fut is not None else False
+                entry = {"sha256": key, "profile": vr.get("profile", ""),
+                         "ok": bool(ok), "why": "eval-async",
+                         "bytes": len(body.encode("utf-8"))}
+                if ok and done:
+                    entry["body"] = body
+                    fcand.write(json.dumps(candidate_record(
+                        key, vr.get("profile", ""), body, step)) + "\n")
+                fcache.write(json.dumps(entry) + "\n")
+                er.append(reward_for(bool(ok) and done, body, vr["lean"],
+                                     vr.get("profile", "")))
+                exact += done and body.strip() == vr["lean"].strip()
+    json.dump({"step": step, "eval_R": sum(er) / len(er), "eval_exact": exact / len(probes)},
+              open(os.path.join(output_dir, f"eval-step-{step}.json"), "w"))
+    print(f"  async eval step {step}: R {sum(er)/len(er):.3f} exact {exact}/{len(probes)}",
+          flush=True)
+
+
+def _collect_eval_results(trace, output_dir):
+    """File worker-reported eval scores onto their trace entries."""
+    for path in sorted(glob.glob(os.path.join(output_dir, "eval-step-*.json"))):
+        try:
+            payload = json.load(open(path))
+        except Exception:
+            continue
+        if attach_eval_result(trace, payload):
+            print(f"  eval step {payload.get('step')}: "
+                  f"R {payload['eval_R']:.3f} exact {payload['eval_exact']}/16", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-root", required=True)
@@ -233,6 +325,12 @@ def main():
     ap.add_argument("--lean-workers", type=int, default=8)
     ap.add_argument("--ckpt-every", type=int, default=50,
                     help="save checkpoint-step-N.pt every N steps (0 disables)")
+    ap.add_argument("--microbatch-seqs", type=int, default=8,
+                    help="policy-gradient sequences per microbatch (OOM knob)")
+    ap.add_argument("--eval-async", action="store_true",
+                    help="score eval probes in a background worker from a saved snapshot")
+    ap.add_argument("--eval-device", default="",
+                    help="worker device for --eval-async (default: cuda if available else cpu)")
     ap.add_argument("--resume-from", default=None,
                     help="optional checkpoint path to resume weights from")
     ap.add_argument("--ddp", action="store_true",
@@ -436,14 +534,14 @@ def main():
         lab[lab == eos_id] = -100
         loo = (R.sum(-1, keepdim=True) - R) / max(args.k - 1, 1)
         adv = (R - loo).to(device).view(-1).detach()
-        # Microbatched policy forward/backward: the full 32-seq logits tensor
-        # (6.4GB bf16 + grads) OOMs a 24GB card. 8 seqs at a time, mean-scaled.
-        n_mb = 4
-        mb_size = full.shape[0] // n_mb
+        # Microbatched policy forward/backward: the full-batch logits tensor
+        # OOMs a 24GB card, so split into --microbatch-seqs chunks, mean-scaled.
+        bounds = microbatch_bounds(full.shape[0], args.microbatch_seqs)
+        n_mb = len(bounds)
         opt.zero_grad()
         pg_sum = 0.0
-        for mb in range(n_mb):
-            sl = slice(mb * mb_size, (mb + 1) * mb_size)
+        for s, e in bounds:
+            sl = slice(s, e)
             out_mb = net(input_ids=full[sl])
             tok_lp_parts, m_mb = [], (lab[sl] != -100)
             T = full.shape[1]
@@ -495,43 +593,75 @@ def main():
                   f"train {time.time()-t_verify:.1f}s]", flush=True)
 
         if (step + 1) % args.eval_every == 0 and is_main:
-            base.eval()
-            base.gradient_checkpointing_disable()
-            base.config.use_cache = True
-            with torch.no_grad():
-                er, exact = [], 0
-                for vr in val_rows[:16]:
-                    pe = tok(PROMPT % vr["text"], return_tensors="pt").to(device)
-                    g = base.generate(**pe, max_new_tokens=args.max_new, do_sample=False,
-                                       eos_token_id=eos_id, pad_token_id=eos_id)
-                    body = tok.decode(g[0][pe["input_ids"].shape[1]:],
-                                      skip_special_tokens=False).split("<|im_end|>")[0]
-                    done = bool(body.strip())
-                    k = hashlib.sha256(body.encode()).hexdigest()
-                    ok = cache.get(k)
-                    if ok is None:
-                        ok, _ = proj.check(f"E{abs(hash(k)) % 10**8}",
-                                           vr.get("profile", ""), body)
-                        cache[k] = ok
-                        eval_entry = {"sha256": k, "profile": vr.get("profile", ""),
-                                      "ok": bool(ok), "why": "eval",
-                                      "bytes": len(body.encode())}
-                        if ok and done:
-                            eval_entry["body"] = body
-                            save_candidates([candidate_record(
-                                k, vr.get("profile", ""), body, step + 1)])
-                        save_cache([eval_entry])
-                        n_new += 1
-                    else:
-                        n_hit += 1
-                    er.append(reward_for(bool(ok) and done, body, vr["lean"],
-                                         vr.get("profile", "")))
-                    exact += body.strip() == vr["lean"].strip()
-                trace[-1].update({"eval_R": sum(er) / len(er), "eval_exact": exact / 16})
-                print(f"  eval: R {sum(er)/len(er):.3f} exact {exact}/16", flush=True)
-            base.gradient_checkpointing_enable()
-            base.config.use_cache = False
-            base.train()
+            if args.eval_async:
+                snap = os.path.join(args.output_dir, f"eval-snapshot-step-{step + 1}.pt")
+                torch.save({"state": {k: v.cpu() for k, v in base.state_dict().items()}}, snap)
+                dev = args.eval_device or ("cuda" if torch.cuda.is_available() else "cpu")
+                ctx = mp.get_context("spawn")
+                w = ctx.Process(target=_async_eval_main, daemon=True, args=(
+                    snap, args.config, args.tokenizer, args.data_root, args.repo_root,
+                    args.elan_home, args.output_dir, step + 1,
+                    args.max_new, args.max_len, dev))
+                w.start()
+                print(f"  eval worker started for step {step + 1} on {dev}", flush=True)
+            else:
+                base.eval()
+                base.gradient_checkpointing_disable()
+                base.config.use_cache = True
+                with torch.no_grad():
+                    probes = val_rows[:16]
+                    eenc = tok([PROMPT % vr["text"] for vr in probes], return_tensors="pt",
+                               padding=True, truncation=True,
+                               max_length=args.max_len - args.max_new).to(device)
+                    elens = eenc["attention_mask"].sum(-1).tolist()
+                    egs = base.generate(**eenc, max_new_tokens=args.max_new, do_sample=False,
+                                        eos_token_id=eos_id, pad_token_id=eos_id)
+                    bodies = [tok.decode(row[ln:], skip_special_tokens=False).split("<|im_end|>")[0]
+                              for row, ln in zip(egs, elens)]
+                    pend, futs = [], []
+                    for vr, body in zip(probes, bodies):
+                        done = bool(body.strip())
+                        k = hashlib.sha256(body.encode()).hexdigest()
+                        ok = cache.get(k)
+                        if ok is None:
+                            futs.append(pool.submit(
+                                proj.check, f"E{abs(hash(k)) % 10**8}",
+                                vr.get("profile", ""), body))
+                            pend.append((vr, body, k, done, len(futs) - 1))
+                        else:
+                            n_hit += 1
+                            pend.append((vr, body, k, done, None))
+                    er, exact = [], 0
+                    new_eval, new_cand = [], []
+                    for vr, body, k, done, fi in pend:
+                        if fi is not None:
+                            ok, _ = futs[fi].result()
+                            cache[k] = ok
+                            eval_entry = {"sha256": k, "profile": vr.get("profile", ""),
+                                          "ok": bool(ok), "why": "eval",
+                                          "bytes": len(body.encode())}
+                            if ok and done:
+                                eval_entry["body"] = body
+                                new_cand.append(candidate_record(
+                                    k, vr.get("profile", ""), body, step + 1))
+                            new_eval.append(eval_entry)
+                            n_new += 1
+                        else:
+                            ok = cache[k]
+                        er.append(reward_for(bool(ok) and done, body, vr["lean"],
+                                             vr.get("profile", "")))
+                        exact += body.strip() == vr["lean"].strip()
+                    if new_eval:
+                        save_cache(new_eval)
+                    if new_cand:
+                        save_candidates(new_cand)
+                    trace[-1].update({"eval_R": sum(er) / len(er), "eval_exact": exact / 16})
+                    print(f"  eval: R {sum(er)/len(er):.3f} exact {exact}/16", flush=True)
+                base.gradient_checkpointing_enable()
+                base.config.use_cache = False
+                base.train()
+        if is_main:
+            _collect_eval_results(trace, args.output_dir)
 
         if should_checkpoint(step + 1, args.ckpt_every) and is_main:
             ckpt_name = f"checkpoint-step-{step + 1}.pt"
@@ -547,17 +677,22 @@ def main():
         return
     torch.save({"state": {k: v.cpu() for k, v in base.state_dict().items()}},
                os.path.join(args.output_dir, "model.pt"))
+    merged, seen = [], set()
     if args.ddp:
-        merged, seen = [], set()
-        for r in range(world):
-            cp = os.path.join(args.output_dir, f"proof_cache_r{r}.jsonl")
-            if os.path.exists(cp):
-                for line in open(cp):
-                    if line.strip():
-                        e = json.loads(line)
-                        if e["sha256"] not in seen:
-                            seen.add(e["sha256"])
-                            merged.append(line)
+        proof_sources = [os.path.join(args.output_dir, f"proof_cache_r{r}.jsonl")
+                         for r in range(world)]
+    else:
+        proof_sources = [os.path.join(args.output_dir, "proof_cache.jsonl")]
+    proof_sources += sorted(glob.glob(os.path.join(args.output_dir, "proof_cache_eval_*.jsonl")))
+    for cp in proof_sources:
+        if os.path.exists(cp):
+            for line in open(cp):
+                if line.strip():
+                    e = json.loads(line)
+                    if e["sha256"] not in seen:
+                        seen.add(e["sha256"])
+                        merged.append(line)
+    if is_main or not args.ddp:
         with open(os.path.join(args.output_dir, "proof_cache.jsonl"), "w") as f:
             f.writelines(merged)
     cand_merged, cand_seen, cand_by_profile = [], set(), {}
@@ -566,6 +701,7 @@ def main():
                         for r in range(world)]
     else:
         cand_sources = [os.path.join(args.output_dir, "candidates.jsonl")]
+    cand_sources += sorted(glob.glob(os.path.join(args.output_dir, "candidates_eval_*.jsonl")))
     for cp in cand_sources:
         if os.path.exists(cp):
             for line in open(cp):
@@ -600,7 +736,7 @@ def main():
         "ckpt_every": args.ckpt_every, "checkpoints": checkpoints,
         "ddp_world": world,
         "model_sha256": sha256_file(os.path.join(args.output_dir, "model.pt")),
-        "cache_entries": (len(merged) if args.ddp else len(cache)),
+        "cache_entries": len(merged),
         "candidates": len(cand_merged), "candidates_by_profile": cand_by_profile,
         "trace": trace}
     json.dump(receipt, open(os.path.join(args.output_dir, "receipt.json"), "w"), indent=1)
