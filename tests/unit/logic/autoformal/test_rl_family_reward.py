@@ -1,0 +1,83 @@
+"""Family-attributed RL reward: every profile earns signal, stuffing loses credit."""
+from __future__ import annotations
+
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+
+def _load_trainer():
+    root = Path(__file__).absolute().parents[4]
+    path = root / "scripts/ops/autoencoder/train_rl_proofcache.py"
+    for name in ("torch", "torch.distributed", "torch.nn",
+                 "torch.nn.parallel", "transformers"):
+        if name not in sys.modules:
+            mod = types.ModuleType(name)
+            if name == "torch.distributed":
+                mod.init_process_group = lambda *a, **k: None
+                mod.get_rank = lambda: 0
+                mod.get_world_size = lambda: 1
+                mod.barrier = lambda *a, **k: None
+                mod.destroy_process_group = lambda *a, **k: None
+            if name == "torch.nn.parallel":
+                class _DDP:  # noqa: D106
+                    def __init__(self, m, *a, **k):
+                        self.m = m
+                mod.DistributedDataParallel = _DDP
+            sys.modules[name] = mod
+    if "transformers" not in sys.modules or not hasattr(sys.modules["transformers"], "LlamaConfig"):
+        mod = sys.modules["transformers"]
+        mod.LlamaConfig = object
+        mod.LlamaForCausalLM = object
+        mod.PreTrainedTokenizerFast = object
+    spec = importlib.util.spec_from_file_location("rl_proofcache_under_test", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+TRAINER = _load_trainer()
+
+
+def test_rare_and_common_profiles_both_earn_positive_reward():
+    gold = 'includesClass "w" (literal "x")'
+    for profile in ("quantity", "ground", "instrument", "list", "chain", "collection"):
+        body = 'includesClass "w" (literal "x")'
+        reward = TRAINER.reward_for(True, body, gold, profile)
+        assert reward > 0, profile
+
+
+def test_literal_stuffing_earns_less_than_structure():
+    gold = 'includesClass "w" (literal "x")'
+    structured = 'includesClass "w" (literal "x")'
+    stuffed = 'includesClass "' + "w" * 50 + '" (literal "' + "x" * 800 + '")'
+    r_structured = TRAINER.reward_for(True, structured, gold, "definition")
+    r_stuffed = TRAINER.reward_for(True, stuffed, stuffed, "definition")
+    assert r_stuffed < r_structured
+
+
+def test_failures_still_score_minus_one_without_omission_credit():
+    for profile in ("list", "quantity", "ground"):
+        assert TRAINER.reward_for(False, "", "anything", profile) == -1.0
+        assert TRAINER.reward_for(False, "includesClass \"w\" (literal \"x\")",
+                                  "includesClass \"w\" (literal \"x\")", profile) == -1.0
+
+
+def test_stratified_order_surfaces_rare_profiles_early():
+    profiles = ["list"] * 100 + ["chain"] * 50 + ["quantity"] * 2 + ["ground"] * 1
+    order = TRAINER.stratified_order(profiles, seed=1729)
+    assert sorted(order) == list(range(len(profiles)))
+    early = {profiles[i] for i in order[:8]}
+    assert "quantity" in early or "ground" in early
+
+
+def test_checkpoint_schedule_and_candidate_records_feed_cache():
+    assert TRAINER.should_checkpoint(50, 50) is True
+    assert TRAINER.should_checkpoint(30, 50) is False
+    assert TRAINER.should_checkpoint(10, 0) is False
+    rec = TRAINER.candidate_record("abc123", "quantity", "pairOnly 1", 7)
+    assert rec == {"sha256": "abc123", "profile": "quantity",
+                   "body": "pairOnly 1", "bytes": len("pairOnly 1".encode()), "step": 7}

@@ -55,7 +55,6 @@ FOUNDATION_FAMILY_IDS: Final[frozenset[str]] = frozenset(
         "horn_chc",
         "hyperproperty",
         "modal",
-        "mu_calculus",
         "program",
         "propositional",
         "refinement",

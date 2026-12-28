@@ -94,8 +94,70 @@ def levenshtein(a, b, cap=4000):
     return min(prev[lb], cap)
 
 
-def reward_for(ok, body, gold_lean):
-    """Paired-credit composite on the proof-policy byte scale."""
+def literal_bytes(body):
+    """Bytes hidden inside double-quoted literals (the stuffing channel)."""
+    total, in_str, esc = 0, False, False
+    for ch in body:
+        if in_str:
+            if esc:
+                esc = False
+                total += len(ch.encode("utf-8"))
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            else:
+                total += len(ch.encode("utf-8"))
+        elif ch == '"':
+            in_str = True
+    return total
+
+
+def structure_ratio(body):
+    """Share of bytes outside string literals (the logic-symbol channel)."""
+    nbytes = len(body.encode("utf-8"))
+    if nbytes == 0:
+        return 0.0
+    return max(0.0, min(1.0, 1.0 - literal_bytes(body) / nbytes))
+
+
+def candidate_record(sha256, profile, body, step):
+    """One verified Lean candidate for continual US Code autoformalization."""
+    return {"sha256": sha256, "profile": profile, "body": body,
+            "bytes": len(body.encode("utf-8")), "step": step}
+
+
+def should_checkpoint(step, every):
+    return every > 0 and step % every == 0
+
+
+def stratified_order(profiles, seed):
+    """Round-robin across profiles so rare families are seen every cycle."""
+    import random as _random
+    groups = {}
+    for i, p in enumerate(profiles):
+        groups.setdefault(p or "", []).append(i)
+    rnd = _random.Random(seed)
+    for g in groups.values():
+        rnd.shuffle(g)
+    names = list(groups)
+    rnd.shuffle(names)
+    order = []
+    while any(groups[n] for n in names):
+        for n in names:
+            if groups[n]:
+                order.append(groups[n].pop(0))
+    return order
+
+
+def reward_for(ok, body, gold_lean, profile=""):
+    """Paired-credit composite on the proof-policy byte scale.
+
+    Family-aware: the brevity term is scaled by the non-literal share, so a
+    family only earns length credit for structure it actually built (shorter
+    clauses/predicates), not for stuffing sentence text into string literals.
+    Failures still score -1 (no omission reward).
+    """
     if not ok:
         return -1.0
     nbytes = len(body.encode("utf-8"))
@@ -103,7 +165,8 @@ def reward_for(ok, body, gold_lean):
     exact = 1.0 if body.strip() == gold_lean.strip() else 0.0
     edit = levenshtein(body.strip(), gold_lean.strip())
     word = 0.5 * (exact + 4.0 / (4.0 + edit))
-    return 0.50 + 0.20 * brevity + 0.30 * word
+    structured = 0.35 + 0.65 * structure_ratio(body)
+    return 0.50 + 0.20 * brevity * structured + 0.30 * word
 
 
 class LeanProject:
@@ -168,6 +231,10 @@ def main():
     ap.add_argument("--seed", type=int, default=1729)
     ap.add_argument("--eval-every", type=int, default=50)
     ap.add_argument("--lean-workers", type=int, default=8)
+    ap.add_argument("--ckpt-every", type=int, default=50,
+                    help="save checkpoint-step-N.pt every N steps (0 disables)")
+    ap.add_argument("--resume-from", default=None,
+                    help="optional checkpoint path to resume weights from")
     ap.add_argument("--ddp", action="store_true",
                     help="torchrun multi-GPU: shard batches, NCCL-average grads")
     args = ap.parse_args()
@@ -210,6 +277,13 @@ def main():
     missing, unexpected = base.load_state_dict(ckpt["state"])
     assert not missing and not unexpected
     del ckpt
+    resume_sha = None
+    if args.resume_from:
+        rckpt = torch.load(args.resume_from, map_location="cpu", weights_only=True)
+        rmissing, runexpected = base.load_state_dict(rckpt["state"])
+        assert not rmissing and not runexpected
+        del rckpt
+        resume_sha = sha256_file(args.resume_from)
     base.gradient_checkpointing_enable()
     base.config.use_cache = False
     net = DDP(base, device_ids=[int(os.environ.get("LOCAL_RANK", 0))]) if args.ddp else base
@@ -239,16 +313,26 @@ def main():
             for e in entries:
                 f.write(json.dumps(e) + "\n")
 
+    cand_path = os.path.join(args.output_dir, f"candidates{tag}.jsonl")
+
+    def save_candidates(entries):
+        with open(cand_path, "a") as f:
+            for e in entries:
+                f.write(json.dumps(e) + "\n")
+
+    checkpoints = []
+
     rows = [r for r in load_rows(args.data_root, "train") if r.get("lean") and r.get("text")]
     val_rows = [r for r in load_rows(args.data_root, "validation") if r.get("lean") and r.get("text")]
     print(f"train rows: {len(rows)} val rows: {len(val_rows)} cache entries: {len(cache)}", flush=True)
-    order = list(range(len(rows)))
-    random.Random(args.seed).shuffle(order)
+    order = stratified_order([r.get("profile", "") for r in rows], args.seed)
 
     trace, n_new, n_hit = [], 0, 0
     eos_id = tok.eos_token_id
     t_start = time.time()
     pool = cf.ThreadPoolExecutor(max_workers=args.lean_workers)
+
+    step_holder = {"step": 0}
 
     def verify_batch(items):
         """items: list of (key, profile, body). Returns ok bools, cache-first."""
@@ -264,19 +348,26 @@ def main():
         if fresh:
             futs = [pool.submit(proj.check, f"G{abs(hash(k)) % 10**8}_{j}", p, b)
                     for j, (k, p, b) in enumerate(fresh)]
-            new_entries = []
+            new_entries, new_cands = [], []
             for (k, p, b), fut, i in zip(fresh, futs, fresh_idx):
                 ok, why = fut.result()
                 oks[i] = ok
                 n_new += 1
                 cache[k] = ok
-                new_entries.append({"sha256": k, "profile": p, "ok": ok, "why": why,
-                                    "bytes": len(b.encode("utf-8"))})
+                entry = {"sha256": k, "profile": p, "ok": ok, "why": why,
+                         "bytes": len(b.encode("utf-8"))}
+                if ok:
+                    entry["body"] = b
+                    new_cands.append(candidate_record(k, p, b, step_holder["step"]))
+                new_entries.append(entry)
             save_cache(new_entries)
+            if new_cands:
+                save_candidates(new_cands)
         return oks
 
     step_ptr = 0
     for step in range(args.max_steps):
+        step_holder["step"] = step + 1
         t_step = time.time()
         batch_idx = [order[(step_ptr + rank * args.batch_size + i) % len(order)]
                      for i in range(args.batch_size)]
@@ -317,7 +408,7 @@ def main():
         ok_iter = iter(oks)
         rewards = []
         for (_k, _p, b), done, gi in zip(items, complete, [g for g in golds for _ in range(args.k)]):
-            rewards.append(reward_for(next(ok_iter) if done else False, b, gi) if done else -1.0)
+            rewards.append(reward_for(next(ok_iter) if done else False, b, gi, _p) if done else -1.0)
         R = torch.tensor(rewards, dtype=torch.float32).view(args.batch_size, args.k)
         t_verify = time.time()
 
@@ -364,9 +455,19 @@ def main():
         opt.step()
 
         with torch.no_grad():
+            per_prof, per_n, struct_sum, struct_n = {}, {}, 0.0, 0
+            for (_k, _p, b), done, rw in zip(items, complete, rewards):
+                per_prof[_p] = per_prof.get(_p, 0.0) + rw
+                per_n[_p] = per_n.get(_p, 0) + 1
+                if done:
+                    struct_sum += structure_ratio(b)
+                    struct_n += 1
             entry = {"step": step + 1, "loss": float(loss), "recon": float(recon),
                      "mean_R": float(R.mean()), "frac_valid": float((R > -1).float().mean()),
                      "cache_hits": n_hit, "cache_new": n_new,
+                     "mean_structure": (struct_sum / struct_n) if struct_n else 0.0,
+                     "profile_R": {k: per_prof[k] / per_n[k] for k in per_n},
+                     "profile_n": per_n,
                      "t": round(time.time() - t_start)}
             trace.append(entry)
         if is_main and ((step + 1) % 10 == 0 or step == 0):
@@ -395,19 +496,32 @@ def main():
                         ok, _ = proj.check(f"E{abs(hash(k)) % 10**8}",
                                            vr.get("profile", ""), body)
                         cache[k] = ok
-                        save_cache([{"sha256": k, "profile": vr.get("profile", ""),
-                                     "ok": bool(ok), "why": "eval",
-                                     "bytes": len(body.encode())}])
+                        eval_entry = {"sha256": k, "profile": vr.get("profile", ""),
+                                      "ok": bool(ok), "why": "eval",
+                                      "bytes": len(body.encode())}
+                        if ok and done:
+                            eval_entry["body"] = body
+                            save_candidates([candidate_record(
+                                k, vr.get("profile", ""), body, step + 1)])
+                        save_cache([eval_entry])
                         n_new += 1
                     else:
                         n_hit += 1
-                    er.append(reward_for(bool(ok) and done, body, vr["lean"]))
+                    er.append(reward_for(bool(ok) and done, body, vr["lean"],
+                                         vr.get("profile", "")))
                     exact += body.strip() == vr["lean"].strip()
                 trace[-1].update({"eval_R": sum(er) / len(er), "eval_exact": exact / 16})
                 print(f"  eval: R {sum(er)/len(er):.3f} exact {exact}/16", flush=True)
             base.gradient_checkpointing_enable()
             base.config.use_cache = False
             base.train()
+
+        if should_checkpoint(step + 1, args.ckpt_every) and is_main:
+            ckpt_name = f"checkpoint-step-{step + 1}.pt"
+            torch.save({"state": {k: v.cpu() for k, v in base.state_dict().items()}},
+                       os.path.join(args.output_dir, ckpt_name))
+            checkpoints.append(ckpt_name)
+            print(f"  checkpoint: {ckpt_name}", flush=True)
 
     if args.ddp:
         dist.barrier()
@@ -429,16 +543,49 @@ def main():
                             merged.append(line)
         with open(os.path.join(args.output_dir, "proof_cache.jsonl"), "w") as f:
             f.writelines(merged)
+    cand_merged, cand_seen, cand_by_profile = [], set(), {}
+    if args.ddp:
+        cand_sources = [os.path.join(args.output_dir, f"candidates_r{r}.jsonl")
+                        for r in range(world)]
+    else:
+        cand_sources = [os.path.join(args.output_dir, "candidates.jsonl")]
+    for cp in cand_sources:
+        if os.path.exists(cp):
+            for line in open(cp):
+                if not line.strip():
+                    continue
+                try:
+                    e = json.loads(line)
+                except Exception:
+                    continue
+                if e.get("sha256") not in cand_seen and e.get("body"):
+                    cand_seen.add(e["sha256"])
+                    cand_merged.append(e)
+                    cand_by_profile[e.get("profile", "")] = \
+                        cand_by_profile.get(e.get("profile", ""), 0) + 1
+    if is_main or not args.ddp:
+        with open(os.path.join(args.output_dir, "candidates.jsonl"), "w") as f:
+            for e in cand_merged:
+                f.write(json.dumps(e) + "\n")
+        json.dump(cand_by_profile,
+                  open(os.path.join(args.output_dir, "candidates_by_profile.json"), "w"),
+                  indent=1)
     receipt = {"reward_lineage": [
         "20261218-ipfs-uscode-proof-policy-v1: 1024/(1024+bytes), reject=no-score",
         "20261218-ipfs-uscode-paired-credit-v1: 0.50+0.20*brev+0.30*word, fail=-1, LOO-PG",
         "20261222-ipfs-uscode-constitution-proof-policy-gb10-v1: cache credit iff valid+exact hit",
         "20261220-ipfs-uscode-lean-policy-gb10-v1: loss = recon + 2*(1-E[R])",
-        "20261216-checked-cache-proof-token-learning: cache-first, verify-new-only"],
+        "20261216-checked-cache-proof-token-learning: cache-first, verify-new-only",
+        "20261228-family-attributed-credit-v1: brevity scaled by non-literal share, "
+        "stratified profile order, per-profile R + candidates.jsonl"],
         "toolchain": TOOLCHAIN, "init_sha256": args.init_sha256,
+        "resume_sha256": resume_sha,
+        "ckpt_every": args.ckpt_every, "checkpoints": checkpoints,
         "ddp_world": world,
         "model_sha256": sha256_file(os.path.join(args.output_dir, "model.pt")),
-        "cache_entries": (len(merged) if args.ddp else len(cache)), "trace": trace}
+        "cache_entries": (len(merged) if args.ddp else len(cache)),
+        "candidates": len(cand_merged), "candidates_by_profile": cand_by_profile,
+        "trace": trace}
     json.dump(receipt, open(os.path.join(args.output_dir, "receipt.json"), "w"), indent=1)
     print(f"wrote {args.output_dir}", flush=True)
 

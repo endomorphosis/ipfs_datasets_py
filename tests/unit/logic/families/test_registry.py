@@ -25,7 +25,10 @@ from ipfs_datasets_py.logic.families.models import (
     TranslationKind,
 )
 from ipfs_datasets_py.logic.families.registry import (
+    DECLARATION_ONLY_FAMILY_IDS,
     DEFAULT_REGISTRY,
+    FOUNDATION_FAMILY_IDS,
+    PLANNED_EXTENSION_FAMILY_IDS,
     AliasCollisionError,
     FrozenRegistryError,
     InvalidCapabilityError,
@@ -34,6 +37,17 @@ from ipfs_datasets_py.logic.families.registry import (
     UnknownDescriptorError,
     build_default_registry,
 )
+
+
+def test_family_baseline_sets_partition_cleanly() -> None:
+    assert not (FOUNDATION_FAMILY_IDS & PLANNED_EXTENSION_FAMILY_IDS)
+    assert not (FOUNDATION_FAMILY_IDS & DECLARATION_ONLY_FAMILY_IDS)
+    assert not (PLANNED_EXTENSION_FAMILY_IDS & DECLARATION_ONLY_FAMILY_IDS)
+    assert set().union(
+        FOUNDATION_FAMILY_IDS,
+        PLANNED_EXTENSION_FAMILY_IDS,
+        DECLARATION_ONLY_FAMILY_IDS,
+    ) == set(DEFAULT_REGISTRY.families)
 
 
 def _family(
