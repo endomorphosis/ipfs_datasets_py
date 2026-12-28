@@ -12,7 +12,10 @@ INIT_SHA256="${INIT_SHA256:?set INIT_SHA256 from rl-run3/receipt.json model_sha2
 OUTPUT_DIR="${OUTPUT_DIR:-$HOME/legal-rl/rl-run4}"
 VLLM_TP="${VLLM_TP:-1}"
 VLLM_DEVICES="${VLLM_DEVICES:-1}"
-ROLLOUT_TEMP="${ROLLOUT_TEMP:-1.5}"
+ROLLOUT_TEMP="${ROLLOUT_TEMP:-}"
+ROLLOUT_BACKEND="${ROLLOUT_BACKEND:-vllm}"
+USE_COMPILE="${USE_COMPILE:-1}"
+BATCH_K="${BATCH_K:-8}"
 SEED_CACHES="${SEED_CACHES:-$HOME/legal-rl/rl-run3/proof_cache.jsonl $HOME/legal-rl/incoming-federation.jsonl}"
 
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -44,8 +47,10 @@ print(f"seeded {n} cache entries")
 PY
 fi
 
-# Bigger rollout batch (k=8, 64 seqs/step) with microbatch cap for 24GB cards.
-# NOTE: k changes LOO variance, so R is not directly comparable to run 3 (k=4).
+# Rollout breadth (k) with microbatch cap for 24GB cards.
+# NOTE: k changes LOO variance, so R is comparable only across equal-k runs.
+COMPILE_FLAG=""; [ "$USE_COMPILE" = 1 ] && COMPILE_FLAG="--compile"
+RT_FLAG=""; [ -n "$ROLLOUT_TEMP" ] && RT_FLAG="--rollout-temperature $ROLLOUT_TEMP"
 exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/train_rl_proofcache.py \
   --data-root ~/legal-rl/data/releases/uslm-119-102-files-v1 \
   --config ~/legal-rl/weights/smollm2-360m/config.json \
@@ -55,9 +60,9 @@ exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/tr
   --repo-root ~/legal-rl/ipfs_datasets_py \
   --output-dir "$OUTPUT_DIR" \
   --max-steps 200 --eval-every 50 --ckpt-every 50 \
-  --batch-size 8 --k 8 --microbatch-seqs 8 --lean-workers 32 --rollout-temperature "$ROLLOUT_TEMP" \
+  --batch-size 8 --k "$BATCH_K" --microbatch-seqs 8 --lean-workers 32 $RT_FLAG \
   --eval-async --shard-id 0 --num-shards 1 --elite-min-r 0.8 \
-  --compile --rollout-backend vllm --vllm-sync-every 10 \
+  $COMPILE_FLAG --rollout-backend "$ROLLOUT_BACKEND" --vllm-sync-every 10 \
   --vllm-python "$HOME/legal-rl/.vllm-venv/bin/python" \
   --vllm-tp "$VLLM_TP" --vllm-devices "$VLLM_DEVICES" \
   --ddp
