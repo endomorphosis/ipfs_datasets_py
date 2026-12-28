@@ -169,6 +169,11 @@ def _vllm_req_step(path):
     return int(m.group(1)) if m else -1
 
 
+def resolve_rollout_temperature(args):
+    """Exploration temperature for rollouts (hotter than eval greedy)."""
+    return args.rollout_temperature if args.rollout_temperature else args.temperature
+
+
 def identical_group_fraction(texts, k):
     """Share of k-sample prompt groups with zero diversity (all identical)."""
     if not texts or k <= 1:
@@ -447,7 +452,8 @@ def _vllm_rollout(args, base, tok, prompts, step, rank, world, is_main, state):
         for i, chunk in enumerate(chunks):
             req_path, _, _ = vllm_file_paths(args.output_dir, one_based, i, nshards)
             json.dump({"snapshot": snap, "prompts": chunk, "k": args.k,
-                       "max_new": args.max_new, "temperature": args.temperature,
+                       "max_new": args.max_new,
+                       "temperature": resolve_rollout_temperature(args),
                        "seed": args.seed + step + i}, open(req_path, "w"))
         deadline = time.time() + 1800
         shard_texts = []
@@ -514,6 +520,8 @@ def main():
                     help="torch.compile the policy before DDP wrap (experimental)")
     ap.add_argument("--compile-mode", default="default",
                     help="torch.compile mode (default; reduce-overhead needs static shapes)")
+    ap.add_argument("--rollout-temperature", type=float, default=None,
+                    help="sampling temperature for rollouts (defaults to --temperature)")
     ap.add_argument("--vllm-sync-every", type=int, default=10,
                     help="steps between vLLM weight re-syncs (bounded staleness)")
     ap.add_argument("--vllm-tp", type=int, default=1,
@@ -698,7 +706,7 @@ def main():
                 texts = gen_texts
             else:
                 gen = base.generate(rep_ids, attention_mask=rep_mask, max_new_tokens=args.max_new,
-                                    do_sample=True, temperature=args.temperature,
+                                    do_sample=True, temperature=resolve_rollout_temperature(args),
                                     eos_token_id=eos_id, pad_token_id=eos_id)
                 new_tok = gen[:, rep_ids.shape[1]:]
                 texts = tok.batch_decode(new_tok, skip_special_tokens=False)

@@ -118,6 +118,16 @@ def test_saveable_state_reads_through_compile_wrapper():
     assert set(TRAINER._saveable_state(FakePlain())) == {"w"}
 
 
+def test_rollout_temperature_falls_back_to_temperature():
+    class A:
+        pass
+    a = A()
+    a.rollout_temperature, a.temperature = None, 0.8
+    assert TRAINER.resolve_rollout_temperature(a) == 0.8
+    a.rollout_temperature = 1.2
+    assert TRAINER.resolve_rollout_temperature(a) == 1.2
+
+
 def test_rollout_backend_names_are_validated():
     assert TRAINER.resolve_rollout_backend("hf") == "hf"
     assert TRAINER.resolve_rollout_backend("vllm") == "vllm"

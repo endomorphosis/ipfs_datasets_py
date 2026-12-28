@@ -54,7 +54,7 @@ exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/tr
   --repo-root ~/legal-rl/ipfs_datasets_py \
   --output-dir "$OUTPUT_DIR" \
   --max-steps 200 --eval-every 50 --ckpt-every 50 \
-  --batch-size 8 --k 8 --microbatch-seqs 8 --lean-workers 32 \
+  --batch-size 8 --k 8 --microbatch-seqs 8 --lean-workers 32 --rollout-temperature 1.2 \
   --eval-async --shard-id 0 --num-shards 1 --elite-min-r 0.8 \
   --compile --rollout-backend vllm --vllm-sync-every 10 \
   --vllm-python "$HOME/legal-rl/.vllm-venv/bin/python" \
