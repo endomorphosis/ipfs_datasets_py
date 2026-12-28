@@ -41,7 +41,8 @@ import time
 import torch
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
-from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
+from transformers import (LlamaConfig, LlamaForCausalLM, Qwen3_5Config,
+                               Qwen3_5ForCausalLM, PreTrainedTokenizerFast)
 
 PROMPT = "<|im_start|>formalize:\n%s<|im_end|>\n<|im_start|>answer:\n"
 TOOLCHAIN = "leanprover/lean4:v4.34.1"
@@ -283,15 +284,17 @@ def _async_eval_main(snapshot, config, tokenizer, data_root, repo_root, elan_hom
     """Background eval worker: score probes from a saved snapshot, never the live model."""
     import torch as _torch
     from transformers import (LlamaConfig as _Cfg, LlamaForCausalLM as _LM,
+                              Qwen3_5Config as _QCfg, Qwen3_5ForCausalLM as _QLM,
                               PreTrainedTokenizerFast as _Tok)
     sys.path.insert(0, repo_root)
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
     tok = _Tok(tokenizer_file=tokenizer, bos_token="<|im_start|>",
                eos_token="<|im_end|>", pad_token="<|im_end|>",
                padding_side="left")
-    cfg = _Cfg.from_json_file(config)
+    _is_llama = json.load(open(config)).get("model_type", "llama") == "llama"
+    cfg = _Cfg.from_json_file(config) if _is_llama else _QCfg.from_json_file(config)
     cfg.attn_implementation = "sdpa"
-    net = _LM(cfg).to(device, _torch.bfloat16).eval()
+    net = (_LM(cfg) if _is_llama else _QLM(cfg)).to(device, _torch.bfloat16).eval()
     ckpt = _torch.load(snapshot, map_location="cpu", weights_only=True)
     net.load_state_dict(ckpt["state"])
     del ckpt
@@ -590,9 +593,10 @@ def main():
     tok = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer, bos_token="<|im_start|>",
                                   eos_token="<|im_end|>", pad_token="<|im_end|>",
                                   padding_side="left")
-    cfg = LlamaConfig.from_json_file(args.config)
+    is_llama = json.load(open(args.config)).get("model_type", "llama") == "llama"
+    cfg = LlamaConfig.from_json_file(args.config) if is_llama else Qwen3_5Config.from_json_file(args.config)
     cfg.attn_implementation = "sdpa"
-    base = LlamaForCausalLM(cfg).to(device, torch.bfloat16)
+    base = (LlamaForCausalLM(cfg) if is_llama else Qwen3_5ForCausalLM(cfg)).to(device, torch.bfloat16)
     ckpt = torch.load(args.init_weights, map_location="cpu", weights_only=True)
     missing, unexpected = base.load_state_dict(ckpt["state"])
     assert not missing and not unexpected

@@ -30,6 +30,8 @@ def _load_trainer():
         mod = sys.modules["transformers"]
         mod.LlamaConfig = object
         mod.LlamaForCausalLM = object
+        mod.Qwen3_5Config = object
+        mod.Qwen3_5ForCausalLM = object
         mod.PreTrainedTokenizerFast = object
     spec = importlib.util.spec_from_file_location("rl_proofcache_under_test", path)
     assert spec and spec.loader
