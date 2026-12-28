@@ -287,7 +287,8 @@ def _async_eval_main(snapshot, config, tokenizer, data_root, repo_root, elan_hom
     sys.path.insert(0, repo_root)
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
     tok = _Tok(tokenizer_file=tokenizer, bos_token="<|im_start|>",
-               eos_token="<|im_end|>", pad_token="<|im_end|>")
+               eos_token="<|im_end|>", pad_token="<|im_end|>",
+               padding_side="left")
     cfg = _Cfg.from_json_file(config)
     cfg.attn_implementation = "sdpa"
     net = _LM(cfg).to(device, _torch.bfloat16).eval()
@@ -298,13 +299,16 @@ def _async_eval_main(snapshot, config, tokenizer, data_root, repo_root, elan_hom
     probes = rows[:n_probes]
     enc = tok([PROMPT % vr["text"] for vr in probes], return_tensors="pt",
               padding=True, truncation=True, max_length=max_len - max_new).to(device)
-    lens = enc["attention_mask"].sum(-1).tolist()
+    # Generated tokens start after the padded input (not after each row's
+    # true length: with padding the two differ and slicing at the true
+    # length decodes pad tokens as output).
+    pad = enc["input_ids"].shape[1]
     eos_id = tok.eos_token_id
     with _torch.no_grad():
         gen = net.generate(**enc, max_new_tokens=max_new, do_sample=False,
                            eos_token_id=eos_id, pad_token_id=eos_id)
-    bodies = [tok.decode(row[ln:], skip_special_tokens=False).split("<|im_end|>")[0]
-              for row, ln in zip(gen, lens)]
+    bodies = [tok.decode(row[pad:], skip_special_tokens=False).split("<|im_end|>")[0]
+              for row in gen]
     proj = LeanProject(os.path.join(output_dir, "evalproj"), elan_home, rt)
     cache_path = os.path.join(output_dir, f"proof_cache_eval_{step}.jsonl")
     cand_path = os.path.join(output_dir, f"candidates_eval_{step}.jsonl")
@@ -584,7 +588,8 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
 
     tok = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer, bos_token="<|im_start|>",
-                                  eos_token="<|im_end|>", pad_token="<|im_end|>")
+                                  eos_token="<|im_end|>", pad_token="<|im_end|>",
+                                  padding_side="left")
     cfg = LlamaConfig.from_json_file(args.config)
     cfg.attn_implementation = "sdpa"
     base = LlamaForCausalLM(cfg).to(device, torch.bfloat16)
@@ -844,11 +849,11 @@ def main():
                     eenc = tok([PROMPT % vr["text"] for vr in probes], return_tensors="pt",
                                padding=True, truncation=True,
                                max_length=args.max_len - args.max_new).to(device)
-                    elens = eenc["attention_mask"].sum(-1).tolist()
+                    epad = eenc["input_ids"].shape[1]
                     egs = base.generate(**eenc, max_new_tokens=args.max_new, do_sample=False,
                                         eos_token_id=eos_id, pad_token_id=eos_id)
-                    bodies = [tok.decode(row[ln:], skip_special_tokens=False).split("<|im_end|>")[0]
-                              for row, ln in zip(egs, elens)]
+                    bodies = [tok.decode(row[epad:], skip_special_tokens=False).split("<|im_end|>")[0]
+                              for row in egs]
                     pend, futs = [], []
                     for vr, body in zip(probes, bodies):
                         done = bool(body.strip())
