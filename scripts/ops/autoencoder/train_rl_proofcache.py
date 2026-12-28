@@ -370,7 +370,7 @@ def _vllm_worker_main(output_dir, device, tp, gpu_mem, shard=0, nshards=1):
         progressed = False
         for req_path in reqs:
             step = _vllm_req_step(req_path)
-            _, resp_path, _ = vllm_file_paths(output_dir, step)
+            _, resp_path, _ = vllm_file_paths(output_dir, step, shard, nshards)
             if os.path.exists(resp_path):
                 continue
             req = json.load(open(req_path))
