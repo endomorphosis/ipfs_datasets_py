@@ -369,7 +369,7 @@ def _vllm_worker_main(output_dir, device, tp, gpu_mem, shard=0, nshards=1):
         reqs = sorted(glob.glob(pat), key=_vllm_req_step)
         progressed = False
         for req_path in reqs:
-            step = int(req_path.rsplit("-", 1)[1].split(".")[0])
+            step = _vllm_req_step(req_path)
             _, resp_path, _ = vllm_file_paths(output_dir, step)
             if os.path.exists(resp_path):
                 continue
