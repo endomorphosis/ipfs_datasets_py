@@ -129,6 +129,12 @@ def test_rollout_backend_names_are_validated():
         raise AssertionError("beam search must not be a valid rollout backend")
 
 
+def test_identical_group_fraction_flags_collapsed_rollouts():
+    assert TRAINER.identical_group_fraction([], 8) == 0.0
+    assert TRAINER.identical_group_fraction(["a"] * 8 + ["b"] * 7 + ["c"], 8) == 0.5
+    assert TRAINER.identical_group_fraction(["x", "y"], 1) == 0.0
+
+
 def test_vllm_file_paths_are_step_scoped():
     req, resp, snap = TRAINER.vllm_file_paths("/out/rl-run5", 51)
     assert req == "/out/rl-run5/vllm/req-51.json"

@@ -169,6 +169,14 @@ def _vllm_req_step(path):
     return int(m.group(1)) if m else -1
 
 
+def identical_group_fraction(texts, k):
+    """Share of k-sample prompt groups with zero diversity (all identical)."""
+    if not texts or k <= 1:
+        return 0.0
+    flat = [len(set(texts[i:i + k])) == 1 for i in range(0, len(texts), k)]
+    return sum(flat) / len(flat)
+
+
 def vllm_file_paths(output_dir, step, shard=0, nshards=1):
     """Request/response/snapshot paths for the vLLM rollout worker(s)."""
     base = os.path.join(output_dir, "vllm")
@@ -386,9 +394,10 @@ def _vllm_worker_main(output_dir, device, tp, gpu_mem, shard=0, nshards=1):
             else:
                 llm.wake_up()
             try:
+                # No seed: a single request seed would give identical
+                # completions, collapsing the LOO baseline to zero.
                 sp = SamplingParams(temperature=req["temperature"], top_p=1.0,
                                     max_tokens=req["max_new"], n=req["k"],
-                                    seed=req["seed"],
                                     stop=["<|im_end|>"], include_stop_str_in_output=True,
                                     skip_special_tokens=False)
                 outs = llm.generate(req["prompts"], sp)
@@ -463,6 +472,11 @@ def _vllm_rollout(args, base, tok, prompts, step, rank, world, is_main, state):
         dist.broadcast_object_list(obj, src=0)
         texts = obj[0]
     assert len(texts) == len(prompts) * args.k, "vLLM worker short response"
+    if is_main:
+        dup = identical_group_fraction(texts, args.k)
+        if dup > 0.5:
+            print(f"  WARNING: {dup:.0%} of rollout groups identical "
+                  f"(LOO baseline has no signal)", flush=True)
     return texts
 
 
