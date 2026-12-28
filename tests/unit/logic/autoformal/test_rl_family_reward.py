@@ -128,6 +128,24 @@ def test_rollout_temperature_falls_back_to_temperature():
     assert TRAINER.resolve_rollout_temperature(a) == 1.2
 
 
+def test_classic_reward_matches_pre_attribution_formula():
+    body = 'includesClass "w" (literal "x")'
+    gold = body
+    classic = TRAINER.reward_for(True, body, gold, "definition", "classic")
+    nbytes = len(body.encode("utf-8"))
+    brevity = 1024.0 / (1024.0 + nbytes)
+    assert classic == 0.50 + 0.20 * brevity + 0.30 * 1.0
+    family = TRAINER.reward_for(True, body, gold, "definition", "family")
+    assert family != classic
+    assert TRAINER.reward_for(False, body, gold, "definition", "classic") == -1.0
+    try:
+        TRAINER.reward_for(True, body, gold, "definition", "bogus")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown shaping must fail")
+
+
 def test_rollout_backend_names_are_validated():
     assert TRAINER.resolve_rollout_backend("hf") == "hf"
     assert TRAINER.resolve_rollout_backend("vllm") == "vllm"

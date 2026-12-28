@@ -210,13 +210,15 @@ def stratified_order(profiles, seed):
     return order
 
 
-def reward_for(ok, body, gold_lean, profile=""):
+def reward_for(ok, body, gold_lean, profile="", shaping="family"):
     """Paired-credit composite on the proof-policy byte scale.
 
-    Family-aware: the brevity term is scaled by the non-literal share, so a
-    family only earns length credit for structure it actually built (shorter
-    clauses/predicates), not for stuffing sentence text into string literals.
-    Failures still score -1 (no omission reward).
+    Family-aware ("family"): the brevity term is scaled by the non-literal
+    share, so a family only earns length credit for structure it actually
+    built (shorter clauses/predicates), not for stuffing sentence text into
+    string literals. "classic" is the pre-attribution formula, kept so
+    engine/recipe ablations can isolate the reward change. Failures still
+    score -1 (no omission reward) in both modes.
     """
     if not ok:
         return -1.0
@@ -225,6 +227,10 @@ def reward_for(ok, body, gold_lean, profile=""):
     exact = 1.0 if body.strip() == gold_lean.strip() else 0.0
     edit = levenshtein(body.strip(), gold_lean.strip())
     word = 0.5 * (exact + 4.0 / (4.0 + edit))
+    if shaping == "classic":
+        return 0.50 + 0.20 * brevity + 0.30 * word
+    if shaping != "family":
+        raise ValueError(f"unknown reward shaping {shaping!r}")
     structured = 0.35 + 0.65 * structure_ratio(body)
     return 0.50 + 0.20 * brevity * structured + 0.30 * word
 
@@ -272,7 +278,8 @@ class LeanProject:
 
 
 def _async_eval_main(snapshot, config, tokenizer, data_root, repo_root, elan_home,
-                     output_dir, step, max_new, max_len, device, n_probes=16):
+                     output_dir, step, max_new, max_len, device, shaping="family",
+                     n_probes=16):
     """Background eval worker: score probes from a saved snapshot, never the live model."""
     import torch as _torch
     from transformers import (LlamaConfig as _Cfg, LlamaForCausalLM as _LM,
@@ -325,7 +332,7 @@ def _async_eval_main(snapshot, config, tokenizer, data_root, repo_root, elan_hom
                         key, vr.get("profile", ""), body, step)) + "\n")
                 fcache.write(json.dumps(entry) + "\n")
                 er.append(reward_for(bool(ok) and done, body, vr["lean"],
-                                     vr.get("profile", "")))
+                                     vr.get("profile", ""), shaping))
                 exact += done and body.strip() == vr["lean"].strip()
     json.dump({"step": step, "eval_R": sum(er) / len(er), "eval_exact": exact / len(probes)},
               open(os.path.join(output_dir, f"eval-step-{step}.json"), "w"))
@@ -522,6 +529,8 @@ def main():
                     help="torch.compile mode (default; reduce-overhead needs static shapes)")
     ap.add_argument("--rollout-temperature", type=float, default=None,
                     help="sampling temperature for rollouts (defaults to --temperature)")
+    ap.add_argument("--reward-shaping", default="family",
+                    help="'family' (structure-scaled brevity) or 'classic' (pre-attribution)")
     ap.add_argument("--vllm-sync-every", type=int, default=10,
                     help="steps between vLLM weight re-syncs (bounded staleness)")
     ap.add_argument("--vllm-tp", type=int, default=1,
@@ -644,6 +653,8 @@ def main():
     step_holder = {"step": 0}
     vllm_state = {"workers": [], "last_sync": -1}
     resolve_rollout_backend(args.rollout_backend)
+    if args.reward_shaping not in ("family", "classic"):
+        raise ValueError(f"unknown reward shaping {args.reward_shaping!r}")
 
     def verify_batch(items):
         """items: list of (key, profile, body). Returns ok bools, cache-first."""
@@ -726,7 +737,8 @@ def main():
         ok_iter = iter(oks)
         rewards = []
         for (_k, _p, b), done, gi in zip(items, complete, [g for g in golds for _ in range(args.k)]):
-            rewards.append(reward_for(next(ok_iter) if done else False, b, gi, _p) if done else -1.0)
+            rewards.append(reward_for(next(ok_iter) if done else False, b, gi, _p,
+                                      args.reward_shaping) if done else -1.0)
         R = torch.tensor(rewards, dtype=torch.float32).view(args.batch_size, args.k)
         t_verify = time.time()
         if is_main:
@@ -813,7 +825,7 @@ def main():
                 w = ctx.Process(target=_async_eval_main, daemon=True, args=(
                     snap, args.config, args.tokenizer, args.data_root, args.repo_root,
                     args.elan_home, args.output_dir, step + 1,
-                    args.max_new, args.max_len, dev))
+                    args.max_new, args.max_len, dev, args.reward_shaping))
                 w.start()
                 print(f"  eval worker started for step {step + 1} on {dev}", flush=True)
             else:
@@ -861,7 +873,8 @@ def main():
                         else:
                             ok = cache[k]
                         er.append(reward_for(bool(ok) and done, body, vr["lean"],
-                                             vr.get("profile", "")))
+                                             vr.get("profile", ""),
+                                             args.reward_shaping))
                         exact += body.strip() == vr["lean"].strip()
                     if new_eval:
                         save_cache(new_eval)
@@ -953,6 +966,7 @@ def main():
         "resume_sha256": resume_sha,
         "ckpt_every": args.ckpt_every, "checkpoints": checkpoints,
         "rollout_backend": args.rollout_backend,
+        "reward_shaping": args.reward_shaping,
         "compile_mode": args.compile_mode if args.compile else None,
         "vllm_sync_every": args.vllm_sync_every,
         "ddp_world": world,
