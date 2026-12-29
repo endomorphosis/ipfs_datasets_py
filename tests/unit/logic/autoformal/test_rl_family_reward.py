@@ -195,6 +195,15 @@ def test_split_directions_is_deterministic_and_zero_disables():
     assert TRAINER.split_directions(0, 0.5) == []
 
 
+def test_token_chunks_covers_rows_in_order_within_budget():
+    chunks = TRAINER.token_chunks(5, [100, 200, 300, 400, 500], 600)
+    assert [i for ch in chunks for i in ch] == [0, 1, 2, 3, 4]
+    assert all(sum([100, 200, 300, 400, 500][i] for i in ch) <= 600 or len(ch) == 1
+               for ch in chunks)
+    assert TRAINER.token_chunks(3, [10, 10, 10], 100) == [[0, 1, 2]]
+    assert TRAINER.token_chunks(0, [], 100) == []
+
+
 def test_reverse_prompt_names_the_verbalize_task():
     assert "verbalize" in TRAINER.PROMPT_REV
     assert "%s" in TRAINER.PROMPT_REV

@@ -135,6 +135,21 @@ def should_checkpoint(step, every):
     return every > 0 and step % every == 0
 
 
+def token_chunks(n_rows, lens, budget):
+    """Row index groups capped by total true tokens: bounds the logits
+    tensor (rows x seq x vocab) that a loss forward materializes."""
+    chunks, cur, cur_tok = [], [], 0
+    for i, ln in zip(range(n_rows), lens):
+        if cur and cur_tok + int(ln) > budget:
+            chunks.append(cur)
+            cur, cur_tok = [], 0
+        cur.append(i)
+        cur_tok += int(ln)
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
 def microbatch_bounds(total, per_mb):
     """Contiguous [start, end) slices covering all rows (no dropped tail)."""
     per_mb = max(1, per_mb)
@@ -533,6 +548,8 @@ def main():
                     help="save checkpoint-step-N.pt every N steps (0 disables)")
     ap.add_argument("--microbatch-seqs", type=int, default=8,
                     help="policy-gradient sequences per microbatch (OOM knob)")
+    ap.add_argument("--microbatch-tokens", type=int, default=4096,
+                    help="loss-forward token budget per chunk (bounds logits)")
     ap.add_argument("--eval-async", action="store_true",
                     help="score eval probes in a background worker from a saved snapshot")
     ap.add_argument("--eval-device", default="",
@@ -816,37 +833,47 @@ def main():
         lab[lab == eos_id] = -100
         loo = (R.sum(-1, keepdim=True) - R) / max(args.k - 1, 1)
         adv = (R - loo).to(device).view(-1).detach()
-        # Microbatched policy forward/backward: the full-batch logits tensor
-        # OOMs a 24GB card, so split into --microbatch-seqs chunks, mean-scaled.
-        bounds = microbatch_bounds(full.shape[0], args.microbatch_seqs)
-        n_mb = len(bounds)
+        # Token-budgeted loss forwards: a full-batch logits tensor
+        # (rows x seq x vocab) OOMs a 24GB card on long batches, so split
+        # rows into --microbatch-tokens chunks. PG keeps exact per-row-mean
+        # weighting; recon keeps the exact global token mean.
+        n_rows = full.shape[0]
+        flen = (full != tok.pad_token_id).sum(-1).tolist()
         opt.zero_grad()
         pg_sum = 0.0
-        for s, e in bounds:
-            sl = slice(s, e)
-            out_mb = net(input_ids=full[sl])
-            tok_lp_parts, m_mb = [], (lab[sl] != -100)
+        for ch in token_chunks(n_rows, flen, args.microbatch_tokens):
+            out_mb = net(input_ids=full[ch])
+            tok_lp_parts, m_mb = [], (lab[ch] != -100)
             T = full.shape[1]
             for s in range(0, T, 512):
                 e = min(s + 512, T)
                 lp = torch.log_softmax(out_mb.logits[:, s:e].float(), dim=-1)
-                tok_lp_parts.append(lp.gather(-1, full[sl][:, s:e].unsqueeze(-1)).squeeze(-1))
+                tok_lp_parts.append(lp.gather(-1, full[ch][:, s:e].unsqueeze(-1)).squeeze(-1))
                 del lp
             token_lp = torch.cat(tok_lp_parts, dim=1)
             del out_mb
             seq_lp_mb = (token_lp * m_mb).sum(-1) / m_mb.sum(-1).clamp_min(1)
-            pg_mb = -(adv[sl] * seq_lp_mb).mean() / n_mb
+            del token_lp
+            pg_mb = -(adv[ch] * seq_lp_mb).sum() / n_rows
             (2.0 * pg_mb).backward()  # lean-policy 2*(1-E[R]) scale
             pg_sum += float(pg_mb.detach())
         pg_loss = torch.tensor(pg_sum, device=device)
 
         genc = tok([p + g for p, g in zip(prompts, golds)], return_tensors="pt", padding=True,
                    truncation=True, max_length=args.max_len).to(device)
-        gout = net(input_ids=genc["input_ids"])
-        recon = torch.nn.functional.cross_entropy(
-            gout.logits[:, :-1].reshape(-1, gout.logits.size(-1)).float(),
-            genc["input_ids"][:, 1:].reshape(-1), ignore_index=tok.pad_token_id)
-        recon.backward()  # PG grads already accumulated above
+        g_len = genc["attention_mask"].sum(-1).tolist()
+        n_tok = int((genc["input_ids"][:, 1:] != tok.pad_token_id).sum())
+        recon_sum = 0.0
+        for ch in token_chunks(genc["input_ids"].shape[0], g_len, args.microbatch_tokens):
+            gout = net(input_ids=genc["input_ids"][ch])
+            ce = torch.nn.functional.cross_entropy(
+                gout.logits[:, :-1].reshape(-1, gout.logits.size(-1)).float(),
+                genc["input_ids"][ch][:, 1:].reshape(-1),
+                ignore_index=tok.pad_token_id, reduction="sum")
+            del gout
+            recon_sum += float(ce.detach())
+            (ce / max(n_tok, 1)).backward()  # PG grads already accumulated above
+        recon = torch.tensor(recon_sum / max(n_tok, 1), device=device)
         loss = recon.detach() + 2.0 * pg_loss.detach()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
         opt.step()
