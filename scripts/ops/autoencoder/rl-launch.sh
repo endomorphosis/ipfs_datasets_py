@@ -9,6 +9,8 @@
 set -u
 INIT_WEIGHTS="${INIT_WEIGHTS:-$HOME/legal-rl/rl-run3/model.pt}"
 INIT_SHA256="${INIT_SHA256:?set INIT_SHA256 from rl-run3/receipt.json model_sha256}"
+MODEL_CONFIG="${MODEL_CONFIG:-$HOME/legal-rl/weights/smollm2-360m/config.json}"
+MODEL_TOKENIZER="${MODEL_TOKENIZER:-$HOME/legal-rl/weights/smollm2-360m/tokenizer.json}"
 OUTPUT_DIR="${OUTPUT_DIR:-$HOME/legal-rl/rl-run4}"
 VLLM_TP="${VLLM_TP:-1}"
 VLLM_DEVICES="${VLLM_DEVICES:-1}"
@@ -54,8 +56,8 @@ COMPILE_FLAG=""; [ "$USE_COMPILE" = 1 ] && COMPILE_FLAG="--compile"
 RT_FLAG=""; [ -n "$ROLLOUT_TEMP" ] && RT_FLAG="--rollout-temperature $ROLLOUT_TEMP"
 exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/train_rl_proofcache.py \
   --data-root ~/legal-rl/data/releases/uslm-119-102-files-v1 \
-  --config ~/legal-rl/weights/smollm2-360m/config.json \
-  --tokenizer ~/legal-rl/weights/smollm2-360m/tokenizer.json \
+  --config "$MODEL_CONFIG" \
+  --tokenizer "$MODEL_TOKENIZER" \
   --init-weights "$INIT_WEIGHTS" \
   --init-sha256 "$INIT_SHA256" \
   --repo-root ~/legal-rl/ipfs_datasets_py \
