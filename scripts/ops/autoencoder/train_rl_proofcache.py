@@ -868,9 +868,11 @@ def main():
         opt.zero_grad()
         pg_sum = 0.0
         for ch in token_chunks(n_rows, flen, args.microbatch_tokens):
-            fch = full[ch][:, -max(int((full[ch] != tok.pad_token_id).sum(-1).max()), 1):]
-            token_lp = sliced_token_logprobs(net, fch)
-            m_mb = (lab[ch][:, -fch.shape[1]:] != -100)
+            # NOTE: no width compaction here: dropping leading pads would
+            # renumber RoPE positions and change the logits. The sliced
+            # lm_head already bounds the peak; backbone width is cheap.
+            token_lp = sliced_token_logprobs(net, full[ch])
+            m_mb = (lab[ch] != -100)
             seq_lp_mb = (token_lp * m_mb).sum(-1) / m_mb.sum(-1).clamp_min(1)
             del token_lp
             pg_mb = -(adv[ch] * seq_lp_mb).sum() / n_rows
@@ -884,8 +886,9 @@ def main():
         n_tok = int((genc["input_ids"][:, 1:] != tok.pad_token_id).sum())
         recon_sum = 0.0
         for ch in token_chunks(genc["input_ids"].shape[0], g_len, args.microbatch_tokens):
+            # NOTE: no width compaction (see PG loop): positions must match
+            # the uncompacted forward exactly.
             fch = genc["input_ids"][ch]
-            fch = fch[:, -max(int((fch != tok.pad_token_id).sum(-1).max()), 1):]
             lp = sliced_token_logprobs(net, fch)[:, 1:]
             valid = fch[:, 1:] != tok.pad_token_id
             ce = -((lp * valid).sum() / max(n_tok, 1))
