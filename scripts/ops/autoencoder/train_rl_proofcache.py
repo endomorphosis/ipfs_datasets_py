@@ -150,6 +150,32 @@ def token_chunks(n_rows, lens, budget):
     return chunks
 
 
+def _backbone_mod(net):
+    mod = net.module if hasattr(net, "module") else net
+    return getattr(mod, "_orig_mod", mod)
+
+
+def sliced_token_logprobs(net, input_ids, seq_slice=256):
+    """Exact per-token log-probs with O(slice x vocab) peak memory.
+
+    A full logits tensor (rows x seq x vocab) OOMs a 24GB card on long
+    rows, and row-chunking cannot split a single long row. Hidden states
+    (rows x seq x hidden) are ~100x smaller than logits, so run the
+    backbone once and apply lm_head per seq slice. Mathematically
+    identical to log_softmax(full logits) gathered at the input ids.
+    """
+    mod = _backbone_mod(net)
+    hidden = mod.model(input_ids=input_ids).last_hidden_state
+    parts, T = [], input_ids.shape[1]
+    for s in range(0, T, seq_slice):
+        e = min(s + seq_slice, T)
+        logits = mod.lm_head(hidden[:, s:e])
+        lp = torch.log_softmax(logits.float(), dim=-1)
+        parts.append(lp.gather(-1, input_ids[:, s:e].unsqueeze(-1)).squeeze(-1))
+        del logits, lp
+    return torch.cat(parts, dim=1)
+
+
 def microbatch_bounds(total, per_mb):
     """Contiguous [start, end) slices covering all rows (no dropped tail)."""
     per_mb = max(1, per_mb)
@@ -842,16 +868,9 @@ def main():
         opt.zero_grad()
         pg_sum = 0.0
         for ch in token_chunks(n_rows, flen, args.microbatch_tokens):
-            out_mb = net(input_ids=full[ch])
-            tok_lp_parts, m_mb = [], (lab[ch] != -100)
-            T = full.shape[1]
-            for s in range(0, T, 512):
-                e = min(s + 512, T)
-                lp = torch.log_softmax(out_mb.logits[:, s:e].float(), dim=-1)
-                tok_lp_parts.append(lp.gather(-1, full[ch][:, s:e].unsqueeze(-1)).squeeze(-1))
-                del lp
-            token_lp = torch.cat(tok_lp_parts, dim=1)
-            del out_mb
+            fch = full[ch][:, -max(int((full[ch] != tok.pad_token_id).sum(-1).max()), 1):]
+            token_lp = sliced_token_logprobs(net, fch)
+            m_mb = (lab[ch][:, -fch.shape[1]:] != -100)
             seq_lp_mb = (token_lp * m_mb).sum(-1) / m_mb.sum(-1).clamp_min(1)
             del token_lp
             pg_mb = -(adv[ch] * seq_lp_mb).sum() / n_rows
@@ -865,14 +884,15 @@ def main():
         n_tok = int((genc["input_ids"][:, 1:] != tok.pad_token_id).sum())
         recon_sum = 0.0
         for ch in token_chunks(genc["input_ids"].shape[0], g_len, args.microbatch_tokens):
-            gout = net(input_ids=genc["input_ids"][ch])
-            ce = torch.nn.functional.cross_entropy(
-                gout.logits[:, :-1].reshape(-1, gout.logits.size(-1)).float(),
-                genc["input_ids"][ch][:, 1:].reshape(-1),
-                ignore_index=tok.pad_token_id, reduction="sum")
-            del gout
-            recon_sum += float(ce.detach())
-            (ce / max(n_tok, 1)).backward()  # PG grads already accumulated above
+            fch = genc["input_ids"][ch]
+            fch = fch[:, -max(int((fch != tok.pad_token_id).sum(-1).max()), 1):]
+            lp = sliced_token_logprobs(net, fch)[:, :-1].gather(
+                -1, fch[:, 1:].unsqueeze(-1)).squeeze(-1)
+            valid = fch[:, 1:] != tok.pad_token_id
+            ce = -((lp * valid).sum() / max(n_tok, 1))
+            del lp
+            recon_sum += float((ce * max(n_tok, 1)).detach())
+            ce.backward()  # PG grads already accumulated above
         recon = torch.tensor(recon_sum / max(n_tok, 1), device=device)
         loss = recon.detach() + 2.0 * pg_loss.detach()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
