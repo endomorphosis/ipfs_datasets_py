@@ -21,6 +21,8 @@ BATCH_K="${BATCH_K:-8}"
 MODEL_BATCH="${MODEL_BATCH:-8}"
 MICROBATCH_TOKENS="${MICROBATCH_TOKENS:-4096}"
 REWARD_SHAPING="${REWARD_SHAPING:-family}"
+RESUME_FROM="${RESUME_FROM:-}"
+EVAL_DEVICE="${EVAL_DEVICE:-}"
 SEED_CACHES="${SEED_CACHES:-$HOME/legal-rl/rl-run3/proof_cache.jsonl $HOME/legal-rl/incoming-federation.jsonl}"
 
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -56,6 +58,8 @@ fi
 # NOTE: k changes LOO variance, so R is comparable only across equal-k runs.
 COMPILE_FLAG=""; [ "$USE_COMPILE" = 1 ] && COMPILE_FLAG="--compile"
 RT_FLAG=""; [ -n "$ROLLOUT_TEMP" ] && RT_FLAG="--rollout-temperature $ROLLOUT_TEMP"
+RESUME_FLAG=""; [ -n "$RESUME_FROM" ] && RESUME_FLAG="--resume-from $RESUME_FROM"
+EVALDEV_FLAG=""; [ -n "$EVAL_DEVICE" ] && EVALDEV_FLAG="--eval-device $EVAL_DEVICE"
 exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/train_rl_proofcache.py \
   --data-root ~/legal-rl/data/releases/uslm-119-102-files-v1 \
   --config "$MODEL_CONFIG" \
@@ -66,7 +70,7 @@ exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/tr
   --output-dir "$OUTPUT_DIR" \
   --max-steps 200 --eval-every 50 --ckpt-every 50 \
   --batch-size "$MODEL_BATCH" --k "$BATCH_K" --microbatch-seqs 8 --microbatch-tokens "$MICROBATCH_TOKENS" --lean-workers 32 $RT_FLAG \
-  --eval-async --shard-id 0 --num-shards 1 --elite-min-r 0.8 \
+  --eval-async $EVALDEV_FLAG --shard-id 0 --num-shards 1 --elite-min-r 0.8 $RESUME_FLAG \
   $COMPILE_FLAG --rollout-backend "$ROLLOUT_BACKEND" --reward-shaping "$REWARD_SHAPING" --vllm-sync-every 10 \
   --vllm-python "$HOME/legal-rl/.vllm-venv/bin/python" \
   --vllm-tp "$VLLM_TP" --vllm-devices "$VLLM_DEVICES" \
