@@ -19,6 +19,7 @@ ROLLOUT_BACKEND="${ROLLOUT_BACKEND:-vllm}"
 USE_COMPILE="${USE_COMPILE:-1}"
 BATCH_K="${BATCH_K:-8}"
 MODEL_BATCH="${MODEL_BATCH:-8}"
+MICROBATCH_TOKENS="${MICROBATCH_TOKENS:-4096}"
 REWARD_SHAPING="${REWARD_SHAPING:-family}"
 SEED_CACHES="${SEED_CACHES:-$HOME/legal-rl/rl-run3/proof_cache.jsonl $HOME/legal-rl/incoming-federation.jsonl}"
 
@@ -64,7 +65,7 @@ exec ~/legal-rl/.venv/bin/torchrun --nproc_per_node=2 --standalone ~/legal-rl/tr
   --repo-root ~/legal-rl/ipfs_datasets_py \
   --output-dir "$OUTPUT_DIR" \
   --max-steps 200 --eval-every 50 --ckpt-every 50 \
-  --batch-size "$MODEL_BATCH" --k "$BATCH_K" --microbatch-seqs 8 --lean-workers 32 $RT_FLAG \
+  --batch-size "$MODEL_BATCH" --k "$BATCH_K" --microbatch-seqs 8 --microbatch-tokens "$MICROBATCH_TOKENS" --lean-workers 32 $RT_FLAG \
   --eval-async --shard-id 0 --num-shards 1 --elite-min-r 0.8 \
   $COMPILE_FLAG --rollout-backend "$ROLLOUT_BACKEND" --reward-shaping "$REWARD_SHAPING" --vllm-sync-every 10 \
   --vllm-python "$HOME/legal-rl/.vllm-venv/bin/python" \
