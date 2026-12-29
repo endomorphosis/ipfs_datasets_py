@@ -155,7 +155,7 @@ def _backbone_mod(net):
     return getattr(mod, "_orig_mod", mod)
 
 
-def sliced_token_logprobs(net, input_ids, seq_slice=256):
+def sliced_token_logprobs(net, input_ids, seq_slice=256, shift=False):
     """Exact per-token log-probs with O(slice x vocab) peak memory.
 
     A full logits tensor (rows x seq x vocab) OOMs a 24GB card on long
@@ -163,16 +163,31 @@ def sliced_token_logprobs(net, input_ids, seq_slice=256):
     (rows x seq x hidden) are ~100x smaller than logits, so run the
     backbone once and apply lm_head per seq slice. Mathematically
     identical to log_softmax(full logits) gathered at the input ids.
+
+    shift=False gathers logits[t] at input[t] (the policy loop's
+    long-standing convention — keep it faithful there). shift=True gathers
+    logits[t] at input[t+1] and returns (B, T-1): the proper next-token
+    scoring that cross_entropy(logits[:, :-1], ids[:, 1:]) computes.
+    Slicing a gathered (B, T) result is NOT equivalent (wrong
+    conditioning), so the shift must happen in the gather.
     """
     mod = _backbone_mod(net)
     hidden = mod.model(input_ids=input_ids).last_hidden_state
     parts, T = [], input_ids.shape[1]
-    for s in range(0, T, seq_slice):
-        e = min(s + seq_slice, T)
-        logits = mod.lm_head(hidden[:, s:e])
-        lp = torch.log_softmax(logits.float(), dim=-1)
-        parts.append(lp.gather(-1, input_ids[:, s:e].unsqueeze(-1)).squeeze(-1))
-        del logits, lp
+    if shift:
+        for s in range(0, T - 1, seq_slice):
+            e = min(s + seq_slice, T - 1)
+            logits = mod.lm_head(hidden[:, s:e])
+            lp = torch.log_softmax(logits.float(), dim=-1)
+            parts.append(lp.gather(-1, input_ids[:, s + 1:e + 1].unsqueeze(-1)).squeeze(-1))
+            del logits, lp
+    else:
+        for s in range(0, T, seq_slice):
+            e = min(s + seq_slice, T)
+            logits = mod.lm_head(hidden[:, s:e])
+            lp = torch.log_softmax(logits.float(), dim=-1)
+            parts.append(lp.gather(-1, input_ids[:, s:e].unsqueeze(-1)).squeeze(-1))
+            del logits, lp
     return torch.cat(parts, dim=1)
 
 
@@ -887,9 +902,10 @@ def main():
         recon_sum = 0.0
         for ch in token_chunks(genc["input_ids"].shape[0], g_len, args.microbatch_tokens):
             # NOTE: no width compaction (see PG loop): positions must match
-            # the uncompacted forward exactly.
+            # the uncompacted forward exactly. shift=True gathers
+            # logits[t] at ids[t+1]: the exact cross_entropy terms.
             fch = genc["input_ids"][ch]
-            lp = sliced_token_logprobs(net, fch)[:, 1:]
+            lp = sliced_token_logprobs(net, fch, shift=True)
             valid = fch[:, 1:] != tok.pad_token_id
             ce = -((lp * valid).sum() / max(n_tok, 1))
             del lp
