@@ -57,7 +57,7 @@ except ImportError:
 # Import related modules
 from ipfs_datasets_py.audit.audit_visualization import AuditVisualizer, AuditMetricsAggregator
 from ipfs_datasets_py.audit.audit_logger import AuditLogger, AuditEvent
-from ipfs_datasets_py.provenance_dashboard import ProvenanceDashboard
+from ipfs_datasets_py.dashboards.provenance_dashboard import ProvenanceDashboard
 from ipfs_datasets_py.dashboards.rag.query_visualization import RAGQueryVisualizer
 from ipfs_datasets_py.analytics.data_provenance import ProvenanceManager
 from ipfs_datasets_py.knowledge_graphs.lineage import EnhancedLineageTracker
@@ -1458,7 +1458,7 @@ def setup_audit_provenance_dashboard(
         audit_logger.add_handler(lambda event: audit_metrics.process_event(event))
 
     # Set up provenance dashboard
-    from ipfs_datasets_py.provenance_dashboard import setup_provenance_dashboard
+    from ipfs_datasets_py.dashboards.provenance_dashboard import setup_provenance_dashboard
 
     provenance_dashboard = setup_provenance_dashboard(
         provenance_manager=provenance_manager,
