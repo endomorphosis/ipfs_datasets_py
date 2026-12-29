@@ -886,8 +886,7 @@ def main():
         for ch in token_chunks(genc["input_ids"].shape[0], g_len, args.microbatch_tokens):
             fch = genc["input_ids"][ch]
             fch = fch[:, -max(int((fch != tok.pad_token_id).sum(-1).max()), 1):]
-            lp = sliced_token_logprobs(net, fch)[:, :-1].gather(
-                -1, fch[:, 1:].unsqueeze(-1)).squeeze(-1)
+            lp = sliced_token_logprobs(net, fch)[:, 1:]
             valid = fch[:, 1:] != tok.pad_token_id
             ce = -((lp * valid).sum() / max(n_tok, 1))
             del lp
