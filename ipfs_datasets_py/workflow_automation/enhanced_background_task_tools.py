@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from ipfs_datasets_py.ipfs_datasets_py.workflow_automation.background_task_engine import (  # noqa: F401
+from ipfs_datasets_py.workflow_automation.background_task_engine import (  # noqa: F401
     MockTaskManager,
     MockBackgroundTask,
     TaskStatus,
