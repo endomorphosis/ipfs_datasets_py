@@ -157,11 +157,19 @@ def main():
     ap.add_argument("--max-steps", type=int, default=50)
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--lr", type=float, default=2e-4)
+    ap.add_argument("--optimizer", type=str, default="adamw", choices=["adamw", "adafactor"])
+    ap.add_argument("--freeze-embed", action="store_true")
     ap.add_argument("--seed", type=int, default=1729)
     ap.add_argument("--eval-every", type=int, default=500)
     ap.add_argument("--max-len", type=int, default=2048)
     ap.add_argument("--chunk", type=int, default=2048)
     ap.add_argument("--grad-checkpoint", action="store_true")
+    ap.add_argument("--ckpt-every", type=int, default=0,
+                    help="save rotating weights checkpoints every N steps (0 disables)")
+    ap.add_argument("--ckpt-keep", type=int, default=2,
+                    help="rotating weights checkpoints to keep per run")
+    ap.add_argument("--resume-from", default=None,
+                    help="weights checkpoint path to resume from (fresh optimizer)")
     args = ap.parse_args()
 
     if args.init_hf:
@@ -227,8 +235,22 @@ def main():
     if args.grad_checkpoint:
         model.gradient_checkpointing_enable()
         model.config.use_cache = False
+    if args.freeze_embed:
+        frozen = 0
+        for _n, _p in model.named_parameters():
+            if "embed_tokens" in _n or "lm_head" in _n:
+                _p.requires_grad_(False)
+                frozen += _p.numel()
+        print(f"froze {frozen} embedding params", flush=True)
     model.train()
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.01)
+    trainable = [p for p in model.parameters() if p.requires_grad]
+    if args.optimizer == "adafactor":
+        from transformers.optimization import Adafactor
+        opt = Adafactor(trainable, lr=args.lr, scale_parameter=False,
+                        relative_step=False, warmup_init=False,
+                        clip_threshold=1.0, weight_decay=0.01)
+    else:
+        opt = torch.optim.AdamW(trainable, lr=args.lr, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.01)
 
     # Pre-tokenize (compact corpus; fits RAM), with a disk cache keyed by inputs.
     t0 = time.time()
@@ -258,11 +280,19 @@ def main():
     val_tok.sort(key=len)
     print(f"tokenized {len(train_tok)} train / {len(val_tok)} val in {time.time()-t0:.1f}s, truncated {trunc}", flush=True)
 
-    log = {"config": vars(args), "init_sha256": args.init_sha256, "train_examples": len(train_tok),
+    log = {"config": vars(args), "init_sha256": args.init_sha256, "resume_from": args.resume_from,
+           "train_examples": len(train_tok),
            "val_examples": len(val_tok), "truncated": trunc, "token_cache_sha256": sha256_file(cache_path),
            "torch": torch.__version__, "cuda": torch.version.cuda, "device": torch.cuda.get_device_name(0),
            "steps": []}
     step, cursor = 0, 0
+    if args.resume_from:
+        rckpt = torch.load(args.resume_from, map_location="cpu", weights_only=True)
+        missing, unexpected = model.load_state_dict(rckpt["state"])
+        assert not missing and not unexpected, f"resume gaps: {missing[:3]} {unexpected[:3]}"
+        step, cursor = int(rckpt["step"]), int(rckpt["cursor"])
+        del rckpt
+        print(f"resumed weights from {args.resume_from} at step {step} (fresh optimizer)", flush=True)
     while step < args.max_steps:
         batch = [train_tok[(cursor + i) % len(train_tok)] for i in range(args.batch_size)]
         cursor += args.batch_size
@@ -295,6 +325,19 @@ def main():
             print(f"  eval: val_loss {entry['val_loss']:.4f} exact {entry['probe_exact']:.3f} len_ratio {entry['probe_len_ratio']:.3f} by_dir {by_dir}", flush=True)
             model.train()
         log["steps"].append(entry)
+        if args.ckpt_every and (step % args.ckpt_every == 0 or step == args.max_steps):
+            ckpt = {"schema": "track-a-bilateral-state/v1", "step": step, "cursor": cursor,
+                    "state": {k: v.cpu() for k, v in model.state_dict().items()}}
+            tmp = os.path.join(args.output_dir, f"checkpoint-step-{step}.tmp.pt")
+            final = os.path.join(args.output_dir, f"checkpoint-step-{step}.pt")
+            torch.save(ckpt, tmp)
+            os.replace(tmp, final)
+            del ckpt
+            ckpts = sorted((f for f in os.listdir(args.output_dir)
+                            if f.startswith("checkpoint-step-") and f.endswith(".pt")),
+                           key=lambda f: int(f.split("-")[-1].split(".")[0]))
+            for old in ckpts[:-max(args.ckpt_keep, 1)]:
+                os.remove(os.path.join(args.output_dir, old))
 
     torch.save({"schema": "track-a-bilateral-state/v1", "state": {k: v.cpu() for k, v in model.state_dict().items()}},
                os.path.join(args.output_dir, "model.pt"))
