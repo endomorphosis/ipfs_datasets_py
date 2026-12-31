@@ -154,6 +154,7 @@ elasticsearch
 pysbd
 PyJWT
 fastapi
+python-multipart>=0.0.6
 keyring
 passlib
 uvicorn
