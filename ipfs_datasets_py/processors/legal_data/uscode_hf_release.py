@@ -93,6 +93,7 @@ from ipfs_datasets_py.processors.legal_data.uscode_sparse_graphrag import (
 # ---------------------------------------------------------------------------
 
 SCHEMA_VERSION: Final = "uscode-hf-release/v1"
+REPOSITORY_INVENTORY_AUDIT_SCHEMA: Final = "uscode-hf-repository-inventory-audit/v1"
 TASK_ID: Final = "USCIR-031"
 GOAL_ID: Final = "USCIR-G080"
 PRODUCER: Final = "uscode_hf_release.py"
@@ -1782,6 +1783,30 @@ WIRE_REISSUE_CONTROL_PATHS = (
     RELEASE_METADATA_FILENAME, MANIFEST_FILENAME,
 )
 
+REPOSITORY_EXCLUSIONS_REPORT_PATH: Final = "reports/repository_exclusions.json"
+REPOSITORY_EXCLUSIONS_SCHEMA: Final = "uscode-repository-exclusions/v1"
+RESEAL_SCHEMA: Final = "uscode-hf-reseal-candidate/v1"
+RESEAL_PARENT_CONTROL_PATHS: Final = (
+    README_FILENAME,
+    DATASET_CONFIGS_FILENAME,
+    ADMISSION_REPORT_PATH,
+    QUALITY_REPORT_PATH,
+    REPRODUCIBILITY_REPORT_PATH,
+    RELEASE_METADATA_FILENAME,
+    MANIFEST_FILENAME,
+)
+RESEAL_CANDIDATE_CONTROL_PATHS: Final = (
+    README_FILENAME,
+    DATASET_CONFIGS_FILENAME,
+    DATASET_INFOS_FILENAME,
+    ADMISSION_REPORT_PATH,
+    QUALITY_REPORT_PATH,
+    REPRODUCIBILITY_REPORT_PATH,
+    REPOSITORY_EXCLUSIONS_REPORT_PATH,
+    RELEASE_METADATA_FILENAME,
+    MANIFEST_FILENAME,
+)
+
 
 def read_retained_uscode_artifact(root: Path, relative_path: str) -> bytes:
     path = root / normalize_relative_artifact_path(relative_path)
@@ -1951,6 +1976,507 @@ def prepare_uscode_wire_metadata_reissue(
     return next_controls
 
 
+def _dataset_infos_from_descriptors(
+    *,
+    dataset_id: str,
+    descriptors: Mapping[str, Mapping[str, Any]],
+    configs: Sequence[ViewerConfig],
+) -> dict[str, Any]:
+    """Descriptor-only counterpart to ``_dataset_infos`` for retained reseals."""
+
+    out_configs: dict[str, Any] = {}
+    for cfg in configs:
+        name = cfg.hub_config_name
+        info: dict[str, Any] = {"config_name": name, "dataset_name": dataset_id}
+        if cfg.is_default:
+            shards = [
+                descriptor
+                for path, descriptor in descriptors.items()
+                if path.startswith("data/")
+                and descriptor.get("media_type") == PARQUET_MEDIA_TYPE
+                and descriptor.get("family") in DEFAULT_CONFIG_FAMILIES
+            ]
+            info["features"] = {
+                column: {"dtype": "string", "_type": "Value"}
+                for column in cfg.features
+            }
+            info["download_size"] = sum(int(item["size_bytes"]) for item in shards)
+            info["splits"] = {
+                "train": {
+                    "name": "train",
+                    "num_examples": sum(int(item["row_count"]) for item in shards),
+                }
+            }
+        out_configs[name] = info
+    return out_configs
+
+
+def _reseal_descriptor(
+    relative_path: str,
+    content: bytes,
+    *,
+    media_type: str,
+    family: ArtifactFamily,
+    schema_id: str,
+    row_count: int = 0,
+) -> dict[str, Any]:
+    return ArtifactDescriptor(
+        relative_path=relative_path,
+        media_type=media_type,
+        sha256=hashlib.sha256(content).hexdigest(),
+        size_bytes=len(content),
+        schema_id=schema_id,
+        family=family,
+        row_count=row_count,
+    ).to_dict()
+
+
+def _update_descriptor_bytes(
+    descriptors: dict[str, dict[str, Any]], relative_path: str, content: bytes
+) -> None:
+    descriptors[relative_path].update(
+        size_bytes=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+    )
+
+
+def prepare_uscode_hf_reseal_candidate(
+    parent_controls: Mapping[str, bytes],
+    repository_inventory: Any,
+    *,
+    expected_manifest_sha256: str,
+    expected_readme_sha256: str,
+    fenced_files: Mapping[str, bytes] | None = None,
+    exclusions: Any = None,
+    additional_reports: Mapping[str, bytes] | None = None,
+) -> dict[str, bytes]:
+    """Prepare producer-owned repair controls for a damaged published parent.
+
+    Unlike the wire reissue, this repair path does not require the parent
+    manifest digest to verify. It independently pins the observed manifest
+    and card bytes, verifies every non-control retained descriptor against
+    the repository inventory (size and SHA-256), restores
+    ``dataset_infos.json``, descriptor-binds supplied fenced quarantine
+    bytes, and emits an exact repository-exclusions report for reviewed
+    non-control-plane overlays. Retained data descriptors are never
+    rewritten from unpinned bytes. The result is a local candidate control
+    set only; staging/publication and full materialization retain their
+    existing gates.
+    """
+
+    controls = dict(parent_controls)
+    if set(controls) != set(RESEAL_PARENT_CONTROL_PATHS) or any(
+        type(raw) is not bytes or not raw for raw in controls.values()
+    ):
+        raise UscodeHFReleaseIntegrityError("exact retained reseal parent controls required")
+    for path, expected in (
+        (MANIFEST_FILENAME, expected_manifest_sha256),
+        (README_FILENAME, expected_readme_sha256),
+    ):
+        if hashlib.sha256(controls[path]).hexdigest() != normalize_sha256(expected):
+            raise UscodeHFReleaseIntegrityError(f"independent parent control pin differs: {path}")
+
+    try:
+        records = {
+            path: json.loads(raw)
+            for path, raw in controls.items()
+            if path != README_FILENAME
+        }
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise UscodeHFReleaseIntegrityError("retained parent controls must be valid JSON") from error
+    if any(not isinstance(record, dict) for record in records.values()):
+        raise UscodeHFReleaseIntegrityError("retained parent controls must be JSON objects")
+    manifest = records[MANIFEST_FILENAME]
+    if "wire_metadata" in manifest:
+        raise UscodeHFReleaseIntegrityError(
+            "reseal repair requires a legacy parent; use the wire reissue for wire parents"
+        )
+    parent_digest = manifest.get("manifest_digest")
+    digest_body = dict(manifest)
+    digest_body.pop("manifest_digest", None)
+    try:
+        parent_digest_verified = (
+            isinstance(parent_digest, str)
+            and normalize_sha256(parent_digest) == digest_mapping(digest_body)
+        )
+    except Exception:
+        parent_digest_verified = False
+    try:
+        parent = ReleaseManifest.from_mapping(manifest)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise UscodeHFReleaseIntegrityError("invalid parent release manifest schema") from error
+
+    descriptors, duplicate_descriptors, invalid_descriptors = _inventory_descriptor_records(
+        manifest
+    )
+    if duplicate_descriptors or invalid_descriptors:
+        raise UscodeHFReleaseIntegrityError("parent manifest descriptors are not audit-clean")
+    parent_descriptors = {
+        item.relative_path: item.to_dict() for item in parent.artifacts
+    }
+    if set(parent_descriptors) != set(descriptors):
+        raise UscodeHFReleaseIntegrityError("parent manifest descriptor schema/audit views differ")
+    descriptors = {path: dict(record) for path, record in parent_descriptors.items()}
+
+    repository, duplicate_repository, invalid_repository = _inventory_repository_records(
+        repository_inventory
+    )
+    if duplicate_repository or invalid_repository:
+        raise UscodeHFReleaseIntegrityError("repository inventory is not audit-clean")
+    if MANIFEST_FILENAME not in repository:
+        raise UscodeHFReleaseIntegrityError("repository inventory lacks manifest.json")
+
+    metadata = records[RELEASE_METADATA_FILENAME]
+    manifest_default = str(manifest.get("default_config") or "")
+    accepted_defaults = {
+        manifest_default,
+        _HUB_CONFIG_ALIASES.get(manifest_default, manifest_default.replace("/", "-")),
+        DEFAULT_CONFIG_NAME,
+        _HUB_CONFIG_ALIASES.get(DEFAULT_CONFIG_NAME, DEFAULT_CONFIG_NAME),
+    }
+    if (
+        metadata.get("lineage_report") != manifest.get("lineage_report")
+        or metadata.get("default_config") not in accepted_defaults
+    ):
+        raise UscodeHFReleaseIntegrityError("retained parent release controls disagree")
+    alias_to_logical = {alias: logical for logical, alias in _HUB_CONFIG_ALIASES.items()}
+
+    def _logical_config_rows(rows: Any) -> list[dict[str, Any]]:
+        normalized: list[dict[str, Any]] = []
+        for row in rows or ():
+            if not isinstance(row, Mapping):
+                raise UscodeHFReleaseIntegrityError(
+                    "retained dataset configs disagree with parent manifest"
+                )
+            item = dict(row)
+            name = str(item.get("config_name") or "")
+            item["config_name"] = alias_to_logical.get(name, name)
+            normalized.append(item)
+        return normalized
+
+    manifest_config_rows = _logical_config_rows(manifest["configs"])
+    configs = [ViewerConfig(**row) for row in manifest_config_rows]
+    assert_configs_schema_coherent(configs)
+    config_record = records[DATASET_CONFIGS_FILENAME]
+    if (
+        _logical_config_rows(config_record.get("configs")) != manifest_config_rows
+        or config_record.get("default_config") not in accepted_defaults
+        or config_record.get("default_excludes_recovery") is not True
+    ):
+        raise UscodeHFReleaseIntegrityError("retained dataset configs disagree with parent manifest")
+    shared_fields = (
+        "source_revision",
+        "release_point",
+        "release_profile",
+        "model_id",
+        "model_revision",
+        "tokenizer_id",
+        "graph_ontology_version",
+        "vector_space_id",
+    )
+    metadata_config_names = [
+        alias_to_logical.get(str(name), str(name))
+        for name in metadata.get("configs") or ()
+    ]
+    if (
+        metadata.get("dataset_id") != parent.dataset_repo_id
+        or metadata_config_names != [config.config_name for config in configs]
+        or any(metadata.get(key) != manifest.get(key) for key in shared_fields)
+        or metadata.get("release_root_cid") != manifest.get("release_root_cid")
+        or metadata.get("build_config_cid") != parent.build_config_cid
+    ):
+        raise UscodeHFReleaseIntegrityError("retained parent release controls disagree")
+    report_paths = (ADMISSION_REPORT_PATH, QUALITY_REPORT_PATH, REPRODUCIBILITY_REPORT_PATH)
+    if any(records[path].get("build_config_cid") != parent.build_config_cid for path in report_paths):
+        raise UscodeHFReleaseIntegrityError("retained parent reports disagree on build_config_cid")
+    _validate_admission_report_identity(records[ADMISSION_REPORT_PATH], metadata)
+    max_rows = records[QUALITY_REPORT_PATH].get("max_rows_per_physical_shard")
+    if (
+        type(max_rows) is not int
+        or not 1 <= max_rows <= MAX_ROWS_PER_PHYSICAL_SHARD
+        or _compute_build_config_cid(metadata, max_rows_per_shard=max_rows)
+        != parent.build_config_cid
+    ):
+        raise UscodeHFReleaseIntegrityError("parent build configuration digest mismatch")
+    if (
+        _release_root_cid_from_descriptors(
+            parent.dataset_repo_id, descriptors, parent.build_config_cid
+        )
+        != manifest.get("release_root_cid")
+    ):
+        raise UscodeHFReleaseIntegrityError("parent descriptor set does not reproduce its release root")
+    readme_raw = controls[README_FILENAME]
+    if not readme_raw.startswith(b"---\n") or b"\n---\n" not in readme_raw:
+        raise UscodeHFReleaseIntegrityError("retained card frontmatter required")
+
+    observed_control_paths = set(RESEAL_PARENT_CONTROL_PATHS)
+    repaired_controls: list[str] = []
+    for path, descriptor in sorted(descriptors.items()):
+        if path == DATASET_INFOS_FILENAME:
+            continue
+        record = repository.get(path)
+        if record is None:
+            raise UscodeHFReleaseIntegrityError(f"retained descriptor file missing: {path}")
+        if path in observed_control_paths:
+            if (
+                record.get("size_bytes") != descriptor["size_bytes"]
+                or (
+                    record.get("sha256") is not None
+                    and record["sha256"] != descriptor["sha256"]
+                )
+            ):
+                repaired_controls.append(path)
+            continue
+        if record.get("size_bytes") != descriptor["size_bytes"] or record.get("sha256") != descriptor["sha256"]:
+            raise UscodeHFReleaseIntegrityError(
+                f"retained descriptor differs from repository inventory: {path}"
+            )
+
+    fenced_records: dict[str, dict[str, Any]] = {}
+    for raw_path, raw_content in sorted((fenced_files or {}).items()):
+        path = _audit_path(raw_path)
+        if path is None or not path.startswith("quarantine/"):
+            raise UscodeHFReleaseSafetyError(f"fenced files must live under quarantine/: {raw_path!r}")
+        if type(raw_content) is not bytes:
+            raise UscodeHFReleaseError(f"fenced file content must be bytes: {path}")
+        record = repository.get(path)
+        digest = hashlib.sha256(raw_content).hexdigest()
+        if (
+            record is None
+            or record.get("size_bytes") != len(raw_content)
+            or record.get("sha256") != digest
+        ):
+            raise UscodeHFReleaseIntegrityError(
+                f"retained descriptor differs from repository inventory: {path}"
+            )
+        media = PARQUET_MEDIA_TYPE if path.endswith(".parquet") else JSON_MEDIA_TYPE
+        fenced_records[path] = _reseal_descriptor(
+            path,
+            raw_content,
+            media_type=media,
+            family=ArtifactFamily.RECEIPT,
+            schema_id="uscode-fenced-quarantine/v1",
+        )
+    quarantine_inventory = {
+        path for path in repository if path.startswith("quarantine/")
+    }
+    if quarantine_inventory != set(fenced_records):
+        raise UscodeHFReleaseIntegrityError(
+            "unclassified quarantine files: "
+            + ", ".join(sorted(quarantine_inventory ^ set(fenced_records)))
+        )
+
+    exclusion_records, duplicate_exclusions, invalid_exclusions = _inventory_exclusion_records(
+        exclusions
+    )
+    if duplicate_exclusions or invalid_exclusions:
+        raise UscodeHFReleaseIntegrityError("repository exclusions are not audit-clean")
+    attached_reports: dict[str, tuple[bytes, str]] = {}
+    for raw_path, raw_content in sorted((additional_reports or {}).items()):
+        path = _audit_path(raw_path)
+        if (
+            path is None
+            or not path.startswith("reports/")
+            or not path.endswith(".json")
+            or path == REPOSITORY_EXCLUSIONS_REPORT_PATH
+            or path in descriptors
+            or path in fenced_records
+        ):
+            raise UscodeHFReleaseSafetyError(
+                f"additional reports must be new reports/*.json paths: {raw_path!r}"
+            )
+        if type(raw_content) is not bytes or not raw_content:
+            raise UscodeHFReleaseError(f"additional report content must be bytes: {path}")
+        try:
+            payload = json.loads(raw_content)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise UscodeHFReleaseIntegrityError(
+                f"additional report must be valid JSON: {path}"
+            ) from error
+        schema = SCHEMA_VERSION
+        if isinstance(payload, Mapping):
+            candidate_schema = payload.get("schema") or payload.get("schema_version")
+            if isinstance(candidate_schema, str) and candidate_schema.strip():
+                schema = candidate_schema.strip()
+        attached_reports[path] = (raw_content, schema)
+
+    candidate_descriptor_paths = (
+        set(descriptors)
+        | set(fenced_records)
+        | set(attached_reports)
+        | {REPOSITORY_EXCLUSIONS_REPORT_PATH}
+    )
+    exclusion_conflicts = sorted(set(exclusion_records) & candidate_descriptor_paths)
+    if exclusion_conflicts or MANIFEST_FILENAME in exclusion_records:
+        raise UscodeHFReleaseIntegrityError(
+            "repository exclusions conflict with candidate descriptors: "
+            + ", ".join(exclusion_conflicts or [MANIFEST_FILENAME])
+        )
+    for path, exclusion in exclusion_records.items():
+        record = repository.get(path)
+        if record is None:
+            raise UscodeHFReleaseIntegrityError(f"excluded repository file missing: {path}")
+        if exclusion.get("size_bytes") is not None and exclusion["size_bytes"] != record.get("size_bytes"):
+            raise UscodeHFReleaseIntegrityError(f"excluded file size differs: {path}")
+        if exclusion.get("sha256") is not None and record.get("sha256") not in (None, exclusion["sha256"]):
+            raise UscodeHFReleaseIntegrityError(f"excluded file sha256 differs: {path}")
+    unclassified = sorted(
+        set(repository)
+        - candidate_descriptor_paths
+        - set(exclusion_records)
+        - {MANIFEST_FILENAME}
+    )
+    if unclassified:
+        raise UscodeHFReleaseIntegrityError(
+            "unclassified repository files: " + ", ".join(unclassified)
+        )
+
+    candidate: dict[str, bytes] = {README_FILENAME: readme_raw}
+    candidate_config_record = dict(config_record)
+    candidate_config_record["configs"] = [config.to_dict() for config in configs]
+    candidate_config_record["default_config"] = DEFAULT_CONFIG_NAME
+    candidate[DATASET_CONFIGS_FILENAME] = (
+        canonical_json_bytes(candidate_config_record) + b"\n"
+    )
+    for path in (ADMISSION_REPORT_PATH, REPRODUCIBILITY_REPORT_PATH):
+        candidate[path] = canonical_json_bytes(records[path]) + b"\n"
+
+    candidate_descriptors = {path: dict(row) for path, row in descriptors.items()}
+    candidate_descriptors.update(fenced_records)
+
+    infos = _dataset_infos_from_descriptors(
+        dataset_id=parent.dataset_repo_id,
+        descriptors=candidate_descriptors,
+        configs=configs,
+    )
+    candidate[DATASET_INFOS_FILENAME] = canonical_json_bytes(infos) + b"\n"
+    if DATASET_INFOS_FILENAME not in candidate_descriptors:
+        candidate_descriptors[DATASET_INFOS_FILENAME] = _reseal_descriptor(
+            DATASET_INFOS_FILENAME,
+            candidate[DATASET_INFOS_FILENAME],
+            media_type=JSON_MEDIA_TYPE,
+            family=ArtifactFamily.RECEIPT,
+            schema_id=SCHEMA_VERSION,
+        )
+
+    exclusion_rows = []
+    for path in sorted(exclusion_records):
+        record = repository[path]
+        exclusion = exclusion_records[path]
+        # .gitattributes is Hub-managed infrastructure: the Hub may append
+        # LFS tracking lines on upload, so bind it by exact path/reason only.
+        hub_managed = path == ".gitattributes"
+        exclusion_rows.append(
+            {
+                "relative_path": path,
+                "reason": exclusion["reason"],
+                "size_bytes": None if hub_managed else record.get("size_bytes"),
+                "sha256": (
+                    None
+                    if hub_managed
+                    else record.get("sha256") or exclusion.get("sha256")
+                ),
+            }
+        )
+    exclusions_payload = {
+        "schema": REPOSITORY_EXCLUSIONS_SCHEMA,
+        "dataset_id": parent.dataset_repo_id,
+        "parent_manifest_sha256": normalize_sha256(expected_manifest_sha256),
+        "parent_manifest_digest": parent_digest,
+        "parent_manifest_digest_verified": parent_digest_verified,
+        "release_point": parent.release_point,
+        "exclusions": exclusion_rows,
+    }
+    candidate[REPOSITORY_EXCLUSIONS_REPORT_PATH] = (
+        canonical_json_bytes(exclusions_payload) + b"\n"
+    )
+    candidate_descriptors[REPOSITORY_EXCLUSIONS_REPORT_PATH] = _reseal_descriptor(
+        REPOSITORY_EXCLUSIONS_REPORT_PATH,
+        candidate[REPOSITORY_EXCLUSIONS_REPORT_PATH],
+        media_type=JSON_MEDIA_TYPE,
+        family=ArtifactFamily.REPORT,
+        schema_id=REPOSITORY_EXCLUSIONS_SCHEMA,
+    )
+    for path, (raw_content, schema) in sorted(attached_reports.items()):
+        candidate[path] = raw_content
+        candidate_descriptors[path] = _reseal_descriptor(
+            path,
+            raw_content,
+            media_type=JSON_MEDIA_TYPE,
+            family=ArtifactFamily.REPORT,
+            schema_id=schema,
+        )
+
+    quality = dict(records[QUALITY_REPORT_PATH])
+    quality_prefixes = ("data/", "indexes/", "recovery/", "uscode_parquet/", "quarantine/")
+    quality["artifact_count"] = sum(
+        1 for path in candidate_descriptors if path.startswith(quality_prefixes)
+    )
+    quality["fenced_artifact_count"] = len(fenced_records)
+    candidate[QUALITY_REPORT_PATH] = canonical_json_bytes(quality) + b"\n"
+
+    for path in (
+        README_FILENAME,
+        DATASET_CONFIGS_FILENAME,
+        DATASET_INFOS_FILENAME,
+        ADMISSION_REPORT_PATH,
+        QUALITY_REPORT_PATH,
+        REPRODUCIBILITY_REPORT_PATH,
+    ):
+        _update_descriptor_bytes(candidate_descriptors, path, candidate[path])
+
+    new_root = _release_root_cid_from_descriptors(
+        parent.dataset_repo_id, candidate_descriptors, parent.build_config_cid
+    )
+    candidate_metadata = dict(metadata)
+    candidate_metadata["configs"] = [config.config_name for config in configs]
+    candidate_metadata["default_config"] = DEFAULT_CONFIG_NAME
+    candidate_metadata["release_root_cid"] = new_root
+    candidate[RELEASE_METADATA_FILENAME] = (
+        canonical_json_bytes(candidate_metadata) + b"\n"
+    )
+    _update_descriptor_bytes(
+        candidate_descriptors,
+        RELEASE_METADATA_FILENAME,
+        candidate[RELEASE_METADATA_FILENAME],
+    )
+
+    candidate_manifest = dict(manifest)
+    candidate_manifest["configs"] = [config.to_dict() for config in configs]
+    candidate_manifest["default_config"] = DEFAULT_CONFIG_NAME
+    candidate_manifest["artifacts"] = [
+        candidate_descriptors[path] for path in sorted(candidate_descriptors)
+    ]
+    candidate_manifest["release_root_cid"] = new_root
+    candidate_manifest["reseal"] = {
+        "schema": RESEAL_SCHEMA,
+        "parent_manifest_sha256": normalize_sha256(expected_manifest_sha256),
+        "parent_manifest_digest": parent_digest,
+        "parent_manifest_digest_verified": parent_digest_verified,
+        "parent_release_root_cid": manifest.get("release_root_cid"),
+        "repaired_controls": sorted(repaired_controls),
+        "restored_files": [DATASET_INFOS_FILENAME],
+        "fenced_artifact_count": len(fenced_records),
+        "exclusions_report": REPOSITORY_EXCLUSIONS_REPORT_PATH,
+        "excluded_repository_files": len(exclusion_rows),
+        "attached_reports": sorted(attached_reports),
+    }
+    candidate_manifest.pop("manifest_digest", None)
+    candidate_manifest["manifest_digest"] = digest_mapping(candidate_manifest)
+    try:
+        ReleaseManifest.from_mapping(candidate_manifest)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise UscodeHFReleaseIntegrityError("invalid reseal candidate manifest schema") from error
+    candidate[MANIFEST_FILENAME] = canonical_json_bytes(candidate_manifest) + b"\n"
+    ordered_paths = [
+        *RESEAL_CANDIDATE_CONTROL_PATHS[:-2],
+        *sorted(attached_reports),
+        RELEASE_METADATA_FILENAME,
+        MANIFEST_FILENAME,
+    ]
+    return {path: candidate[path] for path in ordered_paths}
+
+
 def stage_uscode_hf_release(
     release: UscodeHuggingFaceRelease,
     output_dir: str | Path,
@@ -2057,6 +2583,365 @@ def stage_uscode_hf_release(
         staged_root=str(root),
         package_version=release.package_version,
     )
+
+
+def _audit_nonnegative_int(value: Any) -> Optional[int]:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _audit_path(value: Any) -> Optional[str]:
+    try:
+        return normalize_relative_artifact_path(value)
+    except Exception:
+        return None
+
+
+def _audit_sha256(value: Any) -> Optional[str]:
+    if value is None or value == "":
+        return None
+    try:
+        return normalize_sha256(value)
+    except Exception:
+        return None
+
+
+def _inventory_repository_records(
+    repository_files: Any,
+) -> tuple[dict[str, dict[str, Any]], list[str], list[dict[str, Any]]]:
+    if isinstance(repository_files, Mapping):
+        raw_records = [
+            {"relative_path": path, **(dict(meta) if isinstance(meta, Mapping) else {})}
+            for path, meta in repository_files.items()
+        ]
+    elif isinstance(repository_files, (str, bytes)) or not isinstance(
+        repository_files, Iterable
+    ):
+        raise UscodeHFReleaseError("repository_files must be an iterable of mappings")
+    else:
+        raw_records = list(repository_files)
+
+    records: dict[str, dict[str, Any]] = {}
+    duplicates: list[str] = []
+    invalid: list[dict[str, Any]] = []
+    for index, raw in enumerate(raw_records):
+        if not isinstance(raw, Mapping):
+            invalid.append({"index": index, "errors": ["record must be a mapping"]})
+            continue
+        raw_path = raw.get("relative_path", raw.get("path", raw.get("rfilename")))
+        path = _audit_path(raw_path)
+        errors: list[str] = []
+        if path is None:
+            errors.append("relative_path must be a normalized relative POSIX path")
+        size = raw.get("size_bytes", raw.get("size"))
+        size_value = _audit_nonnegative_int(size) if size is not None else None
+        if size is not None and size_value is None:
+            errors.append("size_bytes must be a non-negative integer")
+        raw_sha = raw.get("sha256", raw.get("lfs_sha256"))
+        sha_value = _audit_sha256(raw_sha)
+        if raw_sha not in (None, "") and sha_value is None:
+            errors.append("sha256 must be 64 lowercase hexadecimal characters")
+        if errors:
+            invalid.append(
+                {"index": index, "relative_path": raw_path, "errors": errors}
+            )
+            continue
+        assert path is not None
+        if path in records:
+            duplicates.append(path)
+            continue
+        records[path] = {
+            "relative_path": path,
+            "size_bytes": size_value,
+            "sha256": sha_value,
+        }
+    return records, sorted(set(duplicates)), invalid
+
+
+def _inventory_exclusion_records(
+    exclusions: Any,
+) -> tuple[dict[str, dict[str, Any]], list[str], list[dict[str, Any]]]:
+    if exclusions is None:
+        return {}, [], []
+    if isinstance(exclusions, Mapping):
+        raw_records = [
+            {"relative_path": path, "reason": reason}
+            for path, reason in exclusions.items()
+        ]
+    elif isinstance(exclusions, (str, bytes)) or not isinstance(exclusions, Iterable):
+        raise UscodeHFReleaseError("exclusions must be a mapping or iterable of mappings")
+    else:
+        raw_records = list(exclusions)
+
+    records: dict[str, dict[str, Any]] = {}
+    duplicates: list[str] = []
+    invalid: list[dict[str, Any]] = []
+    for index, raw in enumerate(raw_records):
+        if not isinstance(raw, Mapping):
+            invalid.append({"index": index, "errors": ["record must be a mapping"]})
+            continue
+        raw_path = raw.get("relative_path", raw.get("path"))
+        path = _audit_path(raw_path)
+        reason = raw.get("reason")
+        errors: list[str] = []
+        if path is None:
+            errors.append("relative_path must be a normalized relative POSIX path")
+        if not isinstance(reason, str) or not reason.strip():
+            errors.append("reason must be a non-empty string")
+        size = raw.get("size_bytes", raw.get("size"))
+        size_value = _audit_nonnegative_int(size) if size is not None else None
+        if size is not None and size_value is None:
+            errors.append("size_bytes must be a non-negative integer")
+        raw_sha = raw.get("sha256")
+        sha_value = _audit_sha256(raw_sha)
+        if raw_sha not in (None, "") and sha_value is None:
+            errors.append("sha256 must be 64 lowercase hexadecimal characters")
+        if errors:
+            invalid.append(
+                {"index": index, "relative_path": raw_path, "errors": errors}
+            )
+            continue
+        assert path is not None
+        if path in records:
+            duplicates.append(path)
+            continue
+        records[path] = {
+            "relative_path": path,
+            "reason": str(reason).strip(),
+            "size_bytes": size_value,
+            "sha256": sha_value,
+        }
+    return records, sorted(set(duplicates)), invalid
+
+
+def _inventory_descriptor_records(
+    manifest: Mapping[str, Any],
+) -> tuple[dict[str, dict[str, Any]], list[str], list[dict[str, Any]]]:
+    raw_artifacts = manifest.get("artifacts")
+    if not isinstance(raw_artifacts, (list, tuple)):
+        return {}, [], [{"index": None, "errors": ["manifest.artifacts must be a list"]}]
+    records: dict[str, dict[str, Any]] = {}
+    duplicates: list[str] = []
+    invalid: list[dict[str, Any]] = []
+    required = (
+        "relative_path",
+        "media_type",
+        "sha256",
+        "size_bytes",
+        "schema_id",
+        "family",
+        "row_count",
+    )
+    for index, raw in enumerate(raw_artifacts):
+        if not isinstance(raw, Mapping):
+            invalid.append({"index": index, "errors": ["descriptor must be a mapping"]})
+            continue
+        errors: list[str] = []
+        for key in required:
+            if key not in raw:
+                errors.append(f"missing descriptor field {key}")
+        raw_path = raw.get("relative_path")
+        path = _audit_path(raw_path)
+        if path is None:
+            errors.append("relative_path must be a normalized relative POSIX path")
+        for key in ("media_type", "schema_id", "family"):
+            if key in raw and (not isinstance(raw[key], str) or not raw[key].strip()):
+                errors.append(f"{key} must be a non-empty string")
+        size_value = _audit_nonnegative_int(raw.get("size_bytes"))
+        if "size_bytes" in raw and size_value is None:
+            errors.append("size_bytes must be a non-negative integer")
+        row_value = _audit_nonnegative_int(raw.get("row_count"))
+        if "row_count" in raw and row_value is None:
+            errors.append("row_count must be a non-negative integer")
+        sha_value = _audit_sha256(raw.get("sha256"))
+        if "sha256" in raw and sha_value is None:
+            errors.append("sha256 must be 64 lowercase hexadecimal characters")
+        if errors:
+            invalid.append(
+                {"index": index, "relative_path": raw_path, "errors": errors}
+            )
+            continue
+        assert path is not None and size_value is not None and row_value is not None
+        assert sha_value is not None
+        if path in records:
+            duplicates.append(path)
+            continue
+        records[path] = {
+            "relative_path": path,
+            "media_type": str(raw["media_type"]),
+            "sha256": sha_value,
+            "size_bytes": size_value,
+            "schema_id": str(raw["schema_id"]),
+            "family": str(raw["family"]),
+            "row_count": row_value,
+            "first_key": raw.get("first_key"),
+            "last_key": raw.get("last_key"),
+        }
+    return records, sorted(set(duplicates)), invalid
+
+
+def _inventory_control_counts(
+    descriptors: Mapping[str, Mapping[str, Any]],
+    *,
+    manifest: Mapping[str, Any],
+    manifest_self: bool,
+    control_reports: Optional[Mapping[str, Any]],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    quality_prefixes = ("data/", "indexes/", "recovery/", "uscode_parquet/", "quarantine/")
+    quality_expected = sum(
+        1 for path in descriptors if path.startswith(quality_prefixes)
+    )
+    release_expected = len(descriptors) + (
+        1 if manifest_self and MANIFEST_FILENAME not in descriptors else 0
+    )
+    counts: dict[str, Any] = {
+        "quality_artifact_count_expected": quality_expected,
+        "quality_artifact_count_actual": None,
+        "release_artifact_count_expected": release_expected,
+        "build_artifact_count_actual": None,
+        "build_descriptor_count_actual": None,
+        "build_manifest_digest_actual": None,
+        "manifest_digest_expected": manifest.get("manifest_digest"),
+        "checked": control_reports is not None,
+    }
+    mismatches: list[dict[str, Any]] = []
+    if control_reports is None:
+        return counts, mismatches
+    if not isinstance(control_reports, Mapping):
+        raise UscodeHFReleaseError("control_reports must be a mapping")
+
+    quality = control_reports.get("quality")
+    if isinstance(quality, Mapping) and "artifact_count" in quality:
+        actual = quality.get("artifact_count")
+        counts["quality_artifact_count_actual"] = actual
+        if actual != quality_expected:
+            mismatches.append(
+                {
+                    "field": "quality.artifact_count",
+                    "expected": quality_expected,
+                    "actual": actual,
+                }
+            )
+
+    build = control_reports.get("build_summary")
+    validation = build.get("validation") if isinstance(build, Mapping) else None
+    if not isinstance(validation, Mapping) and isinstance(build, Mapping):
+        validation = build
+    if isinstance(validation, Mapping):
+        for field in ("artifact_count", "descriptor_count"):
+            if field in validation:
+                actual = validation.get(field)
+                counts[f"build_{field}_actual"] = actual
+                if actual != release_expected:
+                    mismatches.append(
+                        {
+                            "field": f"build_summary.validation.{field}",
+                            "expected": release_expected,
+                            "actual": actual,
+                        }
+                    )
+        if "manifest_digest" in validation:
+            actual_digest = validation.get("manifest_digest")
+            counts["build_manifest_digest_actual"] = actual_digest
+            if actual_digest != manifest.get("manifest_digest"):
+                mismatches.append(
+                    {
+                        "field": "build_summary.validation.manifest_digest",
+                        "expected": manifest.get("manifest_digest"),
+                        "actual": actual_digest,
+                    }
+                )
+    return counts, mismatches
+
+
+def _inventory_parquet_checks(
+    descriptors: Mapping[str, Mapping[str, Any]],
+    parquet_metadata: Optional[Mapping[str, Any]],
+    *,
+    require_parquet_metadata: bool,
+) -> dict[str, Any]:
+    physical_schema_ids = set(_FAMILY_SCHEMA_IDS.values())
+    parquet_paths = {
+        path
+        for path, descriptor in descriptors.items()
+        if descriptor.get("media_type") == PARQUET_MEDIA_TYPE
+        and (
+            descriptor.get("schema_id") in physical_schema_ids
+            or path.startswith(("data/", "indexes/"))
+        )
+    }
+    supplied: dict[str, Any] = {}
+    if parquet_metadata is not None:
+        if not isinstance(parquet_metadata, Mapping):
+            raise UscodeHFReleaseError("parquet_metadata must be a mapping")
+        supplied = dict(parquet_metadata)
+
+    checked: list[str] = []
+    row_mismatches: list[dict[str, Any]] = []
+    schema_checked = 0
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for path in sorted(parquet_paths & supplied.keys()):
+        checked.append(path)
+        descriptor = descriptors[path]
+        raw_meta = supplied[path]
+        if not isinstance(raw_meta, Mapping):
+            row_mismatches.append(
+                {
+                    "relative_path": path,
+                    "expected": descriptor["row_count"],
+                    "actual": None,
+                    "errors": ["parquet metadata must be a mapping"],
+                }
+            )
+            continue
+        actual_rows = _audit_nonnegative_int(raw_meta.get("row_count"))
+        if actual_rows != descriptor["row_count"]:
+            row_mismatches.append(
+                {
+                    "relative_path": path,
+                    "expected": descriptor["row_count"],
+                    "actual": raw_meta.get("row_count"),
+                }
+            )
+        columns = raw_meta.get("column_names", raw_meta.get("columns"))
+        if isinstance(columns, (list, tuple)) and all(
+            isinstance(column, str) for column in columns
+        ):
+            schema_checked += 1
+            key = (str(descriptor["family"]), str(descriptor["schema_id"]))
+            group = groups.setdefault(
+                key,
+                {
+                    "family": key[0],
+                    "schema_id": key[1],
+                    "paths": [],
+                    "column_sets": [],
+                },
+            )
+            group["paths"].append(path)
+            column_tuple = tuple(columns)
+            if list(column_tuple) not in group["column_sets"]:
+                group["column_sets"].append(list(column_tuple))
+
+    incoherent = [
+        group for group in groups.values() if len(group["column_sets"]) > 1
+    ]
+    incoherent.sort(key=lambda item: (item["family"], item["schema_id"]))
+    return {
+        "parquet_descriptor_count": len(parquet_paths),
+        "parquet_metadata_checked": checked,
+        "parquet_metadata_checked_count": len(checked),
+        "parquet_schema_checked_count": schema_checked,
+        "parquet_metadata_missing": (
+            sorted(parquet_paths - supplied.keys()) if require_parquet_metadata else []
+        ),
+        "parquet_metadata_unknown": sorted(supplied.keys() - parquet_paths),
+        "parquet_row_count_mismatches": row_mismatches,
+        "parquet_schema_incoherent_groups": incoherent,
+        "parquet_metadata_required": require_parquet_metadata,
+        "parquet_metadata_status": (
+            "checked" if parquet_metadata is not None else "not_checked"
+        ),
+    }
 
 
 def validate_uscode_hf_release(
@@ -2378,6 +3263,228 @@ def validate_uscode_hf_release(
         "schema_version": release.schema_version,
         "valid": True,
         **({"metadata_profile": wire_profile} if wire_profile is not None else {}),
+    }
+
+
+def audit_uscode_hf_repository_inventory(
+    manifest: Mapping[str, Any],
+    repository_files: Any,
+    *,
+    exclusions: Any = None,
+    control_reports: Optional[Mapping[str, Any]] = None,
+    parquet_metadata: Optional[Mapping[str, Any]] = None,
+    require_parquet_metadata: bool = False,
+) -> dict[str, Any]:
+    """Audit a published repository inventory against its sealed manifest.
+
+    This is the bidirectional counterpart to :func:`validate_uscode_hf_release`:
+    the builder-side validator proves an in-memory candidate, while this audit
+    proves that a concrete repository file inventory and the manifest describe
+    the same release. Every repository file must resolve to exactly one class:
+    descriptor-bound, manifest self-entry, or an exact signed exclusion.
+    Repository metadata may omit sizes or SHA-256 values when the transport
+    cannot supply them; supplied values are compared and mismatches fail.
+    """
+
+    if not isinstance(manifest, Mapping):
+        raise UscodeHFReleaseError("manifest must be a mapping")
+    if type(require_parquet_metadata) is not bool:
+        raise UscodeHFReleaseError("require_parquet_metadata must be boolean")
+
+    descriptors, duplicate_descriptors, invalid_descriptors = (
+        _inventory_descriptor_records(manifest)
+    )
+    repository, duplicate_repository, invalid_repository = (
+        _inventory_repository_records(repository_files)
+    )
+    exclusion_records, duplicate_exclusions, invalid_exclusions = (
+        _inventory_exclusion_records(exclusions)
+    )
+
+    manifest_present = MANIFEST_FILENAME in repository
+    manifest_self = manifest_present and MANIFEST_FILENAME not in descriptors
+    embedded_digest = manifest.get("manifest_digest")
+    digest_body = dict(manifest)
+    digest_body.pop("manifest_digest", None)
+    try:
+        digest_verified = (
+            isinstance(embedded_digest, str)
+            and normalize_sha256(embedded_digest) == digest_mapping(digest_body)
+        )
+    except Exception:
+        digest_verified = False
+    schema_error: Optional[str] = None
+    try:
+        ReleaseManifest.from_mapping(manifest)
+        schema_valid = True
+    except Exception as error:  # schema errors are audit evidence, not a crash
+        schema_valid = False
+        schema_error = f"{type(error).__name__}: {error}"
+
+    descriptor_paths = set(descriptors)
+    repository_paths = set(repository)
+    missing_descriptor_files = sorted(descriptor_paths - repository_paths)
+    exclusion_conflicts = sorted(set(exclusion_records) & descriptor_paths)
+    if manifest_self and MANIFEST_FILENAME in exclusion_records:
+        exclusion_conflicts.append(MANIFEST_FILENAME)
+        exclusion_conflicts = sorted(set(exclusion_conflicts))
+    exclusion_missing = sorted(set(exclusion_records) - repository_paths)
+    valid_exclusions = {
+        path: record
+        for path, record in exclusion_records.items()
+        if path in repository_paths and path not in exclusion_conflicts
+    }
+    classified = descriptor_paths | set(valid_exclusions)
+    if manifest_self:
+        classified.add(MANIFEST_FILENAME)
+    unclassified_files = sorted(repository_paths - classified)
+
+    size_mismatches: list[dict[str, Any]] = []
+    sha256_mismatches: list[dict[str, Any]] = []
+    for source, expected_records in (
+        ("manifest", descriptors),
+        ("exclusion", valid_exclusions),
+    ):
+        for path in sorted(set(expected_records) & repository_paths):
+            expected = expected_records[path]
+            actual = repository[path]
+            if (
+                expected.get("size_bytes") is not None
+                and actual.get("size_bytes") is not None
+                and expected["size_bytes"] != actual["size_bytes"]
+            ):
+                size_mismatches.append(
+                    {
+                        "relative_path": path,
+                        "expected": expected["size_bytes"],
+                        "actual": actual["size_bytes"],
+                        "source": source,
+                    }
+                )
+            if (
+                expected.get("sha256") is not None
+                and actual.get("sha256") is not None
+                and expected["sha256"] != actual["sha256"]
+            ):
+                sha256_mismatches.append(
+                    {
+                        "relative_path": path,
+                        "expected": expected["sha256"],
+                        "actual": actual["sha256"],
+                        "source": source,
+                    }
+                )
+
+    control_counts, control_mismatches = _inventory_control_counts(
+        descriptors,
+        manifest=manifest,
+        manifest_self=manifest_self,
+        control_reports=control_reports,
+    )
+    parquet_report = _inventory_parquet_checks(
+        descriptors,
+        parquet_metadata,
+        require_parquet_metadata=require_parquet_metadata,
+    )
+
+    unclassified_by_prefix: dict[str, int] = defaultdict(int)
+    for path in unclassified_files:
+        parts = path.split("/", 2)
+        prefix = "/".join(parts[:2]) if len(parts) > 2 else path
+        unclassified_by_prefix[prefix] += 1
+
+    descriptor_bound = sorted(descriptor_paths & repository_paths)
+    failures: list[str] = []
+    if not manifest_present:
+        failures.append("manifest_missing")
+    if not digest_verified:
+        failures.append("manifest_digest_mismatch")
+    if not schema_valid:
+        failures.append("manifest_schema_invalid")
+    for code, values in (
+        ("duplicate_descriptor_paths", duplicate_descriptors),
+        ("duplicate_repository_paths", duplicate_repository),
+        ("duplicate_exclusion_paths", duplicate_exclusions),
+        ("invalid_descriptors", invalid_descriptors),
+        ("invalid_repository_files", invalid_repository),
+        ("invalid_exclusions", invalid_exclusions),
+        ("missing_descriptor_files", missing_descriptor_files),
+        ("unclassified_files", unclassified_files),
+        ("exclusion_conflicts", exclusion_conflicts),
+        ("exclusion_missing_files", exclusion_missing),
+        ("size_mismatches", size_mismatches),
+        ("sha256_mismatches", sha256_mismatches),
+        ("control_count_mismatches", control_mismatches),
+        ("parquet_metadata_missing", parquet_report["parquet_metadata_missing"]),
+        ("parquet_metadata_unknown", parquet_report["parquet_metadata_unknown"]),
+        (
+            "parquet_row_count_mismatches",
+            parquet_report["parquet_row_count_mismatches"],
+        ),
+        (
+            "parquet_schema_incoherent_groups",
+            parquet_report["parquet_schema_incoherent_groups"],
+        ),
+    ):
+        if values:
+            failures.append(code)
+
+    return {
+        "schema": REPOSITORY_INVENTORY_AUDIT_SCHEMA,
+        "schema_version": SCHEMA_VERSION,
+        "task_id": TASK_ID,
+        "goal_id": GOAL_ID,
+        "ok": not failures,
+        "failures": failures,
+        "manifest": {
+            "present": manifest_present,
+            "self_classified": manifest_self,
+            "digest": embedded_digest,
+            "digest_verified": digest_verified,
+            "schema_valid": schema_valid,
+            "schema_error": schema_error,
+            "dataset_repo_id": manifest.get("dataset_repo_id"),
+            "release_profile": manifest.get("release_profile"),
+            "release_point": manifest.get("release_point"),
+            "source_revision": manifest.get("source_revision"),
+            "release_root_cid": manifest.get("release_root_cid"),
+        },
+        "counts": {
+            "repository_files": len(repository),
+            "manifest_descriptors": len(descriptors),
+            "descriptor_bound": len(descriptor_bound),
+            "excluded": len(valid_exclusions),
+            "manifest_self": 1 if manifest_self else 0,
+            "unclassified": len(unclassified_files),
+            "missing_descriptor_files": len(missing_descriptor_files),
+        },
+        "descriptor_bound_files": descriptor_bound,
+        "excluded_files": [valid_exclusions[path] for path in sorted(valid_exclusions)],
+        "unclassified_files": unclassified_files,
+        "unclassified_by_prefix": dict(sorted(unclassified_by_prefix.items())),
+        "missing_descriptor_files": missing_descriptor_files,
+        "duplicate_descriptor_paths": duplicate_descriptors,
+        "duplicate_repository_paths": duplicate_repository,
+        "duplicate_exclusion_paths": duplicate_exclusions,
+        "invalid_descriptors": invalid_descriptors,
+        "invalid_repository_files": invalid_repository,
+        "invalid_exclusions": invalid_exclusions,
+        "exclusion_conflicts": exclusion_conflicts,
+        "exclusion_missing_files": exclusion_missing,
+        "size_mismatches": size_mismatches,
+        "sha256_mismatches": sha256_mismatches,
+        "control_counts": control_counts,
+        "control_count_mismatches": control_mismatches,
+        **parquet_report,
+        "acceptance": {
+            "every_repository_file_classified": not unclassified_files,
+            "every_descriptor_resolves": not missing_descriptor_files,
+            "manifest_digest_verified": digest_verified,
+            "manifest_schema_valid": schema_valid,
+            "control_counts_checked": control_reports is not None,
+            "control_counts_reconciled": not control_mismatches,
+            "parquet_metadata_checked": parquet_metadata is not None,
+        },
     }
 
 
@@ -2909,7 +4016,13 @@ __all__ = [
     "README_FILENAME",
     "RECOVERY_CONFIG_NAME",
     "RELEASE_METADATA_FILENAME",
+    "REPOSITORY_EXCLUSIONS_REPORT_PATH",
+    "REPOSITORY_EXCLUSIONS_SCHEMA",
     "REPRODUCIBILITY_REPORT_PATH",
+    "REPOSITORY_INVENTORY_AUDIT_SCHEMA",
+    "RESEAL_CANDIDATE_CONTROL_PATHS",
+    "RESEAL_PARENT_CONTROL_PATHS",
+    "RESEAL_SCHEMA",
     "SCHEMA_VERSION",
     "WIRE_METADATA_PROFILE",
     "WIRE_REISSUE_CONTROL_PATHS",
@@ -2924,6 +4037,7 @@ __all__ = [
     "ViewerConfig",
     "advertised_viewer_configs",
     "assert_configs_schema_coherent",
+    "audit_uscode_hf_repository_inventory",
     "build_uscode_hf_release",
     "fixture_family_rows",
     "fixture_fenced_files",
@@ -2932,6 +4046,7 @@ __all__ = [
     "load_fixture_manifest",
     "releases_are_byte_identical",
     "render_dataset_card",
+    "prepare_uscode_hf_reseal_candidate",
     "prepare_uscode_wire_metadata_reissue",
     "read_retained_uscode_artifact",
     "stage_uscode_hf_release",

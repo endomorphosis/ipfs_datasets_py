@@ -29,6 +29,7 @@ from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (
     UscodeHFReleaseSafetyError,
     advertised_viewer_configs,
     assert_configs_schema_coherent,
+    audit_uscode_hf_repository_inventory,
     build_uscode_hf_release,
     fixture_family_rows,
     fixture_fenced_files,
@@ -1240,3 +1241,360 @@ def test_fenced_files_stage_additively(tmp_path: Path) -> None:
     target = tmp_path / "quarantine/unenveloped_graph_nodes/part-000000.parquet"
     assert target.is_file()
     assert staged.manifest_digest == release.manifest_digest
+
+
+# ---------------------------------------------------------------------------
+# Published-repository inventory audit (bidirectional manifest closure)
+# ---------------------------------------------------------------------------
+
+
+def _repository_files_from_release(release):
+    return [
+        {
+            "relative_path": artifact.relative_path,
+            "size_bytes": artifact.size_bytes,
+            "sha256": artifact.sha256,
+        }
+        for artifact in release.artifacts
+    ]
+
+
+def _control_reports_from_release(release):
+    quality = json.loads(
+        release.artifact("reports/quality.json").content.decode("utf-8")
+    )
+    return {
+        "quality": quality,
+        "build_summary": {
+            "validation": {
+                "artifact_count": len(release.artifacts),
+                "descriptor_count": len(release.artifacts),
+                "manifest_digest": release.manifest_digest,
+            }
+        },
+    }
+
+
+def test_repository_inventory_audit_passes_fixture_release() -> None:
+    release = _build_fixture_release()
+    report = audit_uscode_hf_repository_inventory(
+        release.manifest_dict(),
+        _repository_files_from_release(release),
+        control_reports=_control_reports_from_release(release),
+    )
+
+    assert report["ok"] is True
+    assert report["counts"]["repository_files"] == len(release.artifacts)
+    assert report["counts"]["manifest_descriptors"] == len(release.artifacts) - 1
+    assert report["counts"]["descriptor_bound"] == len(release.artifacts) - 1
+    assert report["counts"]["manifest_self"] == 1
+    assert report["manifest"]["digest_verified"] is True
+    assert report["manifest"]["schema_valid"] is True
+    assert report["unclassified_files"] == []
+    assert report["missing_descriptor_files"] == []
+
+
+def test_repository_inventory_audit_rejects_orphan_shard() -> None:
+    release = _build_fixture_release()
+    files = _repository_files_from_release(release)
+    files.append(
+        {
+            "relative_path": "data/graph/edges/part-000044.parquet",
+            "size_bytes": 123,
+            "sha256": "0" * 64,
+        }
+    )
+
+    report = audit_uscode_hf_repository_inventory(release.manifest_dict(), files)
+
+    assert report["ok"] is False
+    assert report["unclassified_files"] == [
+        "data/graph/edges/part-000044.parquet"
+    ]
+
+
+def test_repository_inventory_audit_accepts_exact_signed_exclusion() -> None:
+    release = _build_fixture_release()
+    files = _repository_files_from_release(release)
+    extra = {
+        "relative_path": "skill/uscode-graphrag/SKILL.md",
+        "size_bytes": 42,
+        "sha256": "1" * 64,
+    }
+    files.append(extra)
+
+    report = audit_uscode_hf_repository_inventory(
+        release.manifest_dict(),
+        files,
+        exclusions=[
+            {**extra, "reason": "reviewed non-control-plane tooling overlay"}
+        ],
+    )
+
+    assert report["ok"] is True
+    assert report["counts"]["excluded"] == 1
+    assert report["excluded_files"][0]["relative_path"] == extra["relative_path"]
+
+
+def test_repository_inventory_audit_rejects_missing_and_stale_descriptors() -> None:
+    release = _build_fixture_release()
+    files = [
+        item
+        for item in _repository_files_from_release(release)
+        if item["relative_path"] != DATASET_INFOS_FILENAME
+    ]
+    for item in files:
+        if item["relative_path"] == README_FILENAME:
+            item["size_bytes"] += 613
+            item["sha256"] = "f" * 64
+
+    report = audit_uscode_hf_repository_inventory(release.manifest_dict(), files)
+
+    assert report["ok"] is False
+    assert report["missing_descriptor_files"] == [DATASET_INFOS_FILENAME]
+    assert [item["relative_path"] for item in report["size_mismatches"]] == [
+        README_FILENAME
+    ]
+    assert [item["relative_path"] for item in report["sha256_mismatches"]] == [
+        README_FILENAME
+    ]
+
+
+def test_repository_inventory_audit_rejects_duplicates_and_bad_manifest_digest() -> None:
+    release = _build_fixture_release()
+    manifest = release.manifest_dict()
+    manifest["artifacts"].append(dict(manifest["artifacts"][0]))
+    manifest["manifest_digest"] = "0" * 64
+    files = _repository_files_from_release(release)
+    files.append(dict(files[0]))
+
+    report = audit_uscode_hf_repository_inventory(manifest, files)
+
+    assert report["ok"] is False
+    assert report["manifest"]["digest_verified"] is False
+    assert report["duplicate_descriptor_paths"]
+    assert report["duplicate_repository_paths"]
+
+
+def test_repository_inventory_audit_reconciles_control_count_definitions() -> None:
+    release = _build_fixture_release()
+    reports = _control_reports_from_release(release)
+    reports["quality"]["artifact_count"] += 1
+
+    report = audit_uscode_hf_repository_inventory(
+        release.manifest_dict(),
+        _repository_files_from_release(release),
+        control_reports=reports,
+    )
+
+    assert report["ok"] is False
+    assert report["control_count_mismatches"]
+    assert report["control_counts"]["quality_artifact_count_expected"] == (
+        reports["quality"]["artifact_count"] - 1
+    )
+
+
+def test_repository_inventory_audit_checks_parquet_rows_and_schema_groups() -> None:
+    release = _build_fixture_release()
+    routing = [
+        artifact
+        for artifact in release.artifacts
+        if artifact.family == "routing_index" and artifact.row_count
+    ]
+    assert len(routing) >= 2
+    parquet_metadata = {
+        routing[0].relative_path: {
+            "row_count": routing[0].row_count + 1,
+            "column_names": ["entry_cid", "legal_id"],
+        },
+        routing[1].relative_path: {
+            "row_count": routing[1].row_count,
+            "column_names": ["entry_cid", "different"],
+        },
+    }
+
+    report = audit_uscode_hf_repository_inventory(
+        release.manifest_dict(),
+        _repository_files_from_release(release),
+        parquet_metadata=parquet_metadata,
+        require_parquet_metadata=True,
+    )
+
+    assert report["ok"] is False
+    assert [
+        item["relative_path"] for item in report["parquet_row_count_mismatches"]
+    ] == [routing[0].relative_path]
+    assert report["parquet_schema_incoherent_groups"]
+    assert report["parquet_metadata_missing"]
+
+
+# ---------------------------------------------------------------------------
+# Producer-owned repair re-seal candidate for a damaged published parent
+# ---------------------------------------------------------------------------
+
+
+def _reseal_parent_inputs(release):
+    import hashlib
+
+    inventory = {
+        artifact.relative_path: {
+            "relative_path": artifact.relative_path,
+            "size_bytes": artifact.size_bytes,
+            "sha256": artifact.sha256,
+        }
+        for artifact in release.artifacts
+    }
+    # Live damage being repaired: dataset_infos is descriptor-listed but absent.
+    inventory.pop(DATASET_INFOS_FILENAME)
+
+    manifest = release.manifest_dict()
+    manifest["default_config"] = "publicus-ir-graphrag/v2"
+    manifest["configs"][0]["config_name"] = "publicus-ir-graphrag-v2"
+    manifest["manifest_digest"] = "0" * 64
+    manifest_raw = canonical_json_bytes(manifest) + b"\n"
+    readme_raw = release.artifact(README_FILENAME).content + (
+        b"\nObserved publisher prose after the parent seal.\n"
+    )
+    dataset_configs = json.loads(
+        release.artifact(DATASET_CONFIGS_FILENAME).content
+    )
+    dataset_configs["default_config"] = "publicus-ir-graphrag-v2"
+    dataset_configs["configs"][0]["config_name"] = "publicus-ir-graphrag-v2"
+    release_metadata = json.loads(release.artifact(RELEASE_METADATA_FILENAME).content)
+    release_metadata["default_config"] = "publicus-ir-graphrag-v2"
+    controls = {
+        MANIFEST_FILENAME: manifest_raw,
+        README_FILENAME: readme_raw,
+        DATASET_CONFIGS_FILENAME: canonical_json_bytes(dataset_configs) + b"\n",
+        RELEASE_METADATA_FILENAME: canonical_json_bytes(release_metadata) + b"\n",
+        "reports/admission.json": release.artifact("reports/admission.json").content,
+        "reports/quality.json": release.artifact("reports/quality.json").content,
+        "reports/reproducibility.json": release.artifact(
+            "reports/reproducibility.json"
+        ).content,
+    }
+    pins = {
+        "expected_manifest_sha256": hashlib.sha256(manifest_raw).hexdigest(),
+        "expected_readme_sha256": hashlib.sha256(readme_raw).hexdigest(),
+    }
+    fenced_path = "quarantine/unenveloped_graph_nodes/part-000030.parquet"
+    fenced_raw = b"fenced legacy bytes\n"
+    inventory[fenced_path] = {
+        "relative_path": fenced_path,
+        "size_bytes": len(fenced_raw),
+        "sha256": hashlib.sha256(fenced_raw).hexdigest(),
+    }
+    supplemental = {
+        "relative_path": "skill/uscode-graphrag/SKILL.md",
+        "size_bytes": 42,
+        "sha256": "1" * 64,
+    }
+    inventory[supplemental["relative_path"]] = supplemental
+    gitattributes = {
+        "relative_path": ".gitattributes",
+        "size_bytes": 2561,
+        "sha256": "2" * 64,
+    }
+    inventory[gitattributes["relative_path"]] = gitattributes
+    return controls, list(inventory.values()), pins, {fenced_path: fenced_raw}, [
+        {**supplemental, "reason": "reviewed tooling overlay outside the control plane"},
+        {**gitattributes, "reason": "Hub-managed LFS attributes"},
+    ]
+
+
+def test_reseal_candidate_repairs_controls_and_passes_overlay_audit() -> None:
+    import hashlib
+
+    from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (
+        prepare_uscode_hf_reseal_candidate,
+    )
+
+    parent = _build_fixture_release()
+    controls, inventory, pins, fenced_files, exclusions = _reseal_parent_inputs(parent)
+    candidate = prepare_uscode_hf_reseal_candidate(
+        controls,
+        inventory,
+        fenced_files=fenced_files,
+        exclusions=exclusions,
+        additional_reports={
+            "reports/coverage_ledger.json": b'{"schema":"uscode-coverage-ledger/v1","ok":true}\n'
+        },
+        **pins,
+    )
+
+    assert "reports/repository_exclusions.json" in candidate
+    assert candidate["reports/coverage_ledger.json"].endswith(b"}\n")
+    manifest = json.loads(candidate[MANIFEST_FILENAME])
+    descriptors = {row["relative_path"]: row for row in manifest["artifacts"]}
+    assert descriptors["quarantine/unenveloped_graph_nodes/part-000030.parquet"][
+        "schema_id"
+    ] == "uscode-fenced-quarantine/v1"
+    assert DATASET_INFOS_FILENAME in candidate
+    assert descriptors[README_FILENAME]["size_bytes"] == len(candidate[README_FILENAME])
+    assert manifest["reseal"]["parent_manifest_digest_verified"] is False
+    quality = json.loads(candidate["reports/quality.json"])
+    assert quality["fenced_artifact_count"] == 1
+
+    overlay = {row["relative_path"]: dict(row) for row in inventory}
+    for path, raw in candidate.items():
+        overlay[path] = {
+            "relative_path": path,
+            "size_bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
+    candidate_exclusions = json.loads(candidate["reports/repository_exclusions.json"])[
+        "exclusions"
+    ]
+    gitattributes_row = next(
+        row for row in candidate_exclusions if row["relative_path"] == ".gitattributes"
+    )
+    assert gitattributes_row["size_bytes"] is None
+    assert gitattributes_row["sha256"] is None
+    report = audit_uscode_hf_repository_inventory(
+        manifest,
+        list(overlay.values()),
+        exclusions=candidate_exclusions,
+        control_reports={"quality": quality},
+    )
+    assert report["ok"] is True, report["failures"]
+    assert report["manifest"]["digest_verified"] is True
+
+
+def test_reseal_candidate_refuses_retained_descriptor_mismatch() -> None:
+    from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (
+        prepare_uscode_hf_reseal_candidate,
+    )
+
+    parent = _build_fixture_release()
+    controls, inventory, pins, fenced_files, exclusions = _reseal_parent_inputs(parent)
+    data_record = next(
+        row for row in inventory if row["relative_path"].startswith("data/corpus/")
+    )
+    data_record["sha256"] = "f" * 64
+
+    with pytest.raises(UscodeHFReleaseIntegrityError, match="retained descriptor"):
+        prepare_uscode_hf_reseal_candidate(
+            controls,
+            inventory,
+            fenced_files=fenced_files,
+            exclusions=exclusions,
+            **pins,
+        )
+
+
+def test_reseal_candidate_refuses_unclassified_supplemental_file() -> None:
+    from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (
+        prepare_uscode_hf_reseal_candidate,
+    )
+
+    parent = _build_fixture_release()
+    controls, inventory, pins, fenced_files, _exclusions = _reseal_parent_inputs(parent)
+
+    with pytest.raises(UscodeHFReleaseIntegrityError, match="unclassified"):
+        prepare_uscode_hf_reseal_candidate(
+            controls,
+            inventory,
+            fenced_files=fenced_files,
+            exclusions=None,
+            **pins,
+        )

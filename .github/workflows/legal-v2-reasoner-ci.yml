@@ -9,6 +9,12 @@ on:
       - main
       - develop
     paths:
+      - "scripts/ops/legal_data/build_uscode_reseal_candidate.py"
+      - "tests/unit/scripts/test_build_uscode_reseal_candidate.py"
+      - "scripts/ops/legal_data/build_uscode_coverage_ledger.py"
+      - "tests/unit/scripts/test_build_uscode_coverage_ledger.py"
+      - "scripts/ops/legal_data/build_uscode_source_ledger.py"
+      - "tests/unit/scripts/test_build_uscode_source_ledger.py"
       - "ipfs_datasets_py/logic/**"
       - "ipfs_datasets_py/utils/cid_utils.py"
       - "tests/unit/utils/test_cid_utils.py"
@@ -25,6 +31,12 @@ on:
       - "tests/unit_tests/logic/deontic/test_deontic_decoder.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
+      - "ipfs_datasets_py/processors/legal_data/uscode_coverage_ledger.py"
+      - "scripts/ops/legal_data/audit_uscode_hf_head.py"
+      - "tests/unit/processors/legal_data/test_uscode_hf_release.py"
+      - "tests/unit/processors/legal_data/test_uscode_coverage_ledger.py"
+      - "tests/unit/scripts/test_audit_uscode_hf_head.py"
+      - "tests/security/test_uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
       - "ipfs_datasets_py/logic/legal_ir/**"
       - "ipfs_datasets_py/logic/formalization/autoencoder/**"
@@ -89,6 +101,12 @@ on:
       - main
       - develop
     paths:
+      - "scripts/ops/legal_data/build_uscode_reseal_candidate.py"
+      - "tests/unit/scripts/test_build_uscode_reseal_candidate.py"
+      - "scripts/ops/legal_data/build_uscode_coverage_ledger.py"
+      - "tests/unit/scripts/test_build_uscode_coverage_ledger.py"
+      - "scripts/ops/legal_data/build_uscode_source_ledger.py"
+      - "tests/unit/scripts/test_build_uscode_source_ledger.py"
       - "ipfs_datasets_py/logic/**"
       - "ipfs_datasets_py/utils/cid_utils.py"
       - "tests/unit/utils/test_cid_utils.py"
@@ -105,6 +123,12 @@ on:
       - "tests/unit_tests/logic/deontic/test_deontic_decoder.py"
       - "ipfs_datasets_py/processors/legal_data/reasoner/**"
       - "ipfs_datasets_py/processors/legal_data/uscode_hf_release.py"
+      - "ipfs_datasets_py/processors/legal_data/uscode_coverage_ledger.py"
+      - "scripts/ops/legal_data/audit_uscode_hf_head.py"
+      - "tests/unit/processors/legal_data/test_uscode_hf_release.py"
+      - "tests/unit/processors/legal_data/test_uscode_coverage_ledger.py"
+      - "tests/unit/scripts/test_audit_uscode_hf_head.py"
+      - "tests/security/test_uscode_hf_release.py"
       - "ipfs_datasets_py/logic/autoformal/**"
       - "ipfs_datasets_py/logic/legal_ir/**"
       - "ipfs_datasets_py/logic/formalization/autoencoder/**"
