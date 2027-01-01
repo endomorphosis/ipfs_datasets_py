@@ -1192,6 +1192,148 @@ def build_event_calculus_to_atp_edge() -> PolicyModalEdge:
     )
 
 
+def build_event_calculus_to_higher_order_edge() -> PolicyModalEdge:
+    """Discrete event calculus → higher-order inductive embedding (Lean-bound).
+
+    Statutory scope: state-change over time — effective dates toggling
+    duties, vesting, repeal and amendment events — lowered to
+    happens/initiates/terminates/holdsAt atoms in the vocabulary of the
+    native ``EventCalculus`` engine. The target interpretation is the
+    ``History``/``Evolution`` fragment of ``IPFSLogic.DCEC``: the
+    successor-state law and consistency are explicit structure fields,
+    and inertia (``DCEC.inertia``) is proven, not synthesized as an
+    axiom. Simultaneous start and termination of one fluent is
+    rejected. Axiom budget: zero beyond Lean core (see
+    Tests/Axioms.lean).
+    """
+
+    edge_id = "event_calculus_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "event_calculus",
+            profile_id="event_calculus_discrete",
+            fragment_id="ec_core_predicates",
+            notation_id="event_calculus_surface",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_ec_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node("n_happens", "t_happens", disposition=NodeDisposition.MAPPED),
+            _node("n_holds_at", "t_holds_at", disposition=NodeDisposition.MAPPED),
+            _node(
+                "n_initiates", "t_initiates", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_terminates",
+                "t_terminates",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_clipped",
+                "t_clipped_def",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_inertia",
+                "t_inertia_theorem",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_simultaneous_conflict",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="simultaneous start+termination rejected by Evolution.consistent",
+            ),
+            _node(
+                "n_continuous_change",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="continuous time and trajectories not admitted",
+            ),
+            _node(
+                "n_probabilistic_event",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="probabilistic events not admitted",
+            ),
+        ),
+        symbol_map=(
+            _symbol("happens", "happens", disposition=NodeDisposition.MAPPED),
+            _symbol("holds_at", "holds_at", disposition=NodeDisposition.MAPPED),
+            _symbol("initiates", "initiates", disposition=NodeDisposition.MAPPED),
+            _symbol("terminates", "terminates", disposition=NodeDisposition.MAPPED),
+            _symbol("clipped", "clipped", disposition=NodeDisposition.MAPPED),
+        ),
+        required_source_node_ids=(
+            "n_happens",
+            "n_holds_at",
+            "n_initiates",
+            "n_terminates",
+            "n_clipped",
+            "n_inertia",
+            "n_simultaneous_conflict",
+            "n_continuous_change",
+            "n_probabilistic_event",
+        ),
+        required_source_symbol_ids=(
+            "happens",
+            "holds_at",
+            "initiates",
+            "terminates",
+            "clipped",
+        ),
+        feature_preconditions=(
+            "feat_events",
+            "feat_fluents",
+            "feat_time_points",
+            "feat_initiates_terminates",
+        ),
+        unsupported_constructs=(
+            "feat_continuous_time",
+            "feat_probabilistic_events",
+            "feat_simultaneous_conflict",
+            "feat_trajectory",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            closure_assumptions=("closure:history_supplied_complete",),
+            domain_changes=("domain:event_fluent_nat_time",),
+            other=("assumption:faithful_ec_embedding_claim",),
+        ),
+        description=(
+            "Embeds discrete event-calculus core predicates as HOL "
+            "History/Evolution structure (IPFSLogic.DCEC); the "
+            "successor-state law is an explicit hypothesis, inertia is "
+            "proven, simultaneous conflicts are rejected, and the axiom "
+            "budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=("frame:not_applicable_event_calculus",),
+        norm_semantics=("norm:not_applicable_event_calculus",),
+        event_closure=(
+            "event_closure:common_sense_inertia_proven",
+            "event_closure:clipped_between_initiates_terminates",
+            "event_closure:history_supplied_complete",
+            "event_closure:nat_time_points",
+            "event_closure:simultaneous_conflict_rejected",
+        ),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 def build_modal_s5_to_fol_relational_edge() -> PolicyModalEdge:
     """Alethic modal S5 → relational FOL (world quantifiers)."""
 
@@ -1863,6 +2005,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_frame_logic_to_fol_edge,
     build_event_calculus_to_fol_edge,
     build_event_calculus_to_atp_edge,
+    build_event_calculus_to_higher_order_edge,
     build_modal_s5_to_fol_relational_edge,
     build_deontic_to_fol_reified_edge,
     build_deontic_sdl_to_higher_order_edge,
@@ -2129,6 +2272,7 @@ __all__ = [
     "build_epistemic_to_fol_relational_edge",
     "build_event_calculus_to_atp_edge",
     "build_event_calculus_to_fol_edge",
+    "build_event_calculus_to_higher_order_edge",
     "build_frame_logic_to_fol_edge",
     "build_intention_to_fol_reified_edge",
     "build_modal_s5_to_fol_relational_edge",

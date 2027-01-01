@@ -921,6 +921,19 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "event_calculus",
+                    SupportLevel.TRANSLATED,
+                    fragments=("event_calculus", "quantifiers"),
+                    properties=("invariant", "theorem"),
+                    operations=("prove", "translate"),
+                    translation_ids=("event_calculus_to_higher_order",),
+                    notes=(
+                        "Discrete EC via the HOL History/Evolution embedding "
+                        "(IPFSLogic.DCEC); inertia proven, conflicts "
+                        "rejected, zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
@@ -929,6 +942,7 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
             translation_ids=(
                 "authorization_to_higher_order",
                 "deontic_to_higher_order",
+                "event_calculus_to_higher_order",
                 "temporal_to_higher_order",
             ),
             aliases=_matrix_aliases("lean"),

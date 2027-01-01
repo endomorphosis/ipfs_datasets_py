@@ -1472,6 +1472,21 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "event_calculus_to_higher_order",
+            "event_calculus",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("invariant", "theorem"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Discrete event-calculus core predicates to HOL "
+                "History/Evolution structure (theorem-preserving; contract "
+                "event_calculus_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 
