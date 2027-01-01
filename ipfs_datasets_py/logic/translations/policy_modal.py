@@ -1130,6 +1130,178 @@ def build_frame_logic_to_fol_edge() -> PolicyModalEdge:
     )
 
 
+def build_frame_logic_positive_to_higher_order_edge() -> PolicyModalEdge:
+    """Positive F-logic frames → higher-order inductive embedding (Lean-bound).
+
+    Statutory scope: legal persons and entities with classes (natural
+    person, corporation, agency), roles, and attributes (jurisdiction,
+    capacity), lowered to member/subclass/scalar/field/signature
+    atoms in the vocabulary of the F-logic parser. The target
+    interpretation is ``IPFSLogic.FrameLogic``: atoms denote directly
+    into a Model, the class hierarchy is an explicit ``Hierarchy``
+    hypothesis, and inheritance derives through the ``Derivable``
+    inductive with proven ``sound`` — no transitivity axioms, unlike
+    the FOL sibling. Scalar functionality is proven
+    (``scalar_unique``) and field/scalar separation is witnessed.
+    Defaults, closed-world negation, HiLog, and synonymy fail closed.
+    Axiom budget: zero beyond Lean core (see Tests/Axioms.lean).
+    """
+
+    edge_id = "frame_logic_positive_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "frame_logic",
+            profile_id="frame_logic_core",
+            fragment_id="flogic_frames",
+            notation_id="flogic_surface",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_frame_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node(
+                "n_member", "t_member_atom", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_subclass",
+                "t_subclass_atom",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_scalar", "t_scalar_atom", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_field", "t_field_atom", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_signature",
+                "t_signature_def",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_molecule", "t_conj", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_inheritance",
+                "t_derivable_inductive",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_default_value",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="no default values",
+            ),
+            _node(
+                "n_closed_world_negation",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="no closed-world negation",
+            ),
+            _node(
+                "n_hilog",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="no HiLog variables",
+            ),
+            _node(
+                "n_synonymy",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="no word synonymy",
+            ),
+            _node(
+                "n_infinite_descent",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="inheritance proofs are finite (inductive)",
+            ),
+        ),
+        symbol_map=(
+            _symbol("isa", "isa", disposition=NodeDisposition.MAPPED),
+            _symbol("slot", "slot", disposition=NodeDisposition.MAPPED),
+            _symbol("self", "self", disposition=NodeDisposition.MAPPED),
+            _symbol(
+                "signature", "signature", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol("scalar", "scalar", disposition=NodeDisposition.MAPPED),
+        ),
+        required_source_node_ids=(
+            "n_member",
+            "n_subclass",
+            "n_scalar",
+            "n_field",
+            "n_signature",
+            "n_molecule",
+            "n_inheritance",
+            "n_default_value",
+            "n_closed_world_negation",
+            "n_hilog",
+            "n_synonymy",
+            "n_infinite_descent",
+        ),
+        required_source_symbol_ids=(
+            "isa",
+            "slot",
+            "self",
+            "signature",
+            "scalar",
+        ),
+        feature_preconditions=(
+            "feat_frame_molecules",
+            "feat_isa_hierarchy",
+            "feat_slot_attachments",
+            "feat_signatures",
+            "feat_scalar_functionality",
+            "feat_finite_inheritance",
+        ),
+        unsupported_constructs=(
+            "feat_hilog_variables",
+            "feat_default_values",
+            "feat_closed_world_negation",
+            "feat_word_synonymy",
+            "feat_infinite_descent",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:objects_classes_one_universe",),
+            other=(
+                "assumption:no_hilog",
+                "assumption:hierarchy_explicit_hypotheses",
+                "assumption:faithful_frame_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds positive F-logic member/subclass/scalar/field/"
+            "signature atoms with inductive inheritance "
+            "(IPFSLogic.FrameLogic); hierarchy is an explicit "
+            "hypothesis, soundness and scalar functionality are "
+            "proven, and the axiom budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=(
+            "frame:hierarchy_explicit",
+            "frame:scalar_functional_proven",
+            "frame:field_scalar_separate",
+            "frame:molecule_conjunction",
+            "frame:no_hilog",
+        ),
+        norm_semantics=("norm:not_applicable_frame_logic",),
+        event_closure=("event_closure:not_applicable_frame_logic",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 def build_event_calculus_to_fol_edge() -> PolicyModalEdge:
     """Event calculus → FOL with explicit event/fluent closure."""
 
@@ -2253,6 +2425,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_authorization_to_secpal_edge,
     build_authorization_secpal_to_higher_order_edge,
     build_datalog_positive_to_higher_order_edge,
+    build_frame_logic_positive_to_higher_order_edge,
     build_frame_logic_to_fol_edge,
     build_event_calculus_to_fol_edge,
     build_event_calculus_to_atp_edge,
@@ -2526,6 +2699,7 @@ __all__ = [
     "build_event_calculus_to_atp_edge",
     "build_event_calculus_to_fol_edge",
     "build_event_calculus_to_higher_order_edge",
+    "build_frame_logic_positive_to_higher_order_edge",
     "build_frame_logic_to_fol_edge",
     "build_intention_to_fol_reified_edge",
     "build_modal_kripke_to_higher_order_edge",

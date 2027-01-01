@@ -1518,6 +1518,21 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "frame_logic_to_higher_order",
+            "frame_logic",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("theorem", "validity"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Positive F-logic frame atoms with inductive inheritance "
+                "to HOL (theorem-preserving; contract "
+                "frame_logic_positive_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 

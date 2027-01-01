@@ -960,6 +960,19 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "frame_logic",
+                    SupportLevel.TRANSLATED,
+                    fragments=("propositional",),
+                    properties=("theorem", "validity"),
+                    operations=("prove", "translate"),
+                    translation_ids=("frame_logic_to_higher_order",),
+                    notes=(
+                        "Positive F-logic via the Derivable inductive "
+                        "(IPFSLogic.FrameLogic); hierarchy explicit, "
+                        "soundness proven, zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
@@ -970,6 +983,7 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                 "datalog_to_higher_order",
                 "deontic_to_higher_order",
                 "event_calculus_to_higher_order",
+                "frame_logic_to_higher_order",
                 "modal_to_higher_order",
                 "temporal_to_higher_order",
             ),
