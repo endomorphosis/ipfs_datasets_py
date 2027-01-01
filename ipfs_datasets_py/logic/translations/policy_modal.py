@@ -1421,6 +1421,130 @@ def build_modal_s5_to_fol_relational_edge() -> PolicyModalEdge:
     )
 
 
+def build_modal_kripke_to_higher_order_edge() -> PolicyModalEdge:
+    """Alethic modal box/diamond → higher-order Kripke embedding (Lean-bound).
+
+    Statutory scope: alethic necessity and possibility ("necessarily",
+    circumstantial "must"/"can") once read as alethic rather than
+    deontic; that reading disambiguation is future producer work, so
+    this contract is the admission gate it must target. The target
+    interpretation is the Kripke embedding of ``IPFSLogic.Core``/``IPFSLogic.ModalRules``:
+    K plus serial (D), reflexive (T), and transitive (4) frame
+    conditions, each an explicit per-use hypothesis — never an axiom.
+    S5 equivalence (symmetry, axiom 5) is not covered and fails
+    closed. Axiom budget: zero beyond Lean core (see
+    Tests/Axioms.lean).
+    """
+
+    edge_id = "modal_kripke_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "modal",
+            profile_id="modal_kripke_framed",
+            fragment_id="modal_box_diamond",
+            notation_id="canonical_modal",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_kripke_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node("n_box", "t_box", disposition=NodeDisposition.MAPPED),
+            _node("n_diamond", "t_diamond", disposition=NodeDisposition.MAPPED),
+            _node("n_and", "t_and", disposition=NodeDisposition.PRESERVED),
+            _node("n_or", "t_or", disposition=NodeDisposition.PRESERVED),
+            _node("n_not", "t_not", disposition=NodeDisposition.PRESERVED),
+            _node("n_atom", "t_holds_world", disposition=NodeDisposition.MAPPED),
+            _node(
+                "n_s5_equivalence",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="S5 equivalence needs symmetry/axiom-5 (not proven)",
+            ),
+            _node(
+                "n_quantified_modal",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="first-order modal Barcan formulas not admitted",
+            ),
+            _node(
+                "n_multi_agent",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="agent-indexed modalities belong to dcec, not modal",
+            ),
+        ),
+        symbol_map=(
+            _symbol("box", "box", disposition=NodeDisposition.MAPPED),
+            _symbol("diamond", "diamond", disposition=NodeDisposition.MAPPED),
+            _symbol("r", "accessible", disposition=NodeDisposition.SYNTHESIZED),
+        ),
+        required_source_node_ids=(
+            "n_box",
+            "n_diamond",
+            "n_and",
+            "n_or",
+            "n_not",
+            "n_atom",
+            "n_s5_equivalence",
+            "n_quantified_modal",
+            "n_multi_agent",
+        ),
+        required_source_symbol_ids=("box", "diamond", "r"),
+        feature_preconditions=(
+            "feat_box",
+            "feat_diamond",
+            "feat_boolean",
+            "feat_kripke_frame",
+            "feat_serial_frame",
+            "feat_reflexive_frame",
+            "feat_transitive_frame",
+        ),
+        unsupported_constructs=(
+            "feat_s5_equivalence",
+            "feat_euclidean_frame",
+            "feat_symmetric_frame",
+            "feat_first_order_modal_barcan",
+            "feat_multi_agent_modal",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:accessibility_parameter",),
+            other=(
+                "assumption:frame_conditions_explicit_hypotheses",
+                "assumption:faithful_modal_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds alethic box/diamond as HOL operators over Kripke "
+            "frames (IPFSLogic.ModalRules); K plus serial, reflexive, "
+            "and transitive conditions as explicit hypotheses, S5 "
+            "excluded, and the axiom budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.MODAL_HOL,
+        frame_conditions=(
+            "frame:kripke_modal",
+            "frame:accessibility_serial",
+            "frame:accessibility_reflexive",
+            "frame:accessibility_transitive",
+        ),
+        norm_semantics=("norm:not_applicable_alethic_modal",),
+        event_closure=("event_closure:not_applicable_modal",),
+        agent_indices=AgentIndexPolicy.FORBIDDEN,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 def build_deontic_to_fol_reified_edge() -> PolicyModalEdge:
     """Monadic deontic O/P/F → reified FOL norms."""
 
@@ -2007,6 +2131,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_event_calculus_to_atp_edge,
     build_event_calculus_to_higher_order_edge,
     build_modal_s5_to_fol_relational_edge,
+    build_modal_kripke_to_higher_order_edge,
     build_deontic_to_fol_reified_edge,
     build_deontic_sdl_to_higher_order_edge,
     build_epistemic_to_fol_relational_edge,
@@ -2275,6 +2400,7 @@ __all__ = [
     "build_event_calculus_to_higher_order_edge",
     "build_frame_logic_to_fol_edge",
     "build_intention_to_fol_reified_edge",
+    "build_modal_kripke_to_higher_order_edge",
     "build_modal_s5_to_fol_relational_edge",
     "build_policy_modal_translation_edges",
     "build_tdfol_to_fol_relational_edge",

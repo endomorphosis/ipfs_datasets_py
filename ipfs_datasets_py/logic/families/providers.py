@@ -934,6 +934,19 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "modal",
+                    SupportLevel.TRANSLATED,
+                    fragments=("kripke", "modal", "propositional"),
+                    properties=("theorem", "validity"),
+                    operations=("prove", "translate"),
+                    translation_ids=("modal_to_higher_order",),
+                    notes=(
+                        "Alethic Kripke embedding K+D+T+4 "
+                        "(IPFSLogic.ModalRules); frame conditions explicit, "
+                        "S5 excluded, zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
@@ -943,6 +956,7 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                 "authorization_to_higher_order",
                 "deontic_to_higher_order",
                 "event_calculus_to_higher_order",
+                "modal_to_higher_order",
                 "temporal_to_higher_order",
             ),
             aliases=_matrix_aliases("lean"),

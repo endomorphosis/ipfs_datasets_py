@@ -1487,6 +1487,22 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "modal_to_higher_order",
+            "modal",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("theorem", "validity"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Alethic box/diamond to HOL Kripke embedding with K plus "
+                "serial/reflexive/transitive frame hypotheses "
+                "(theorem-preserving; contract "
+                "modal_kripke_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 
