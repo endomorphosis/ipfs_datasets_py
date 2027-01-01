@@ -1,4 +1,4 @@
-"""Write a local legal-record/v1 tree. This module does not upload.
+"""Write a local law-only legal-record/v1 tree. This module does not upload.
 
 Hub cutover stays off. ``--upload`` raises ``ExportUploadBlocked`` and does
 not construct a Hugging Face client. The module does not read ``HF_TOKEN``,
@@ -31,6 +31,7 @@ from ipfs_datasets_py.processors.legal_scrapers.world_law.project_html_municipal
 )
 from ipfs_datasets_py.processors.legal_scrapers.world_law.atomic_corpus import (
     expand_legal_record,
+    refresh_citation_metadata,
     render_atomic,
 )
 from ipfs_datasets_py.processors.legal_scrapers.world_law.textutil import strip_markup
@@ -71,7 +72,7 @@ class ExportUploadBlocked(RuntimeError):
 
 
 def is_world_v11_shard(name: str) -> bool:
-    """Return whether this basename is a 34-column world-law row file.
+    """Return whether this basename is a world-law row file.
 
     Published world corpora store statutes in ``*_html.parquet``.
     ``places.parquet`` and ``articles*.parquet`` are not law rows.
@@ -162,6 +163,7 @@ def export_norm(
         _refuse_text_shards(source)
     counts: Counter[str] = Counter()
     card_kept: Counter[str] = Counter()
+    citation_coverage: Counter[str] = Counter()
     encoded = _iter_encoded(
         source,
         family,
@@ -170,6 +172,7 @@ def export_norm(
         gap_status,
         counts,
         card_kept,
+        citation_coverage,
     )
     dest = Path(dest_dir)
     files: list[Path] = []
@@ -195,7 +198,14 @@ def export_norm(
                 files = []
             kept = counts["kept"]
             summary = _summary(
-                family, source_dataset, source_revision, repo, counts, dry_run, card_kept
+                family,
+                source_dataset,
+                source_revision,
+                repo,
+                counts,
+                dry_run,
+                card_kept,
+                citation_coverage,
             )
             manifest = _manifest(summary)
             (staging / "manifest.json").write_text(
@@ -212,7 +222,14 @@ def export_norm(
         summary["files"] = relative + ["manifest.json", "README.md"]
         return summary
     summary = _summary(
-        family, source_dataset, source_revision, repo, counts, dry_run, card_kept
+        family,
+        source_dataset,
+        source_revision,
+        repo,
+        counts,
+        dry_run,
+        card_kept,
+        citation_coverage,
     )
     return summary
 
@@ -255,6 +272,7 @@ def _summary(
     counts: Counter[str],
     dry_run: bool,
     card_kept: Counter[str],
+    citation_coverage: Counter[str],
 ) -> dict[str, object]:
     kept = counts["kept"]
     summary: dict[str, object] = {
@@ -263,8 +281,20 @@ def _summary(
         "source_revision": source_revision,
         "destination_repo": repo,
         "rows_kept": kept,
-        "rows_dropped": sum(value for key, value in counts.items() if key != "kept"),
+        "rows_dropped": sum(
+            value
+            for key, value in counts.items()
+            if key != "kept" and not key.startswith("document_role_reason_")
+        ),
         "filter_counts": {key: value for key, value in sorted(counts.items()) if key != "kept"},
+        "citation_coverage": {
+            name: {
+                key.removeprefix(name + "_"): value
+                for key, value in sorted(citation_coverage.items())
+                if key.startswith(name + "_")
+            }
+            for name in ("citation_status", "locator_status")
+        },
         "coverage": "snapshot" if kept else "not_published",
         "dry_run": dry_run,
         "files": [],
@@ -285,7 +315,9 @@ def _manifest(summary: Mapping[str, object]) -> dict[str, object]:
         "rows_kept": summary["rows_kept"],
         "rows_dropped": summary["rows_dropped"],
         "filter_counts": summary["filter_counts"],
+        "citation_coverage": summary["citation_coverage"],
         "coverage": summary["coverage"],
+        "document_role_policy": "law_only",
         "license_note": "research-only",
         "commit_shas": [],
         "previous_revision": None,
@@ -301,6 +333,7 @@ def _iter_encoded(
     gap_status: str | None,
     counts: Counter[str],
     card_kept: Counter[str],
+    citation_coverage: Counter[str],
 ) -> Iterator[dict[str, object]]:
     saw_row = False
     for row in _parquet_rows(source, family=family):
@@ -313,11 +346,29 @@ def _iter_encoded(
             counts["not_atomic"] += 1
             continue
         for atom in atoms:
+            atom_provenance = atom.get("provenance")
+            if not isinstance(atom_provenance, dict):
+                atom_provenance = {}
+            role = str(atom_provenance.get("document_role") or "uncertain")
+            if role != "law":
+                counts[f"document_role_{role}"] += 1
+                reason = atom_provenance.get("document_role_reason")
+                if isinstance(reason, str) and reason:
+                    counts[f"document_role_reason_{reason}"] += 1
+                continue
             if family == "american":
                 # The body splitter records adopted-code headings. The chunk
                 # title and the heading stack are the municipal position.
                 _keep_american_structure(record, atom)
+                refresh_citation_metadata(atom)
                 _attach_jsonld(atom)
+                atom_provenance = atom.get("provenance")
+                if not isinstance(atom_provenance, dict):
+                    atom_provenance = {}
+            for name in ("citation_status", "locator_status"):
+                status = atom_provenance.get(name)
+                value = status if isinstance(status, str) and status else "unknown"
+                citation_coverage[f"{name}_{value}"] += 1
             counts["kept"] += 1
             encoded = _encode(atom)
             code = str(encoded.get("jurisdiction") or "").upper()
@@ -693,7 +744,7 @@ def _normalizer_version(family: str) -> str:
         return "html-municipal-scraper/v1+legal-record/v1"
     if family == "american":
         return AMERICAN_NORMALIZER_VERSION
-    return "world-law/v1.1.0+legal-record/v1"
+    return "world-law/v1.2.0+legal-record/v1"
 
 
 def _readme(manifest: Mapping[str, object]) -> str:
@@ -703,6 +754,7 @@ def _readme(manifest: Mapping[str, object]) -> str:
         "---\n\n"
         f"# {manifest['destination_repo']}\n\n"
         "Research-only projection into `legal-record/v1`. "
+        "Only rows classified as law are included; excluded document roles and reasons are listed in the manifest. "
         "This tree is not an official source of law. "
         "A query for a jurisdiction that is not published returns an empty typed result.\n\n"
         f"Source dataset: `{manifest['source_dataset']}`\n\n"

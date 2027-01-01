@@ -1,9 +1,9 @@
-"""Label one row as a law, a metadata card, or an informative website page.
+"""Classify a row as law, non-law, metadata, informative, or uncertain.
 
-The label does not drop the row and does not rewrite the text. Two or more
-title, chapter, part, article, or section headings stay a law. A short
-operative sentence such as "Les lois" stays a law. Title-only cards and
-site pages are labels a later query can read.
+The label does not drop the row and does not rewrite the text. Explicit
+instrument types and numbered legal headings support a law label. Recognized
+government reports and other non-law publications are marked separately;
+rows without enough evidence stay uncertain for a later review.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import re
 from typing import Mapping
 from urllib.parse import urlsplit
 
-ROLES = frozenset({"law", "metadata", "informative"})
+ROLES = frozenset({"law", "metadata", "informative", "not_law", "uncertain"})
 
 _STRUCTURAL = frozenset({"title", "chapter", "part", "article", "section"})
 _CATALOG_TYPES = frozenset({
@@ -31,6 +31,63 @@ _SITE_TYPES = frozenset({
     "contact",
     "blog",
     "newsletter",
+})
+_LEGAL_TYPES = frozenset({
+    "act",
+    "bylaw",
+    "by_law",
+    "case",
+    "code",
+    "code_section",
+    "constitution",
+    "decision",
+    "decree",
+    "directive",
+    "gazette_act",
+    "law",
+    "legislation",
+    "ordinance",
+    "regulation",
+    "rule",
+    "statute",
+})
+_NON_LAW_TYPES = frozenset({
+    "annual_report",
+    "agenda",
+    "blog",
+    "brochure",
+    "budget_report",
+    "catalog",
+    "catalogue",
+    "consultation",
+    "consultation_paper",
+    "discussion_paper",
+    "faq",
+    "form",
+    "guidance",
+    "guideline",
+    "guidelines",
+    "government_document",
+    "handbook",
+    "index",
+    "manual",
+    "memorandum",
+    "meeting_minutes",
+    "minutes",
+    "newsletter",
+    "news",
+    "notice",
+    "policy",
+    "policy_paper",
+    "press_release",
+    "publication",
+    "report",
+    "speech",
+    "statistics",
+    "strategic_plan",
+    "white_paper",
+    "working_paper",
+    "website",
 })
 _SITE_ENDPOINTS = frozenset({
     "search",
@@ -67,6 +124,19 @@ _CHROME_LINES = frozenset({
 _STATUTORY = re.compile(
     r"(?i)\b(?:shall|hereby|s'applique|gilt|enacted|pursuant)\b|يجب|بموجب"
 )
+_NON_LAW_TITLE = re.compile(
+    r"(?i)^(?:(?:19|20)[0-9]{2}\s+)?(?:annual\s+report|annual\s+accounts|financial\s+report|audit\s+report|"
+    r"government\s+report|staff\s+report|technical\s+report|press\s+release|"
+    r"news\s+release|newsletter|consultation\s+(?:paper|document|response)|"
+    r"discussion\s+paper|working\s+paper|white\s+paper|green\s+paper|policy\s+paper|"
+    r"policy\s+(?:statement|document)|government\s+publication|public\s+consultation|"
+    r"strategic\s+plan|meeting\s+minutes|minutes\s+of\s+|application\s+form|"
+    r"registration\s+form|brochure|handbook|user\s+manual|guidelines?\b|faq\b|"
+    r"rapport\s+annuel|jahresbericht|informe\s+anual|relat[oó]rio\s+anual)\b"
+)
+_LEGAL_TITLE_SUFFIX = re.compile(
+    r"(?i)\b(?:act|law|regulation|ordinance|decree|statute|code|directive|decision|constitution)$"
+)
 _WS = re.compile(r"\s+")
 _SCAN_LIMIT = 200_000
 
@@ -74,31 +144,50 @@ _SCAN_LIMIT = 200_000
 def classify_document_role(row: Mapping[str, object]) -> tuple[str, str]:
     """Return ``(role, reason)`` for one source row or legal record.
 
-    ``role`` is ``law``, ``metadata``, or ``informative``. The text is only
-    read. Callers keep the original characters.
+    ``role`` is ``law``, ``not_law``, ``metadata``, ``informative``, or
+    ``uncertain``. The text is only read. Callers keep the original characters.
     """
 
     text = _text(row)
-    if not text:
-        return "metadata", "null_text"
     title = _first(row, "title", "title_native", "instrument_title", "html_title")
+    doc_type = _doc_type(row)
+    normalized_type = doc_type.replace("-", "_").replace(" ", "_")
+    if not text:
+        if normalized_type in _NON_LAW_TYPES:
+            return "not_law", "non_law_document_type"
+        if normalized_type in _CATALOG_TYPES:
+            return "metadata", "catalog_type"
+        if normalized_type in _SITE_TYPES:
+            return "informative", "site_type"
+        if _NON_LAW_TITLE.match(title) and not _LEGAL_TITLE_SUFFIX.search(title):
+            return "not_law", "non_law_document_title"
+        if normalized_type in _LEGAL_TYPES:
+            return "law", "legal_document_type_no_text"
+        return "uncertain", "null_text"
     if _title_shell(text, title):
         return "metadata", "title_shell"
+    if doc_type in _CATALOG_TYPES and not _statutory(text):
+        return "metadata", "catalog_type"
+    if normalized_type in _NON_LAW_TYPES:
+        return "not_law", "non_law_document_type"
+    if doc_type in _SITE_TYPES and not _statutory(text):
+        return "informative", "site_type"
+    if _NON_LAW_TITLE.match(title) and not _LEGAL_TITLE_SUFFIX.search(title):
+        return "not_law", "non_law_document_title"
     language = _first(row, "language")
     headings = _structural_headings(text, language)
     if headings >= 2:
         return "law", "legal_headings"
-    doc_type = _doc_type(row)
-    if doc_type in _CATALOG_TYPES and not _statutory(text):
-        return "metadata", "catalog_type"
-    if doc_type in _SITE_TYPES and not _statutory(text):
-        return "informative", "site_type"
     url = _first(row, "source_url", "original_url", "url")
     if _chrome_lines(text) >= 3 and not _long_line(text):
         return "informative", "site_chrome"
     if _site_endpoint(url) and not _statutory(text) and not _long_line(text):
         return "informative", "site_page"
-    return "law", "operative_text"
+    if normalized_type in _LEGAL_TYPES:
+        return "law", "legal_document_type"
+    if _statutory(text):
+        return "law", "operative_text"
+    return "uncertain", "no_legal_structure_or_type"
 
 
 def _text(row: Mapping[str, object]) -> str:
@@ -205,14 +294,24 @@ def _statutory(text: str) -> bool:
 
 def _doc_type(row: Mapping[str, object]) -> str:
     found: list[str] = []
-    for key in ("doc_type", "instrument_type"):
+    for key in ("doc_type", "instrument_type", "document_type"):
         value = row.get(key)
         if isinstance(value, str) and value.strip():
             found.append(value.strip().casefold())
     for value in found:
+        normalized = value.replace("-", "_").replace(" ", "_")
+        if normalized in _NON_LAW_TYPES:
+            return normalized
+    for value in found:
         if value in _CATALOG_TYPES or value in _SITE_TYPES:
             return value
-    return found[0] if found else ""
+    for value in found:
+        normalized = value.replace("-", "_").replace(" ", "_")
+        if normalized in _LEGAL_TYPES:
+            return normalized
+    if found:
+        return found[0].replace("-", "_").replace(" ", "_")
+    return ""
 
 
 def _chrome_lines(text: str) -> int:

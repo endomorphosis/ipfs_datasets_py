@@ -39,6 +39,7 @@ from ipfs_datasets_py.processors.legal_scrapers.country_laws_ir.structure import
 )
 from ipfs_datasets_py.processors.legal_scrapers.world_law.atomic_corpus import (
     expand_legal_record,
+    refresh_citation_metadata,
 )
 from ipfs_datasets_py.processors.legal_scrapers.world_law.document_role import (
     classify_document_role,
@@ -331,7 +332,7 @@ def _place_instrument_atom(atom: Mapping[str, object]) -> dict[str, object] | No
     copied["bluebook_citation"] = None
     provenance["citation_form"] = "analog"
     provenance["locator_recovery"] = "instrument"
-    return copied
+    return refresh_citation_metadata(copied)
 
 
 def _leading_preamble(record: Mapping[str, object]) -> dict[str, object] | None:
@@ -392,17 +393,17 @@ def assign_municipal_citation(record: Mapping[str, object]) -> dict[str, object]
             copied["citation"] = cite
             copied["bluebook_citation"] = cite
             provenance["citation_form"] = "bluebook"
-            return copied
+            return refresh_citation_metadata(copied)
     if state in BLUEBOOK_STATE and authority and section:
         cite = format_bluebook(authority, BLUEBOOK_STATE[state], section, "", kind)
         copied["citation"] = cite
         copied["bluebook_citation"] = None
         provenance["citation_form"] = "analog"
-        return copied
+        return refresh_citation_metadata(copied)
     copied["citation"] = _analog(copied, provenance)
     copied["bluebook_citation"] = None
     provenance["citation_form"] = "analog"
-    return copied
+    return refresh_citation_metadata(copied)
 
 
 def municipal_place_status(*, resolved: bool, admitted: int, refused: int) -> str:

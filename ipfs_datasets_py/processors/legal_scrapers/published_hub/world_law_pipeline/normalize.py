@@ -12,9 +12,16 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
+_REPO_ROOT = _HERE.parents[4]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import schema as S  # noqa: E402
 from world.common import html_to_text  # noqa: E402
+from ipfs_datasets_py.processors.legal_scrapers.world_law.document_role import (
+    ROLES,
+    classify_document_role,
+)  # noqa: E402
 
 _TRUE = {"true", "1", "yes", "y", "t"}
 _FALSE = {"false", "0", "no", "n", "f"}
@@ -162,6 +169,19 @@ def normalize_record(rec: Dict[str, Any], *, default_order: int, default_retriev
         "text": text,
         "retrieved_at": _ts(r.get("retrieved_at"), default_retrieved_at),
     }
+    role, role_reason = classify_document_role(
+        {
+            "title": title_native or (html_to_text(html_title) if html_title else "") or number,
+            "text": text,
+            "doc_type": row.get("doc_type"),
+            "source_url": row.get("source_url"),
+            "language": lang,
+        }
+    )
+    # v1.2 keeps document screening in extra_metadata so older readers retain
+    # the same Arrow schema while later legal-record exports can filter it.
+    r["document_role"] = role
+    r["document_role_reason"] = role_reason
     row.update(provenance(r))
     row["pdf_ref"] = None  # v1.2.0: filled by the pipeline from state/pdf_refs/ (run_loop.build_place)
     if pid and doc_id:
@@ -171,6 +191,39 @@ def normalize_record(rec: Dict[str, Any], *, default_order: int, default_retriev
             pass
     place = {k: _str(r.get(k)) for k in S.PLACE_FIELDS if _str(r.get(k))}
     return row, place
+
+
+def document_role_for_record(rec: Dict[str, Any]) -> Tuple[str, str]:
+    """Read stored screening or classify a normalized world row."""
+
+    raw_extra = rec.get("extra_metadata")
+    extra: Dict[str, Any] = {}
+    if isinstance(raw_extra, dict):
+        extra = raw_extra
+    elif isinstance(raw_extra, str) and raw_extra.strip():
+        try:
+            parsed = json.loads(raw_extra)
+        except json.JSONDecodeError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            extra = parsed
+    role = extra.get("document_role")
+    reason = extra.get("document_role_reason")
+    if isinstance(role, str) and role in ROLES and isinstance(reason, str) and reason:
+        return role, reason
+    title_native = _str(rec.get("title_native"))
+    html_title = _str(rec.get("html_title"))
+    number = _str(rec.get("number"))
+    title = title_native or (html_to_text(html_title) if html_title else "") or number
+    return classify_document_role(
+        {
+            "title": title,
+            "text": _str(rec.get("text")),
+            "doc_type": _str(rec.get("doc_type")),
+            "source_url": _str(rec.get("source_url")),
+            "language": _str(rec.get("language")),
+        }
+    )
 
 
 def rows_to_table(rows: Sequence[Dict[str, Any]]):

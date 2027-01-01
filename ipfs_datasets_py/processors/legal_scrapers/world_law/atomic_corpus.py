@@ -29,6 +29,8 @@ _JSONLD_TYPE = {
     "law": "Legislation",
     "metadata": "DigitalDocument",
     "informative": "WebPage",
+    "not_law": "DigitalDocument",
+    "uncertain": "DigitalDocument",
 }
 
 _REPRESENTATIONS = frozenset({"record", "jsonld", "text"})
@@ -38,6 +40,7 @@ _SUBSECTION_TOKEN = re.compile(r"(?m)^[ \t]*\(([0-9A-Za-z]{1,6})\)")
 # ``article`` and ``division`` are inherited from the parent record. Expand does
 # not invent them, and a bluebook citation overwrites ``statute`` only.
 _LOCATOR_KEYS = (
+    "book",
     "title",
     "chapter",
     "article",
@@ -141,10 +144,130 @@ def _stamp(record: dict[str, object], *, atomic: bool, locator: Mapping[str, str
     provenance = record["provenance"]
     assert isinstance(provenance, dict)
     provenance["atomic"] = atomic
+    effective: dict[str, str] = {}
     for key in _LOCATOR_KEYS:
+        old = provenance.get(key)
+        if isinstance(old, str) and old:
+            effective[key] = old
         value = locator.get(key)
         if isinstance(value, str) and value:
             provenance[key] = value
+            effective[key] = value
+    provenance.update(_citation_metadata(record, effective))
+
+
+def _citation_metadata(
+    record: Mapping[str, object], locator: Mapping[str, str]
+) -> dict[str, object]:
+    """Attach a stable citation path without claiming an unverified Bluebook form.
+
+    The hierarchy is useful even where the jurisdiction's Bluebook abbreviation
+    table is incomplete. ``bluebook_citation`` remains the verified source value;
+    ``citation_path`` is a structured, jurisdiction-neutral analog.
+    """
+
+    instrument_title = _string_or_none(record.get("title"))
+    instrument_citation = _string_or_none(record.get("citation"))
+    bluebook = _string_or_none(record.get("bluebook_citation"))
+    raw_provenance = record.get("provenance")
+    prior_form = raw_provenance.get("citation_form") if isinstance(raw_provenance, dict) else None
+    prior_status = raw_provenance.get("citation_status") if isinstance(raw_provenance, dict) else None
+    components: dict[str, str] = {}
+    if instrument_title:
+        components["instrument_title"] = instrument_title
+    if instrument_citation:
+        components["instrument_citation"] = instrument_citation
+    for key in _LOCATOR_KEYS:
+        value = locator.get(key)
+        if isinstance(value, str) and value:
+            components[key] = value
+
+    root = instrument_title or instrument_citation
+    if instrument_title and instrument_citation and instrument_citation != instrument_title:
+        root = f"{instrument_title} [{instrument_citation}]"
+    if not root:
+        statute = locator.get("statute") or ""
+        if statute and statute not in {
+            locator.get("article"),
+            locator.get("section"),
+        }:
+            root = f"Instrument {statute}"
+    path_parts = [root] if root else []
+    labels = (
+        ("book", "Book"),
+        ("title", "Title"),
+        ("part", "Part"),
+        ("chapter", "Chapter"),
+        ("division", "Division"),
+        ("article", "Article"),
+        ("section", "Section"),
+        ("subsection", "Subsection"),
+    )
+    article = locator.get("article") or ""
+    for key, label in labels:
+        value = locator.get(key) or ""
+        if not value or (key == "section" and value == article):
+            continue
+        if key == "subsection" and not value.casefold().startswith(("subsection ", "subsec.")):
+            shown = f"Subsection {value}"
+        elif value.casefold().startswith(label.casefold() + " "):
+            shown = value
+        else:
+            shown = f"{label} {value}"
+        path_parts.append(shown)
+
+    has_locator = any(
+        locator.get(key)
+        for key in (
+            "book",
+            "title",
+            "part",
+            "chapter",
+            "division",
+            "article",
+            "section",
+            "subsection",
+        )
+    )
+    if bluebook:
+        citation_status = "bluebook"
+        citation_form = "bluebook"
+    elif isinstance(prior_form, str) and prior_form in {"analog", "bluebook_analog"}:
+        citation_status = prior_status if prior_status == "official_only" else "unknown"
+        citation_form = str(prior_form)
+    elif prior_status == "official_only" and instrument_citation:
+        citation_status = "official_only"
+        citation_form = "bluebook_analog" if has_locator else "analog"
+    elif instrument_citation:
+        citation_status = "official_only"
+        citation_form = "bluebook_analog" if has_locator else "analog"
+    else:
+        citation_status = "unknown"
+        citation_form = "bluebook_analog" if has_locator else "unknown"
+    if has_locator:
+        locator_status = "located"
+    elif root:
+        locator_status = "instrument_only"
+    else:
+        locator_status = "missing"
+    return {
+        "citation_components": components,
+        "citation_path": " / ".join(path_parts) or None,
+        "citation_status": citation_status,
+        "citation_form": citation_form,
+        "locator_status": locator_status,
+    }
+
+
+def refresh_citation_metadata(record: dict[str, object]) -> dict[str, object]:
+    """Rebuild citation coverage after a caller adds trusted locators."""
+
+    provenance = record.get("provenance")
+    if not isinstance(provenance, dict):
+        provenance = {}
+        record["provenance"] = provenance
+    provenance.update(_citation_metadata(record, _locator_from_provenance(provenance)))
+    return record
 
 
 def _locator(unit: StructureUnit, citation: str) -> dict[str, str]:
@@ -288,6 +411,10 @@ def _render_text(record: Mapping[str, object]) -> dict[str, object]:
         "atomic": atomic if isinstance(atomic, bool) else False,
         "document_role": _role(provenance),
     }
+    for key in ("citation_path", "citation_status", "citation_form", "locator_status"):
+        value = provenance.get(key)
+        if isinstance(value, str) and value:
+            rendered[key] = value
     for key, value in _placement_values(provenance).items():
         rendered[key] = value
     context = provenance.get("source_context")
@@ -322,6 +449,10 @@ def _render_jsonld(record: Mapping[str, object]) -> dict[str, object]:
     properties.append({"@type": "PropertyValue", "propertyID": "document_role", "value": role})
     for key, value in _placement_values(provenance).items():
         properties.append({"@type": "PropertyValue", "propertyID": key, "value": value})
+    for key in ("citation_path", "citation_status", "citation_form", "locator_status"):
+        value = provenance.get(key)
+        if isinstance(value, str) and value:
+            properties.append({"@type": "PropertyValue", "propertyID": key, "value": value})
     context = provenance.get("source_context")
     if isinstance(context, str) and context.strip():
         properties.append(

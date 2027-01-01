@@ -17,6 +17,8 @@ Each row is:
   * quarantined if listed in state/doc_overrides.json (with the override's reason),
   * HELD (never published) if schema.hold_reason() says so -> held/<bot>/<CC>/<file>.<run>.held.jsonl,
     and removed from the place even if an older batch / existing file had it,
+  * HELD if normalized document-role screening does not identify a law,
+    and removed from the place even if an older batch / existing file had it,
   * quarantined if it fails validation (quarantine/<bot>/<CC>/<file>.<run>.rejects.jsonl),
   * otherwise normalized (incl. optional provenance columns) and spooled to disk.
 Places are written streaming from the spool into out/world_law/data/{CC}[/{b}]/{place_key}_html.parquet (S.html_path), or into
@@ -67,7 +69,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
 import schema as S  # noqa: E402
-from normalize import normalize_record, rows_to_table  # noqa: E402
+from normalize import document_role_for_record, normalize_record, rows_to_table  # noqa: E402
 import dedupe as DD  # noqa: E402
 import dedup_index as DX  # noqa: E402
 import xdedup as XD  # noqa: E402
@@ -1040,6 +1042,12 @@ def build_place(job: Dict[str, Any]) -> Dict[str, Any]:
                         override_log.append({"cc": cc, "place_key": key, "doc_id": did_e, "reason": ov_e,
                                              "where": "existing", "source_url": r.get("source_url")})
                         continue
+                    existing_role, existing_role_reason = document_role_for_record(r)
+                    if existing_role != "law":
+                        held_reason = f"document_role:{existing_role}:{existing_role_reason}"
+                        st["rows_existing_nonlaw_removed"] += 1
+                        res["held_by"][held_reason] += 1
+                        continue
                     if dup_of(r):
                         st["rows_existing_deduped"] += 1
                         continue
@@ -1110,6 +1118,24 @@ def build_place(job: Dict[str, Any]) -> Dict[str, Any]:
                             errs.append("bot_cid_differs_from_computed (omit cid; the pipeline computes it)")
                         if errs:
                             rejects.append({"line": line_no, "reasons": errs, "record": _slim(rec)})
+                            continue
+                        document_role, role_reason = document_role_for_record(row)
+                        if document_role != "law":
+                            held_reason = f"document_role:{document_role}:{role_reason}"
+                            held_rows.append(
+                                {
+                                    "source": f["rel"],
+                                    "line": line_no,
+                                    "doc_id": did,
+                                    "place_id": rec.get("place_id"),
+                                    "reason": held_reason,
+                                    "record": rec,
+                                }
+                            )
+                            res["held_by"][held_reason] += 1
+                            if did is not None:
+                                index.pop(did, None)
+                                flags.pop(did, None)
                             continue
                         if dup_of(rec):
                             fr["deduped"] = fr.get("deduped", 0) + 1

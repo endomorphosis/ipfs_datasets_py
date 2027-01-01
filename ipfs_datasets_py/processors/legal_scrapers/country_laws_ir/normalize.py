@@ -453,7 +453,7 @@ def _instrument_record_type(
             "doc_type": document_type,
         }
     )
-    if role in {"metadata", "informative"}:
+    if role != "law":
         return "notice"
     return "law"
 

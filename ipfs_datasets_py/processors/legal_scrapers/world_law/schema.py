@@ -1,4 +1,4 @@
-"""Column contracts. The 34 world columns live only in this module."""
+"""Column contracts for world source rows and legal-record projections."""
 
 from __future__ import annotations
 
@@ -74,6 +74,15 @@ PROVENANCE_FIELDS: tuple[str, ...] = (
     "in_force",
     "consolidated",
     "coverage",
+    # Stable row-level admission and citation coverage fields written by
+    # world_law.atomic_corpus into the JSON provenance object.
+    "document_role",
+    "document_role_reason",
+    "citation_components",
+    "citation_path",
+    "citation_status",
+    "citation_form",
+    "locator_status",
 )
 
 _INSTRUMENTS = frozenset({
