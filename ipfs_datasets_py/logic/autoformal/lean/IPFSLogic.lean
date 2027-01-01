@@ -67,6 +67,7 @@ import IPFSLogic.USCode.Designation
 import IPFSLogic.Motivation
 import IPFSLogic.TemporalRules
 import IPFSLogic.ModalRules
+import IPFSLogic.DeonticNorm
 import IPFSLogic.Fairness
 import IPFSLogic.USCode.FairWorkflow
 import IPFSLogic.FrameProgram
@@ -392,3 +393,10 @@ import IPFSLogic.Constitution.PieceCredit
 import IPFSLogic.Constitution.PieceLexicon
 import IPFSLogic.Constitution.TreasuryDraw
 import IPFSLogic.Constitution.SuspensionGuard
+import IPFSLogic.Global.Ids
+import IPFSLogic.Global.Registry
+import IPFSLogic.Global.Edges
+import IPFSLogic.Global.Graph
+import IPFSLogic.Global.Definitions
+import IPFSLogic.Global.CrossRef
+import IPFSLogic.Global.Synthesis

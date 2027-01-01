@@ -1333,6 +1333,11 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.ModalRules.search
 #print axioms IPFSLogic.ModalRules.determine
 #print axioms IPFSLogic.ModalRules.witness
+#print axioms IPFSLogic.DeonticNorm.deontic_K
+#print axioms IPFSLogic.DeonticNorm.deontic_D
+#print axioms IPFSLogic.DeonticNorm.forbidden_iff_not_permitted
+#print axioms IPFSLogic.DeonticNorm.deontic_necessitation
+#print axioms IPFSLogic.DeonticNorm.no_conflicting_obligations
 #print axioms IPFSLogic.Fairness.common_future
 #print axioms IPFSLogic.Fairness.strong_is_weak
 #print axioms IPFSLogic.Fairness.weak_fair

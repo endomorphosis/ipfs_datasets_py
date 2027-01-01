@@ -449,6 +449,7 @@ def _support(
     fragments: Sequence[str] = (),
     properties: Sequence[str] = (),
     operations: Sequence[str] = (),
+    translation_ids: Sequence[str] = (),
     notes: str = "",
 ) -> FamilySupportDescriptor:
     return FamilySupportDescriptor(
@@ -457,6 +458,7 @@ def _support(
         fragment_ids=tuple(fragments),
         property_ids=tuple(properties),
         operation_ids=tuple(operations),
+        translation_ids=tuple(translation_ids),
         notes=notes,
     )
 
@@ -470,6 +472,7 @@ def _entry(
     runtime_ids: Sequence[str] = (),
     evidence_ids: Sequence[str] = (),
     boundedness_ids: Sequence[str] = (),
+    translation_ids: Sequence[str] = (),
     deterministic: bool | None = True,
     in_executable_matrix: bool = True,
     advisory: bool = False,
@@ -488,6 +491,7 @@ def _entry(
         runtime_ids=tuple(runtime_ids),
         evidence_ids=tuple(evidence_ids),
         boundedness_ids=tuple(boundedness_ids),
+        translation_ids=tuple(translation_ids),
         deterministic=deterministic,
         in_executable_matrix=in_executable_matrix,
         advisory=advisory,
@@ -878,11 +882,25 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     operations=("generate_vc", "prove"),
                 ),
                 _support(
+                    "deontic",
+                    SupportLevel.TRANSLATED,
+                    fragments=("deontic", "modal", "propositional"),
+                    properties=("theorem", "validity"),
+                    operations=("prove", "translate"),
+                    translation_ids=("deontic_to_higher_order",),
+                    notes=(
+                        "Monadic SDL via the HOL Kripke embedding "
+                        "(IPFSLogic.DeonticNorm); serial frame explicit, "
+                        "zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
                 ),
             ),
+            translation_ids=("deontic_to_higher_order",),
             aliases=_matrix_aliases("lean"),
             runtime_ids=("native_process",),
             evidence_ids=("kernel_checked_proof", "checked_proof"),

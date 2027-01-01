@@ -1427,6 +1427,21 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             evidence_ids=("proof_certificate",),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "deontic_to_higher_order",
+            "deontic",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("theorem", "validity"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Monadic SDL O/P/F to HOL Kripke embedding over a serial "
+                "deontic frame (theorem-preserving; contract "
+                "deontic_sdl_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 
