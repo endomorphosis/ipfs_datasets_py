@@ -1548,6 +1548,22 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "propositional_to_higher_order",
+            "propositional",
+            "higher_order",
+            TranslationKind.EQUISATISFIABLE,
+            preserves_property_ids=("satisfiability", "theorem", "validity"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Classical propositional formulas to HOL boolean structure "
+                "with soundness, completeness, and countermodel transport "
+                "(equisatisfiable; contract "
+                "propositional_exact_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 

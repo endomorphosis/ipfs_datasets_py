@@ -2642,6 +2642,127 @@ def build_tdfol_composite_to_higher_order_edge() -> PolicyModalEdge:
     )
 
 
+def build_propositional_exact_to_higher_order_edge() -> PolicyModalEdge:
+    """Classical propositional formulas → HOL boolean embedding (Lean-bound).
+
+    Statutory scope: the boolean connective tissue of compound
+    statutory conditions — "if A and (B or C) then ..." — with atoms
+    as opaque condition variables. The target interpretation is
+    ``IPFSLogic.Propositional``: a deep boolean embedding with
+    reflection (``reflect``), exact validity correspondence
+    (``exact_embedding``, ``derives_iff_valid``), and countermodel
+    transport (``exact_counterexample``). Classicality comes from the
+    ``lem`` derivation rule, not an axiom. Quantifiers, predicates,
+    and modal operators fail closed. Axiom budget: zero beyond Lean
+    core (see Tests/Axioms.lean).
+    """
+
+    edge_id = "propositional_exact_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "propositional",
+            profile_id="propositional_classical",
+            fragment_id="propositional_core",
+            notation_id="propositional_surface",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_propositional_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.EQUISATISFIABLE,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=True,
+        node_map=(
+            _node(
+                "n_atom", "t_atom_var", disposition=NodeDisposition.MAPPED
+            ),
+            _node("n_and", "t_and", disposition=NodeDisposition.PRESERVED),
+            _node("n_or", "t_or", disposition=NodeDisposition.PRESERVED),
+            _node("n_not", "t_not", disposition=NodeDisposition.PRESERVED),
+            _node(
+                "n_implies", "t_arrow", disposition=NodeDisposition.PRESERVED
+            ),
+            _node("n_bot", "t_false", disposition=NodeDisposition.PRESERVED),
+            _node(
+                "n_assumption",
+                "t_context",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node("n_lem", "t_classical", disposition=NodeDisposition.MAPPED),
+            _node(
+                "n_quantifier",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="quantifiers not admitted (propositional only)",
+            ),
+            _node(
+                "n_predicate",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="predicates not admitted (atoms are opaque)",
+            ),
+            _node(
+                "n_modal_operator",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="modal operators not admitted",
+            ),
+        ),
+        symbol_map=(
+            _symbol("atom", "atom", disposition=NodeDisposition.MAPPED),
+        ),
+        required_source_node_ids=(
+            "n_atom",
+            "n_and",
+            "n_or",
+            "n_not",
+            "n_implies",
+            "n_bot",
+            "n_assumption",
+            "n_lem",
+            "n_quantifier",
+            "n_predicate",
+            "n_modal_operator",
+        ),
+        required_source_symbol_ids=("atom",),
+        feature_preconditions=(
+            "feat_propositional_atoms",
+            "feat_boolean_connectives",
+            "feat_classical_lem",
+            "feat_derivation_contexts",
+        ),
+        unsupported_constructs=(
+            "feat_quantifiers",
+            "feat_predicates",
+            "feat_modal_operators",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:atom_valuations",),
+            other=("assumption:faithful_propositional_embedding_claim",),
+        ),
+        description=(
+            "Embeds classical propositional formulas as HOL boolean "
+            "structure (IPFSLogic.Propositional); soundness, "
+            "completeness, and countermodel transport proven, and the "
+            "axiom budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=("frame:not_applicable_propositional",),
+        norm_semantics=("norm:not_applicable_propositional",),
+        event_closure=("event_closure:not_applicable_propositional",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Catalog
 # ---------------------------------------------------------------------------
@@ -2666,6 +2787,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_dcec_to_fol_reified_edge,
     build_tdfol_to_fol_relational_edge,
     build_tdfol_composite_to_higher_order_edge,
+    build_propositional_exact_to_higher_order_edge,
 )
 
 
@@ -2933,6 +3055,7 @@ __all__ = [
     "build_modal_kripke_to_higher_order_edge",
     "build_modal_s5_to_fol_relational_edge",
     "build_policy_modal_translation_edges",
+    "build_propositional_exact_to_higher_order_edge",
     "build_tdfol_composite_to_higher_order_edge",
     "build_tdfol_to_fol_relational_edge",
     "get_policy_modal_edge",

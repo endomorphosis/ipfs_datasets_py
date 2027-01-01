@@ -992,6 +992,20 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "propositional",
+                    SupportLevel.TRANSLATED,
+                    fragments=("propositional",),
+                    properties=("satisfiability", "theorem", "validity"),
+                    operations=("prove", "translate"),
+                    translation_ids=("propositional_to_higher_order",),
+                    notes=(
+                        "Classical propositional logic via the deep boolean "
+                        "embedding (IPFSLogic.Propositional); soundness, "
+                        "completeness, and countermodel transport proven, "
+                        "zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
@@ -1004,6 +1018,7 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                 "event_calculus_to_higher_order",
                 "frame_logic_to_higher_order",
                 "modal_to_higher_order",
+                "propositional_to_higher_order",
                 "tdfol_to_higher_order",
                 "temporal_to_higher_order",
             ),
