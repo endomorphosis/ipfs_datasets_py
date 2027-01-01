@@ -1503,6 +1503,21 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "datalog_to_higher_order",
+            "datalog",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("reachability", "satisfiability"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Positive ground Datalog facts/rules to the HOL Derives "
+                "inductive with least-model theorems (theorem-preserving; "
+                "contract datalog_positive_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 

@@ -921,6 +921,132 @@ def build_authorization_secpal_to_higher_order_edge() -> PolicyModalEdge:
     )
 
 
+def build_datalog_positive_to_higher_order_edge() -> PolicyModalEdge:
+    """Positive ground Datalog → higher-order inductive embedding (Lean-bound).
+
+    Statutory scope: Horn-shaped eligibility and definition rules ("a
+    person is X if ...") plus the rule backend behind authorization
+    policies, lowered to ground facts and definite rules. The target
+    interpretation is ``IPFSLogic.Datalog``: the ``Derives`` inductive
+    over an explicitly grounded program with the least-model theorems
+    (``closed``, ``least``, ``monotone``). Variables must be grounded
+    by explicit preprocessing; negation-in-rules, aggregates, and
+    ungrounded programs fail closed. Negative answers need closure
+    proofs (``negative_sound``) — a bare failed derivation denies
+    nothing. Axiom budget: zero beyond Lean core (see
+    Tests/Axioms.lean).
+    """
+
+    edge_id = "datalog_positive_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "datalog",
+            profile_id="datalog_positive_ground",
+            fragment_id="datalog_horn",
+            notation_id="datalog_rules",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_datalog_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node("n_fact", "t_fact", disposition=NodeDisposition.PRESERVED),
+            _node(
+                "n_rule",
+                "t_derives_apply",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_query",
+                "t_derives_goal",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_ground_atom",
+                "t_atom",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_ungrounded_rule",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="ground the program first (explicit grounding preprocessing)",
+            ),
+            _node(
+                "n_rule_negation",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="negation-in-rules not admitted (positive fragment)",
+            ),
+            _node(
+                "n_aggregate",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="aggregates not admitted",
+            ),
+        ),
+        symbol_map=(
+            _symbol(
+                "predicate", "predicate", disposition=NodeDisposition.PRESERVED
+            ),
+            _symbol(
+                "constant", "constant", disposition=NodeDisposition.PRESERVED
+            ),
+        ),
+        required_source_node_ids=(
+            "n_fact",
+            "n_rule",
+            "n_query",
+            "n_ground_atom",
+            "n_ungrounded_rule",
+            "n_rule_negation",
+            "n_aggregate",
+        ),
+        required_source_symbol_ids=("predicate", "constant"),
+        feature_preconditions=(
+            "feat_datalog_facts",
+            "feat_positive_horn_rules",
+            "feat_ground_atoms",
+            "feat_recursive_derivation",
+            "feat_derivation_query",
+        ),
+        unsupported_constructs=(
+            "feat_rule_negation",
+            "feat_unstratified_negation",
+            "feat_aggregates",
+            "feat_ungrounded_variables",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            closure_assumptions=("closure:program_ground_complete",),
+            other=("assumption:faithful_datalog_embedding_claim",),
+        ),
+        description=(
+            "Embeds positive ground Datalog facts/rules as the HOL "
+            "Derives inductive with least-model theorems "
+            "(IPFSLogic.Datalog); grounding is explicit preprocessing, "
+            "negation and aggregates stay out, and the axiom budget is "
+            "zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=("frame:not_applicable_datalog",),
+        norm_semantics=("norm:not_applicable_datalog",),
+        event_closure=("event_closure:not_applicable_datalog",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 def build_frame_logic_to_fol_edge() -> PolicyModalEdge:
     """F-logic frames → FOL with explicit frame conditions."""
 
@@ -2126,6 +2252,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_authorization_to_datalog_edge,
     build_authorization_to_secpal_edge,
     build_authorization_secpal_to_higher_order_edge,
+    build_datalog_positive_to_higher_order_edge,
     build_frame_logic_to_fol_edge,
     build_event_calculus_to_fol_edge,
     build_event_calculus_to_atp_edge,
@@ -2391,6 +2518,7 @@ __all__ = [
     "build_authorization_secpal_to_higher_order_edge",
     "build_authorization_to_datalog_edge",
     "build_authorization_to_secpal_edge",
+    "build_datalog_positive_to_higher_order_edge",
     "build_dcec_to_fol_reified_edge",
     "build_deontic_sdl_to_higher_order_edge",
     "build_deontic_to_fol_reified_edge",

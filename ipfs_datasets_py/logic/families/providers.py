@@ -947,6 +947,19 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "datalog",
+                    SupportLevel.TRANSLATED,
+                    fragments=("datalog", "horn_clauses"),
+                    properties=("reachability", "satisfiability"),
+                    operations=("fixedpoint", "translate"),
+                    translation_ids=("datalog_to_higher_order",),
+                    notes=(
+                        "Positive ground Datalog via the Derives inductive "
+                        "(IPFSLogic.Datalog); least-model theorems, explicit "
+                        "grounding, zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
@@ -954,6 +967,7 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
             ),
             translation_ids=(
                 "authorization_to_higher_order",
+                "datalog_to_higher_order",
                 "deontic_to_higher_order",
                 "event_calculus_to_higher_order",
                 "modal_to_higher_order",
