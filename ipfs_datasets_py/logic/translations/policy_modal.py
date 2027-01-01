@@ -2415,6 +2415,233 @@ def build_tdfol_to_fol_relational_edge() -> PolicyModalEdge:
     )
 
 
+def build_tdfol_composite_to_higher_order_edge() -> PolicyModalEdge:
+    """Combined TDFOL (temporal + deontic + FOL) → HOL model embedding (Lean-bound).
+
+    Statutory scope: full combined statutory sentences — "at all
+    times, every X shall Y unless Z" — with standing duties,
+    quantifier scope, scoped exceptions, and Nat-offset deadlines.
+    The target interpretation is ``IPFSLogic.TDFOL``: many-sorted
+    models over Nat time and ideal histories, with interaction laws
+    (``standing_duty``, ``obligation_forall``, ``within_iff``) and
+    scope countermodels (``permission_quantifier_scope``,
+    ``exception_scope``, ``duty_without_compliance``) all proven.
+    Ambiguous exception/permission scope fails closed: scope must be
+    explicit. Dyadic norms, continuous time, and calendar deadlines
+    fail closed. Axiom budget: zero beyond Lean core (see
+    Tests/Axioms.lean).
+    """
+
+    edge_id = "tdfol_composite_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "tdfol",
+            profile_id="tdfol_default",
+            fragment_id="tdfol_temporal_deontic_fol",
+            notation_id="tdfol_surface",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_tdfol_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node(
+                "n_forall", "t_forall", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_exists", "t_exists", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_obligation",
+                "t_box_serial",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_permission",
+                "t_diamond",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_prohibition",
+                "t_box_neg",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_always", "t_always", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_eventually",
+                "t_eventually",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node("n_next", "t_next", disposition=NodeDisposition.MAPPED),
+            _node(
+                "n_until", "t_until", disposition=NodeDisposition.MAPPED
+            ),
+            _node("n_and", "t_and", disposition=NodeDisposition.PRESERVED),
+            _node("n_or", "t_or", disposition=NodeDisposition.PRESERVED),
+            _node("n_not", "t_not", disposition=NodeDisposition.PRESERVED),
+            _node(
+                "n_atom",
+                "t_holds_model",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_deadline",
+                "t_within_unfolding",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_scoped_exception",
+                "t_guarded",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_ambiguous_scope",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="ambiguous exception/permission scope must be made explicit",
+            ),
+            _node(
+                "n_dyadic",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="dyadic norms not admitted",
+            ),
+            _node(
+                "n_continuous_time",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="continuous time not in discrete TDFOL fragment",
+            ),
+            _node(
+                "n_calendar_deadline",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="calendar/business-day grounding out of scope (Nat offsets only)",
+            ),
+        ),
+        symbol_map=(
+            _symbol(
+                "forall", "forall", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol(
+                "exists", "exists", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol(
+                "obligatory", "box_serial", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol(
+                "permissible", "diamond", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol(
+                "forbidden", "box_negation", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol("always", "always", disposition=NodeDisposition.MAPPED),
+            _symbol(
+                "eventually", "eventually", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol("next", "next", disposition=NodeDisposition.MAPPED),
+            _symbol("until", "until", disposition=NodeDisposition.MAPPED),
+            _symbol(
+                "deadline", "within", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol(
+                "exception", "guarded", disposition=NodeDisposition.MAPPED
+            ),
+        ),
+        required_source_node_ids=(
+            "n_forall",
+            "n_exists",
+            "n_obligation",
+            "n_permission",
+            "n_prohibition",
+            "n_always",
+            "n_eventually",
+            "n_next",
+            "n_until",
+            "n_and",
+            "n_or",
+            "n_not",
+            "n_atom",
+            "n_deadline",
+            "n_scoped_exception",
+            "n_ambiguous_scope",
+            "n_dyadic",
+            "n_continuous_time",
+            "n_calendar_deadline",
+        ),
+        required_source_symbol_ids=(
+            "forall",
+            "exists",
+            "obligatory",
+            "permissible",
+            "forbidden",
+            "always",
+            "eventually",
+            "next",
+            "until",
+            "deadline",
+            "exception",
+        ),
+        feature_preconditions=(
+            "feat_temporal_quantifiers",
+            "feat_deontic_norms",
+            "feat_first_order",
+            "feat_discrete_time",
+            "feat_scoped_exceptions",
+            "feat_nat_deadlines",
+        ),
+        unsupported_constructs=(
+            "feat_continuous_time",
+            "feat_dyadic_norms",
+            "feat_calendar_deadlines",
+            "feat_ambiguous_scope",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:nat_time_world_model",),
+            other=(
+                "assumption:serial_ideal_histories_explicit",
+                "assumption:exception_scope_explicit",
+                "assumption:faithful_tdfol_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds combined temporal+deontic+FOL formulas in many-sorted "
+            "HOL models over Nat time (IPFSLogic.TDFOL); interaction "
+            "laws and scope countermodels proven, ambiguous scope "
+            "rejected, and the axiom budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=(
+            "frame:nat_time_discrete",
+            "frame:serial_ideal_histories",
+            "frame:scope_explicitness",
+        ),
+        norm_semantics=(
+            "norm:monadic_obligation_at_time",
+            "norm:monadic_permission_at_time",
+            "norm:monadic_prohibition_at_time",
+            "norm:exception_scope_explicit",
+            "norm:permission_scope_noncommuting",
+            "norm:dyadic_unsupported",
+        ),
+        event_closure=("event_closure:not_applicable_tdfol_hol",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Catalog
 # ---------------------------------------------------------------------------
@@ -2438,6 +2665,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_intention_to_fol_reified_edge,
     build_dcec_to_fol_reified_edge,
     build_tdfol_to_fol_relational_edge,
+    build_tdfol_composite_to_higher_order_edge,
 )
 
 
@@ -2705,6 +2933,7 @@ __all__ = [
     "build_modal_kripke_to_higher_order_edge",
     "build_modal_s5_to_fol_relational_edge",
     "build_policy_modal_translation_edges",
+    "build_tdfol_composite_to_higher_order_edge",
     "build_tdfol_to_fol_relational_edge",
     "get_policy_modal_edge",
     "iter_policy_modal_edges",

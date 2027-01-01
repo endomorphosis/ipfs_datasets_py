@@ -973,6 +973,25 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "tdfol",
+                    SupportLevel.TRANSLATED,
+                    fragments=(
+                        "deontic",
+                        "linear_time",
+                        "modal",
+                        "propositional",
+                        "quantifiers",
+                    ),
+                    properties=("safety", "theorem", "validity"),
+                    operations=("prove", "translate"),
+                    translation_ids=("tdfol_to_higher_order",),
+                    notes=(
+                        "Combined TDFOL via many-sorted HOL models "
+                        "(IPFSLogic.TDFOL); interaction laws and scope "
+                        "countermodels proven, zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
@@ -985,6 +1004,7 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                 "event_calculus_to_higher_order",
                 "frame_logic_to_higher_order",
                 "modal_to_higher_order",
+                "tdfol_to_higher_order",
                 "temporal_to_higher_order",
             ),
             aliases=_matrix_aliases("lean"),

@@ -1533,6 +1533,21 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "tdfol_to_higher_order",
+            "tdfol",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("safety", "theorem", "validity"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Combined temporal+deontic+FOL formulas to many-sorted HOL "
+                "models (theorem-preserving; contract "
+                "tdfol_composite_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 
