@@ -51,7 +51,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import (  # n
 )
 
 PRODUCER: Final = "run_uscode_title35_pilot.py"
-PRODUCER_VERSION: Final = "title35-pilot/v27"
+PRODUCER_VERSION: Final = "title35-pilot/v28"
 LEAN_TOOLCHAIN: Final = "leanprover/lean4:v4.34.1"
 _EXPECTED_DUPLICATE_GROUPS: Final = 57
 _EXPECTED_UNEXPECTED_UNITS: Final = 3981
@@ -1798,20 +1798,48 @@ def _compile_statutory_deep(
 _DEFINITION_RE: Final = re.compile(
     r"^(?:[Tt]he (?:terms?|words?)\s+|[Aa]n?\s+)?[\"“]([^\"”]+)[\"”]"
     r"(?:\s+(?:and|or)\s+(?:[Aa]n?\s+)?[\"“]([^\"”]+)[\"”])?"
-    r"(?:\s+(as used in [^.;]+?|for [^.;]+?|by [^.;]+?))?"
+    r"(?:\s+(as used in [^.;]+?|for [^.;]+?|by [^.;]+?|"
+    r"when used with respect to [^.;]+?))?"
+    r"(?:,\s*(when used with respect to [^,]+?)\s*,)?"
     r"\s+(has the same meaning as|has the meaning prescribed for such term by|"
     r"does not include|shall mean|shall include|means|mean|includes|include|is)"
     r":?\s*—?\s+(.+)$"
 )
+_DEFINITION_SCOPE_UNITS: Final = (
+    "section|subsection|chapter|title|subtitle|part|subpart|division|subchapter"
+)
 _DEFINITION_SCOPE_RE: Final = re.compile(
     r"^(As used in [^,]+|For purposes of [^,]+|For the purposes of [^,]+|"
-    r"For the purpose of [^,]+|In this (?:section|subsection|chapter|title)),"
+    r"For the purpose of [^,]+|In this (?:"
+    + _DEFINITION_SCOPE_UNITS
+    + r")),"
     r"\s+(.+)$"
 )
 _DEFINITION_COLON_SCOPE_RE: Final = re.compile(
-    r"^(For purposes of [^:]+|For the purposes of [^:]+):"
+    r"^(For purposes of [^:]+|For the purposes of [^:]+|"
+    r"In this (?:"
+    + _DEFINITION_SCOPE_UNITS
+    + r")):"
     r"\s*(?:\([0-9A-Za-z]+\)\s*)?(.+)$"
 )
+_BRACKET_DEBRIS_RE: Final = re.compile(
+    r"^.*?\.\]\s*(?=\([0-9A-Za-z]{1,6}\)\s*)"
+)
+_ENUMERATION_PREFIX_RE: Final = re.compile(r"^\([0-9A-Za-z]{1,6}\)\s*")
+
+
+def _strip_enumeration_markers(text: str) -> str:
+    """Drop leading (a)/(1)/(A) markers before definition matching.
+
+    Scope labels carry the enumeration separately, so stripping here only
+    affects matching, never stored provenance. Markers with spaces or
+    longer content (citations, asides) are left untouched.
+    """
+    while True:
+        stripped = _ENUMERATION_PREFIX_RE.sub("", text, count=1)
+        if stripped == text:
+            return text
+        text = stripped
 
 
 def _parse_definition(
@@ -1820,6 +1848,8 @@ def _parse_definition(
     text = " ".join(str(source or "").strip().split())
     if text.endswith("."):
         text = text[:-1]
+    text = _BRACKET_DEBRIS_RE.sub("", text, count=1)
+    text = _strip_enumeration_markers(text)
     scope_text = None
     # Colon scope must win when present: the comma form would otherwise
     # swallow the term itself into the scope up to the body's first comma.
@@ -1868,17 +1898,21 @@ def _parse_definition(
     if not match:
         return None
     terms = [item.strip() for item in match.groups()[:2] if item]
+    qualifier_parts = [
+        match.group(3).strip(" ,") if match.group(3) else None,
+        match.group(4).strip(" ,") if match.group(4) else None,
+    ]
     qualifier_text = (
-        match.group(3).strip(" ,") if match.group(3) else None
+        " ".join(part for part in qualifier_parts if part) or None
     )
-    verb_text = match.group(4).lower()
+    verb_text = match.group(5).lower()
     if "does not include" in verb_text:
         verb = "excludes"
     elif "include" in verb_text:
         verb = "includes"
     else:
         verb = "means"
-    body = match.group(5).strip()
+    body = match.group(6).strip()
     if verb_text == "is" and not body.lower().startswith("that "):
         # Bare "is" is only definitional in the "is that in which ..."
         # form; other copula sentences are not term definitions.

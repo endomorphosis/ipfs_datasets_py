@@ -805,6 +805,92 @@ def test_definition_embedding_accepts_colon_scope() -> None:
     assert attempt["rules"][0]["scope_text"] == "For purposes of this section"
 
 
+def test_definition_embedding_strips_enumeration_markers() -> None:
+    module = _load_module()
+    numbered = module._compile_definition(
+        "(5) The term “uniformed services” means the armed forces and "
+        "the commissioned corps.",
+        "t",
+    )
+    lettered = module._compile_definition(
+        "(a) The term “possessions” includes the Virgin Islands and Guam.",
+        "t",
+    )
+    stacked = module._compile_definition(
+        "(a)(1) The term “veteran” means a person who served.",
+        "t",
+    )
+
+    assert numbered["preserved"] is True
+    assert numbered["rules"][0]["terms"] == ["uniformed services"]
+    assert lettered["preserved"] is True
+    assert lettered["rules"][0]["verb"] == "includes"
+    assert stacked["preserved"] is True
+    assert stacked["rules"][0]["terms"] == ["veteran"]
+
+
+def test_definition_embedding_accepts_chapter_colon_scope() -> None:
+    module = _load_module()
+    attempt = module._compile_definition(
+        "In this chapter: (1) The term “uniformed services” means the "
+        "armed forces.",
+        "t",
+    )
+
+    assert attempt["preserved"] is True
+    assert attempt["rules"][0]["terms"] == ["uniformed services"]
+    assert attempt["rules"][0]["scope_text"] == "In this chapter"
+
+
+def test_definition_embedding_accepts_wider_scopes_and_debris() -> None:
+    module = _load_module()
+    subtitle = module._compile_definition(
+        "In this subtitle, the term “State” includes the District of "
+        "Columbia and Guam.",
+        "t",
+    )
+    debris = module._compile_definition(
+        "6, 2006 , .] (3) The term “possessions” includes the Virgin "
+        "Islands and Guam.",
+        "t",
+    )
+    comma_qualifier = module._compile_definition(
+        "(6) The term “department”, when used with respect to a military "
+        "department, means the executive part of the department.",
+        "t",
+    )
+
+    assert subtitle["preserved"] is True
+    assert subtitle["rules"][0]["scope_text"] == "In this subtitle"
+    assert debris["preserved"] is True
+    assert debris["rules"][0]["terms"] == ["possessions"]
+    assert comma_qualifier["preserved"] is True
+    assert "military department" in (
+        comma_qualifier["rules"][0]["qualifier_text"] or ""
+    )
+
+
+def test_definition_embedding_debris_strip_rejects_non_definitions() -> None:
+    module = _load_module()
+    for text in (
+        "Amended.] The Director shall issue a patent.",
+        "(See section 101.) The Director shall issue a patent.",
+    ):
+        attempt = module._compile_definition(text, "t")
+        assert attempt["preserved"] is False
+
+
+def test_definition_embedding_marker_strip_rejects_non_definitions() -> None:
+    module = _load_module()
+    for text in (
+        "(a) The Director shall issue a patent.",
+        "(2) Repealed.",
+        "(1) The term of a patent shall be extended under this section.",
+    ):
+        attempt = module._compile_definition(text, "t")
+        assert attempt["preserved"] is False
+
+
 def test_enumerated_obligation_partitions_labeled_items() -> None:
     module = _load_module()
     attempt = module._compile_enumerated_obligation(
