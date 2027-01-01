@@ -1442,6 +1442,21 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "temporal_to_higher_order",
+            "temporal",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("liveness", "safety"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Linear-time G/F/X/U/S/O to HOL operators over discrete "
+                "infinite traces (theorem-preserving; contract "
+                "temporal_ltl_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 

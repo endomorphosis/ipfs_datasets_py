@@ -3458,6 +3458,74 @@
         "target_family_id": "first_order"
       },
       "support": "translated"
+    },
+    {
+      "authority_bearing": false,
+      "authority_ceiling": "none",
+      "claim_id": "translation:temporal_to_higher_order",
+      "evidence": [
+        {
+          "disposition": "present",
+          "note": "",
+          "path": "ipfs_datasets_py/ipfs_datasets_py/logic/syntax_core/elaboration.py",
+          "schema_version": "logic-claim-runtime-evidence/v1",
+          "stage": "elaborated",
+          "surface": "parser"
+        },
+        {
+          "disposition": "present",
+          "note": "",
+          "path": "ipfs_datasets_py/ipfs_datasets_py/logic/families/generated_catalog.py",
+          "schema_version": "logic-claim-runtime-evidence/v1",
+          "stage": "declared",
+          "surface": "registry"
+        },
+        {
+          "disposition": "present",
+          "note": "",
+          "path": "ipfs_datasets_py/ipfs_datasets_py/logic/families/registry.py",
+          "schema_version": "logic-claim-runtime-evidence/v1",
+          "stage": "declared",
+          "surface": "registry"
+        },
+        {
+          "disposition": "present",
+          "note": "",
+          "path": "ipfs_datasets_py/ipfs_datasets_py/logic/families/translations.py",
+          "schema_version": "logic-claim-runtime-evidence/v1",
+          "stage": "declared",
+          "surface": "registry"
+        },
+        {
+          "disposition": "present",
+          "note": "",
+          "path": "ipfs_datasets_py/ipfs_datasets_py/logic/families/generated_catalog.py",
+          "schema_version": "logic-claim-runtime-evidence/v1",
+          "stage": "translatable",
+          "surface": "translator"
+        },
+        {
+          "disposition": "present",
+          "note": "",
+          "path": "ipfs_datasets_py/ipfs_datasets_py/logic/families/translations.py",
+          "schema_version": "logic-claim-runtime-evidence/v1",
+          "stage": "translatable",
+          "surface": "translator"
+        }
+      ],
+      "executable_claim": false,
+      "gaps": [],
+      "kind": "translation",
+      "lifecycle_stage": "declared",
+      "notes": "Reviewed translation edge; not a solver execution claim.",
+      "owner": "LFP2-001",
+      "schema_version": "logic-claim-runtime-audit-row/v1",
+      "subject": {
+        "translation_id": "temporal_to_higher_order",
+        "source_family_id": "temporal",
+        "target_family_id": "higher_order"
+      },
+      "support": "translated"
     }
   ],
   "description": "Wave-2 claim-vs-runtime audit. Lifecycle stages are established only by exact current-tree evidence; mocks and metadata-only records cannot satisfy execution.",
@@ -3518,7 +3586,7 @@
   "schema_version": "logic-claim-runtime-audit-report/v1",
   "summary": {
     "authority_bearing_claim_count": 20,
-    "claim_count": 38,
+    "claim_count": 39,
     "executable_claim_count": 18,
     "gap_count": 2,
     "gap_kind_histogram": {
@@ -3530,7 +3598,7 @@
       "stage_below_executable": 0
     },
     "lifecycle_histogram": {
-      "declared": 4,
+      "declared": 5,
       "parsed": 0,
       "elaborated": 15,
       "translatable": 0,
@@ -3543,7 +3611,7 @@
   },
   "tree_root": ".",
   "version": "1.0.0",
-  "content_digest": "sha256:8f3ef4aafd33f31736531ef433ea254b4117614f11ceef8fef010152dc2ec5d4",
+  "content_digest": "sha256:0fd8e6a9dbc6b938f52d47f2c70cfcd32eed7bd085e4996af3abcb084eaf13ed",
   "materialization": "ipfs_datasets_py.logic.conformance.claim_runtime_audit:build_default_audit",
   "task_id": "LFP2-001",
   "goal_id": "LFP2-G010",

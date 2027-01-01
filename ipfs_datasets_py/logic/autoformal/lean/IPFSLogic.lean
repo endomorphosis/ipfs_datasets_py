@@ -66,6 +66,7 @@ import IPFSLogic.USCode.Bilateral
 import IPFSLogic.USCode.Designation
 import IPFSLogic.Motivation
 import IPFSLogic.TemporalRules
+import IPFSLogic.TemporalLTL
 import IPFSLogic.ModalRules
 import IPFSLogic.DeonticNorm
 import IPFSLogic.Fairness

@@ -1527,6 +1527,145 @@ def _reviewed_catalog() -> tuple[StateTemporalEdge, ...]:
         )
     )
 
+    # ------------------------------------------------------------------
+    # Temporal LTL -> higher-order (discrete infinite-trace embedding).
+    # ------------------------------------------------------------------
+    temp_hol_receipt = StateTemporalSemanticReceipt(
+        trace_kind=TraceKind.INFINITE,
+        fairness=FairnessKind.NONE,
+        refinement_direction=RefinementDirection.NOT_APPLICABLE,
+        clock=ClockKind.DISCRETE,
+        bounds=("bound:unbounded",),
+        route_kind=RouteKind.TEMPORAL,
+        stuttering_allowed=False,
+        description=(
+            "Linear-time G/F/X/U/S/O over Nat-indexed claims "
+            "(IPFSLogic.TemporalLTL); each discrete step is preserved "
+            "pointwise, no stutter-collapse."
+        ),
+    )
+    edges.append(
+        _edge(
+            _build_contract(
+                contract_id="temporal_ltl_to_higher_order",
+                source=_endpoint(
+                    "temporal",
+                    profile_id="ltl_discrete_infinite",
+                    fragment_id="ltl_core",
+                    notation_id="canonical_text",
+                ),
+                target=_endpoint(
+                    "higher_order",
+                    profile_id="hol_time_embedding",
+                    fragment_id="hol_quantifiers",
+                    notation_id="lean4",
+                ),
+                preservation=PreservationRelation.THEOREM_PRESERVING,
+                authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+                proof_safe=True,
+                counterexample_safe=False,
+                receipt=temp_hol_receipt,
+                node_map=(
+                    _node(
+                        "n_always",
+                        "t_always",
+                        disposition=NodeDisposition.MAPPED,
+                    ),
+                    _node(
+                        "n_eventually",
+                        "t_eventually",
+                        disposition=NodeDisposition.MAPPED,
+                    ),
+                    _node(
+                        "n_next",
+                        "t_next",
+                        disposition=NodeDisposition.MAPPED,
+                    ),
+                    _node(
+                        "n_until",
+                        "t_until",
+                        disposition=NodeDisposition.MAPPED,
+                    ),
+                    _node(
+                        "n_since",
+                        "t_since",
+                        disposition=NodeDisposition.MAPPED,
+                    ),
+                    _node(
+                        "n_once",
+                        "t_once",
+                        disposition=NodeDisposition.MAPPED,
+                    ),
+                    _node("n_and", "t_and", disposition=NodeDisposition.PRESERVED),
+                    _node("n_or", "t_or", disposition=NodeDisposition.PRESERVED),
+                    _node("n_not", "t_not", disposition=NodeDisposition.PRESERVED),
+                    _node(
+                        "n_atom",
+                        "t_holds_time",
+                        disposition=NodeDisposition.MAPPED,
+                    ),
+                    _node(
+                        "n_release",
+                        disposition=NodeDisposition.UNSUPPORTED,
+                        reason="desugar release/weak-until to until/duality first",
+                    ),
+                    _node(
+                        "n_metric_interval",
+                        disposition=NodeDisposition.UNSUPPORTED,
+                        reason="metric bounds need calendar grounding (future contract)",
+                    ),
+                    _node(
+                        "n_path_quantifier",
+                        disposition=NodeDisposition.UNSUPPORTED,
+                        reason="branching time not admitted",
+                    ),
+                    _node(
+                        "n_finite_trace",
+                        disposition=NodeDisposition.UNSUPPORTED,
+                        reason="finite-trace semantics not admitted",
+                    ),
+                ),
+                symbol_map=(
+                    _symbol("g", "always", disposition=NodeDisposition.MAPPED),
+                    _symbol("f", "eventually", disposition=NodeDisposition.MAPPED),
+                    _symbol("x", "next", disposition=NodeDisposition.MAPPED),
+                    _symbol("u", "until", disposition=NodeDisposition.MAPPED),
+                    _symbol("s", "since", disposition=NodeDisposition.MAPPED),
+                    _symbol("o", "once", disposition=NodeDisposition.MAPPED),
+                ),
+                feature_preconditions=(
+                    "feat_temporal_always",
+                    "feat_temporal_eventually",
+                    "feat_temporal_next",
+                    "feat_temporal_until",
+                    "feat_temporal_past",
+                    "feat_linear_time",
+                    "feat_infinite_trace",
+                    "feat_discrete_clock",
+                ),
+                unsupported_constructs=(
+                    "feat_metric_interval",
+                    "feat_path_quantifier",
+                    "feat_branching_time",
+                    "feat_finite_trace",
+                    "feat_dense_clock",
+                ),
+                checker_route="differential:temporal_ltl_to_higher_order",
+                reconstruction_route="replay:temporal_ltl_to_higher_order",
+                description=(
+                    "Embeds linear-time G/F/X/U/S/O as HOL operators over "
+                    "discrete infinite traces (IPFSLogic.TemporalLTL); "
+                    "metric bounds, branching time, and finite traces stay "
+                    "outside the fragment, and the axiom budget is zero "
+                    "beyond Lean core."
+                ),
+                profile_identity="profile:temporal_ltl_to_higher_order",
+                config_identity="config:hol_time_discrete_infinite",
+            ),
+            temp_hol_receipt,
+        )
+    )
+
     return tuple(sorted(edges, key=lambda edge: edge.edge_id))
 
 

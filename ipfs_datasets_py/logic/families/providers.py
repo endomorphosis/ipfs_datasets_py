@@ -895,12 +895,28 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "temporal",
+                    SupportLevel.TRANSLATED,
+                    fragments=("linear_time",),
+                    properties=("liveness", "safety"),
+                    operations=("translate",),
+                    translation_ids=("temporal_to_higher_order",),
+                    notes=(
+                        "Linear-time LTL via the HOL time embedding "
+                        "(IPFSLogic.TemporalLTL); discrete infinite traces, "
+                        "zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
                 ),
             ),
-            translation_ids=("deontic_to_higher_order",),
+            translation_ids=(
+                "deontic_to_higher_order",
+                "temporal_to_higher_order",
+            ),
             aliases=_matrix_aliases("lean"),
             runtime_ids=("native_process",),
             evidence_ids=("kernel_checked_proof", "checked_proof"),

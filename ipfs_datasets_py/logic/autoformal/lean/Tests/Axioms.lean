@@ -1312,6 +1312,10 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.TemporalRules.scan
 #print axioms IPFSLogic.TemporalRules.firstFailure
 #print axioms IPFSLogic.TemporalRules.Covers
+#print axioms IPFSLogic.TemporalLTL.eventually_intro
+#print axioms IPFSLogic.TemporalLTL.once_intro
+#print axioms IPFSLogic.TemporalLTL.eventually_expansion
+#print axioms IPFSLogic.TemporalLTL.until_expansion
 #print axioms IPFSLogic.ModalRules.necessity_elimination_iff
 #print axioms IPFSLogic.ModalRules.possibility_introduction_iff
 #print axioms IPFSLogic.ModalRules.necessity_distribution
