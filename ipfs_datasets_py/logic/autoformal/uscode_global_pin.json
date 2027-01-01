@@ -1,0 +1,55 @@
+{
+  "release": "us/pl/119/102",
+  "source_rev": "006dd603185b283c54648dd4aef3c2cbe650981a",
+  "ipfs_uscode_parent": "acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d",
+  "graph_ontology_version": "uscode-legal-graph-ontology/v1",
+  "datasets": {
+    "graphrag_live": "justicedao/ipfs_uscode",
+    "graphrag_live_config": "publicus-ir-graphrag-v2",
+    "drafts": "justicedao/uscode-lean-formalization-drafts-119-102",
+    "reseal_draft_excluded": "justicedao/ipfs_uscode_reseal_draft_119_102"
+  },
+  "local_mirrors": {
+    "graphrag_live": "uscode_materialization_acc68/data",
+    "drafts": "uscode_durable_ledger_119_102/lean_draft_parquet_v32/data/lean_drafts",
+    "drafts_mirror_rows": 214495,
+    "drafts_hf_rows": 214889,
+    "drafts_mirror_note": "local v32 staging mirror trails HF by 394 rows; generator verifies per-artifact sha256 from the v32 manifest before emitting"
+  },
+  "verified_counts": {
+    "graph_nodes": 119134,
+    "graph_edges": 178691,
+    "node_types": {
+      "source_package": 59520,
+      "section": 59520,
+      "title": 55,
+      "unresolved_citation": 13,
+      "statutes_at_large": 13,
+      "public_law": 11,
+      "release_point": 1,
+      "code": 1
+    },
+    "edge_types": {
+      "HAS_SOURCE": 119040,
+      "CONTAINS": 59575,
+      "CITES": 26,
+      "DERIVED_FROM": 25,
+      "CITES_UNRESOLVED": 13,
+      "CODIFIES": 12
+    }
+  },
+  "edgekind_reconciliation": {
+    "HAS_SOURCE": "corpus_graph.RELATIONS member; maps to EdgeKind.hasSource",
+    "CONTAINS": "corpus_graph.RELATIONS member; maps to EdgeKind.contains",
+    "CITES": "corpus_graph.RELATIONS member; maps to EdgeKind.cites",
+    "DERIVED_FROM": "corpus_graph.RELATIONS member; maps to EdgeKind.derivedFrom",
+    "CITES_UNRESOLVED": "NOT in corpus_graph.RELATIONS; additive EdgeKind.citesUnresolved (keeps resolution_status null-ness explicit; must never silently fold into cites)",
+    "CODIFIES": "NOT in corpus_graph.RELATIONS; additive EdgeKind.codifies (statutes-at-large/public-law authority edge)"
+  },
+  "place_assignment": {
+    "rule": "Reference.Place.member (Nat) is the 0-based index of the target entity in the deterministic registry order (sorted by (title, legal_id, clause_id)); Reference.Place.ordinal is the 0-based index of the edge target among CONTAINS children of the same source, ordered by (source_entry_cid, target_entry_cid) byte sort. Deterministic; part of the pin: changing it churns every Sections/ file.",
+    "member": "Nat registry index (Reference.Place.member is Nat, not String); legal_id-less nodes are rejected, sections/titles always carry legal_id"
+  },
+  "reseal_exclusion": "ipfs_uscode_reseal_draft_119_102 is a DRAFT overlay whose graph-node shards are fenced under quarantine/ (see its README). The generator MUST NOT read it; uscode_global_audit.py reads it only for drift reporting. Rationale documented in docs/uscode_global_registry_pin.md.",
+  "generated_by": "M0 pin freeze; reviewed via sampler histogram (uscode_global_sample.py)"
+}

@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title16
+import IPFSLogic.Global.Generated.Terms_Title16
+import IPFSLogic.Global.Generated.Edges_Title16
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title16.Sec3121
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:d431eb7ccc0d1a7bcb0fe1192b327c8cc93012b05a7752f8a9b114e36354915b
+-- 16 U.S.C. § 3121 (kernel_status=pass)
+namespace ca9aa73bf
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "use", action := "permit", object := "on_the_public_lands_appropriate_use", conditions := ["actor_qualifier_of_snowmobiles_motorboats_alt_other_means_of_surface_070f78a6", "condition_reasonable_regulation", "manner_local_residents", "purpose_subsistence_purposes_of_snowmobiles_motorboats_plus_other_means_ebf4b357", "purpose_such_purposes", "scope_b"], exceptions := [], temporal := [] }
+
+theorem shardTransport3411 :
+    readRule rule = ("O", "use",
+      "permit", "on_the_public_lands_appropriate_use",
+      ["actor_qualifier_of_snowmobiles_motorboats_alt_other_means_of_surface_070f78a6", "condition_reasonable_regulation", "manner_local_residents", "purpose_subsistence_purposes_of_snowmobiles_motorboats_plus_other_means_ebf4b357", "purpose_such_purposes", "scope_b"], [],
+      []) := rfl
+
+#print axioms shardTransport3411
+end ca9aa73bf
+
+-- Registration of usc:us:16:3121 is Python-audited (10048 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title16.Sec3121

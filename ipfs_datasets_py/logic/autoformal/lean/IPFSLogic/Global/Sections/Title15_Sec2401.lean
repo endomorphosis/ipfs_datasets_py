@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title15
+import IPFSLogic.Global.Generated.Terms_Title15
+import IPFSLogic.Global.Generated.Edges_Title15
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title15.Sec2401
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:d58a615c9c96461ceff51983d156c91562e10ee227bc8b6dff06e86e5c011068
+-- 15 U.S.C. § 2401 (kernel_status=pass)
+namespace c943d9332
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "P", actor := "rate", action := "considerably", object := "influence_productivity_8_the_continued_development_of_joint_labor_management_efforts", conditions := ["actor_coordination_plus_toward_increasing_unemployment_3_since_1965_the_895dfbff", "actor_coordination_toward_economic_stagnation", "actor_qualifier_of_productivity_growth_in_the_united_states_hasm_declined", "adjunct_maximizing_private_sector_plus_state_plus_local_development_fe695854", "adjunct_such_activities_asm_manpower_planning_skill_training_plus_5cd8aa08", "locative_all_sectors_of_american_economic_activity", "locative_economy_include_non_only_the_status_of_technology_03ffa2f0", "locative_order", "locative_production_process_plus_the_conditions_of_his_working_a712ee69", "locative_productivity_of_the_economy_of_the_united_states_ism_essential", "locative_productivity_of_the_nation_s_economy_ism_essential", "locative_public_plus_private_sectors_of_the_united_states_5199a7a3", "locative_rate_of_productivity_growth_hasm_contributed", "locative_sectors_of_american_economic_activity", "locative_utilization_of_these_resources_of_urgent_importance_7_d7d9ce7b", "locative_world_adversely_affecting_the_competitive_position_of_the_united_states", "locative_world_markets_4_growth", "manner_qualified_institutions_of_higher_learning", "purpose_collective_bargaining_canm_make_a_significant_contribution", "purpose_more_effective_production_of_goods_plus_services_16_9f1ab4ad", "recipient_avoid_worker_displacement_assistance", "recipient_develop_new_technologies", "recipient_develop_precise_standardized_measurements_of_productivity_plus_18_b581a2c1", "recipient_encourage_plus_support_efforts", "recipient_gather_plus_disseminate_information_about_methods_plus_techniques", "recipient_health_of_the_world_economy_5_growth", "recipient_identify_plus_encourage_appropriate_application_of_capital", "recipient_identify_plus_encourage_appropriate_application_of_technology", "recipient_identify_plus_encourage_the_development_of_social_economic_af170e85", "recipient_identify_plus_inaugurate_programs_whichm_will_improve_productivity_0c065aec", "recipient_identify_study_plus_revise_alt_eliminate_the_laws_regulations_policies", "recipient_improve_productivity", "recipient_improve_productivity_11_there_ism_a_national_need", "recipient_improve_productivity_12_there_ism_a_national_need", "recipient_improve_productivity_growth_plus_increased_economic_effectiveness", "recipient_improve_productivity_plus_foster_industrial_peace_9_factors_6013d088", "recipient_increase_employment_security", "recipient_inflation", "recipient_maintain_plus_increase_employment", "recipient_minimize_the_human_costs_of_productivity_improvement_thereby_diminishing_resistance", "recipient_plus_procedures_whichm_adversely_affect_productivity_growth_plus_dec93e5c", "recipient_provide_a_healthy_environment", "recipient_provide_job_security_6_mounting_worldwide_material_shortages_9c01dc77", "recipient_social_plus_economic_welfare_of_the_american_people_plus", "recipient_stabilize_the_cost_of_living_plus", "recipient_workers_facing_alt_experiencing_displacement_plus_all_other_3b22ee49", "recipient_workplace_change_plus_improving_productivity_growth_15_there_ism_a_national_need", "scope_1", "scope_congress_finds_thatm"], exceptions := [], temporal := ["during_four_of_the_past_six_years_2_the_decline"] }
+
+theorem shardTransport2635 :
+    readRule rule = ("P", "rate",
+      "considerably", "influence_productivity_8_the_continued_development_of_joint_labor_management_efforts",
+      ["actor_coordination_plus_toward_increasing_unemployment_3_since_1965_the_895dfbff", "actor_coordination_toward_economic_stagnation", "actor_qualifier_of_productivity_growth_in_the_united_states_hasm_declined", "adjunct_maximizing_private_sector_plus_state_plus_local_development_fe695854", "adjunct_such_activities_asm_manpower_planning_skill_training_plus_5cd8aa08", "locative_all_sectors_of_american_economic_activity", "locative_economy_include_non_only_the_status_of_technology_03ffa2f0", "locative_order", "locative_production_process_plus_the_conditions_of_his_working_a712ee69", "locative_productivity_of_the_economy_of_the_united_states_ism_essential", "locative_productivity_of_the_nation_s_economy_ism_essential", "locative_public_plus_private_sectors_of_the_united_states_5199a7a3", "locative_rate_of_productivity_growth_hasm_contributed", "locative_sectors_of_american_economic_activity", "locative_utilization_of_these_resources_of_urgent_importance_7_d7d9ce7b", "locative_world_adversely_affecting_the_competitive_position_of_the_united_states", "locative_world_markets_4_growth", "manner_qualified_institutions_of_higher_learning", "purpose_collective_bargaining_canm_make_a_significant_contribution", "purpose_more_effective_production_of_goods_plus_services_16_9f1ab4ad", "recipient_avoid_worker_displacement_assistance", "recipient_develop_new_technologies", "recipient_develop_precise_standardized_measurements_of_productivity_plus_18_b581a2c1", "recipient_encourage_plus_support_efforts", "recipient_gather_plus_disseminate_information_about_methods_plus_techniques", "recipient_health_of_the_world_economy_5_growth", "recipient_identify_plus_encourage_appropriate_application_of_capital", "recipient_identify_plus_encourage_appropriate_application_of_technology", "recipient_identify_plus_encourage_the_development_of_social_economic_af170e85", "recipient_identify_plus_inaugurate_programs_whichm_will_improve_productivity_0c065aec", "recipient_identify_study_plus_revise_alt_eliminate_the_laws_regulations_policies", "recipient_improve_productivity", "recipient_improve_productivity_11_there_ism_a_national_need", "recipient_improve_productivity_12_there_ism_a_national_need", "recipient_improve_productivity_growth_plus_increased_economic_effectiveness", "recipient_improve_productivity_plus_foster_industrial_peace_9_factors_6013d088", "recipient_increase_employment_security", "recipient_inflation", "recipient_maintain_plus_increase_employment", "recipient_minimize_the_human_costs_of_productivity_improvement_thereby_diminishing_resistance", "recipient_plus_procedures_whichm_adversely_affect_productivity_growth_plus_dec93e5c", "recipient_provide_a_healthy_environment", "recipient_provide_job_security_6_mounting_worldwide_material_shortages_9c01dc77", "recipient_social_plus_economic_welfare_of_the_american_people_plus", "recipient_stabilize_the_cost_of_living_plus", "recipient_workers_facing_alt_experiencing_displacement_plus_all_other_3b22ee49", "recipient_workplace_change_plus_improving_productivity_growth_15_there_ism_a_national_need", "scope_1", "scope_congress_finds_thatm"], [],
+      ["during_four_of_the_past_six_years_2_the_decline"]) := rfl
+
+#print axioms shardTransport2635
+end c943d9332
+
+-- Registration of usc:us:15:2401 is Python-audited (5401 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title15.Sec2401

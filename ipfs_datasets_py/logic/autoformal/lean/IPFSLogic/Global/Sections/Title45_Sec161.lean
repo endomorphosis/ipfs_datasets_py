@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title45
+import IPFSLogic.Global.Generated.Terms_Title45
+import IPFSLogic.Global.Generated.Edges_Title45
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title45.Sec161
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:1f3166f909a3dfc3724b677c750ee7f0fbc64a43a4eb2ca4fbd967d45a173559
+-- 45 U.S.C. § 161 (kernel_status=pass)
+namespace c3a786112
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "F", actor := "alt_the_application_thereof_toward_any_person_alt_circumstance", action := "be_affected", object := "thereby", conditions := ["actor_coordination_ism_held_invalid_the_remainder_of_the_chapter_41b2aed9", "condition_any_provision_of_this_chapter"], exceptions := [], temporal := [] }
+
+theorem shardTransport307 :
+    readRule rule = ("F", "alt_the_application_thereof_toward_any_person_alt_circumstance",
+      "be_affected", "thereby",
+      ["actor_coordination_ism_held_invalid_the_remainder_of_the_chapter_41b2aed9", "condition_any_provision_of_this_chapter"], [],
+      []) := rfl
+
+#print axioms shardTransport307
+end c3a786112
+
+-- Registration of usc:us:45:161 is Python-audited (606 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title45.Sec161

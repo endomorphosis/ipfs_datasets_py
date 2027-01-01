@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title22
+import IPFSLogic.Global.Generated.Terms_Title22
+import IPFSLogic.Global.Generated.Edges_Title22
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title22.Sec7428
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:d2a0620f000adc9a01f6daeca0ce1cd49aa54bc89497fdc38f961688900bb471
+-- 22 U.S.C. § 7428 (kernel_status=pass)
+namespace cf38bcb19
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "P", actor := "submission", action := "be_submitted", object := "in_classified_form", conditions := ["actor_coordination_plus_the_description_of_measures_under_subsection_b_alt_appropriate_parts_thereof", "cross_reference_a", "locative_classified_form_the_report", "scope_c"], exceptions := [], temporal := [] }
+
+theorem shardTransport6457 :
+    readRule rule = ("P", "submission",
+      "be_submitted", "in_classified_form",
+      ["actor_coordination_plus_the_description_of_measures_under_subsection_b_alt_appropriate_parts_thereof", "cross_reference_a", "locative_classified_form_the_report", "scope_c"], [],
+      []) := rfl
+
+#print axioms shardTransport6457
+end cf38bcb19
+
+-- Registration of usc:us:22:7428 is Python-audited (7114 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title22.Sec7428

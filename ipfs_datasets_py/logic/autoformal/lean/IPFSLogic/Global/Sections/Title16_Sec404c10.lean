@@ -1,0 +1,68 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title16
+import IPFSLogic.Global.Generated.Terms_Title16
+import IPFSLogic.Global.Generated.Edges_Title16
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title16.Sec404c10
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:3b19d6ba52f6a629d5a8eb144cfcf95d207fb67247f2ee8c1501da3ef52f4f3b
+-- 16 U.S.C. § 404c-10 (kernel_status=pass)
+namespace c757fe8f1
+
+structure ConstitutiveRule where
+  preamble : String
+  verb : String
+  complement : String
+  scope : List String
+  crossRefs : List String
+  deriving DecidableEq, Repr
+
+def readConstitutive (d : ConstitutiveRule) :
+    String × String × String × List String × List String :=
+  (d.preamble, d.verb, d.complement, d.scope, d.crossRefs)
+
+def rule : ConstitutiveRule := { preamble := "Upon the acceptance by the Secretary of the Interior of further cessions of jurisdiction over lands now or hereafter included in the Mammoth Cave National Park, the provisions of sections 2 to 9 inclusive,", verb := "shall apply", complement := "to such lands", scope := [], crossRefs := [] }
+
+theorem shardTransport4770 :
+    readConstitutive rule = ("Upon the acceptance by the Secretary of the Interior of further cessions of jurisdiction over lands now or hereafter included in the Mammoth Cave National Park, the provisions of sections 2 to 9 inclusive,", "shall apply", "to such lands", [], []) := rfl
+
+#print axioms shardTransport4770
+end c757fe8f1
+
+-- Original draft: clause:sha256:5545f4efde7e19557eaa853c8a8e055dfb7cdb5737d8c492e5ae8110c5a7c668
+-- 16 U.S.C. § 404c-10 (kernel_status=pass)
+namespace c1332a6e2
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "secretary", action := "notify", object := "in_writing_the_governor_of_the_commonwealth_of_kentucky", conditions := ["actor_qualifier_of_the_interior", "object_qualifier_of_the_passage_plus_approval", "object_qualifier_of_this_act", "object_qualifier_plus_of_the_fact", "object_qualifier_thatm_the_united_states_assumes_police_jurisdiction_over_the_park"], exceptions := [], temporal := [] }
+
+theorem shardTransport4769 :
+    readRule rule = ("O", "secretary",
+      "notify", "in_writing_the_governor_of_the_commonwealth_of_kentucky",
+      ["actor_qualifier_of_the_interior", "object_qualifier_of_the_passage_plus_approval", "object_qualifier_of_this_act", "object_qualifier_plus_of_the_fact", "object_qualifier_thatm_the_united_states_assumes_police_jurisdiction_over_the_park"], [],
+      []) := rfl
+
+#print axioms shardTransport4769
+end c1332a6e2
+
+-- Registration of usc:us:16:404c-10 is Python-audited (10048 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title16.Sec404c10

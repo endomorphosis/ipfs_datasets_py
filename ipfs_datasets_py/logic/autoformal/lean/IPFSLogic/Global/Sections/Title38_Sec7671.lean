@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title38
+import IPFSLogic.Global.Generated.Terms_Title38
+import IPFSLogic.Global.Generated.Edges_Title38
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title38.Sec7671
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:4ecb8a6f71ae339d0c1b4918c7eee2de9c9e91182ae751bc76bd33ae68584e0d
+-- 38 U.S.C. § 7671 (kernel_status=pass)
+namespace cd49db2f3
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "P", actor := "secretary", action := "carry", object := "out_a_scholarship_program_under_this_subchapter", conditions := ["unclassified_prefix_asm_part_of_the_educational_assistance_program"], exceptions := [], temporal := [] }
+
+theorem shardTransport4888 :
+    readRule rule = ("P", "secretary",
+      "carry", "out_a_scholarship_program_under_this_subchapter",
+      ["unclassified_prefix_asm_part_of_the_educational_assistance_program"], [],
+      []) := rfl
+
+#print axioms shardTransport4888
+end cd49db2f3
+
+-- Registration of usc:us:38:7671 is Python-audited (2521 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title38.Sec7671

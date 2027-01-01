@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title42
+import IPFSLogic.Global.Generated.Terms_Title42
+import IPFSLogic.Global.Generated.Edges_Title42
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title42.Sec8285c
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:74eb59d1b9a9d99c5e254508a9dd258819b4ac62bb8c467349849622fffddc69
+-- 42 U.S.C. § 8285c (kernel_status=pass)
+namespace c0ef5c9c1
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "any_funds_appropriated_under_the_authorization_contained", action := "remain", object := "available", conditions := ["locative_this_section", "scope_b"], exceptions := [], temporal := ["until_expended"] }
+
+theorem shardTransport37814 :
+    readRule rule = ("O", "any_funds_appropriated_under_the_authorization_contained",
+      "remain", "available",
+      ["locative_this_section", "scope_b"], [],
+      ["until_expended"]) := rfl
+
+#print axioms shardTransport37814
+end c0ef5c9c1
+
+-- Registration of usc:us:42:8285c is Python-audited (16566 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title42.Sec8285c

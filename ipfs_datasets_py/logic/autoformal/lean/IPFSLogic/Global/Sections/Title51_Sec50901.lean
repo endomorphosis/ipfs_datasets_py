@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title51
+import IPFSLogic.Global.Generated.Terms_Title51
+import IPFSLogic.Global.Generated.Edges_Title51
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title51.Sec50901
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:3a5287310a500696e142bb42fd294ea5956856f8c62bc3dc5ee255ed67358a40
+-- 51 U.S.C. § 50901 (kernel_status=pass)
+namespace cffe3dadd
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "peaceful_uses", action := "evolve", object := "asm_the_industry_matures_so", conditions := ["actor_coordination_particularly_in_the_united_states_3_new_plus_1f4bdf2e", "actor_qualifier_of_outer_space_continue_toward_be_of_great_value_plus", "adjunct_commerce_of_the_united_states_there_ism_a_need", "adjunct_establishment_of_a_space_transportation_related_infrastructure_including_1b35d30d", "adjunct_industry", "adjunct_international_obligations_of_the_united_states_plus", "adjunct_its_ability", "adjunct_national_security_plus_foreign_policy_interests_of_the_0db458fc", "adjunct_significant_private_sector_involvement_9_the_participation_of_state_governments", "locative_connection", "locative_encouraging_plus_facilitating_private_sector_involvement", "locative_future", "locative_national_interest_plus_ism_of_significant_public_benefit_a843bf5f", "locative_plus_associated_capabilities_of_the_united_states_government_9bc50f09", "locative_plus_associated_services_wouldm_enable_the_united_states", "locative_plus_the_future_of_the_commercial_human_space_flight_industry_will_depend", "locative_space_plus_greater_private_investment", "locative_space_related_activity_particularly", "locative_telecommunications_information_services_microgravity_research_human_space_flight_d8dc9ffa", "locative_these_efforts_will_stimulate_the_nation_s_commercial_b3477d40", "locative_united_states_hasm_the_capability_of_developing_plus_ddd21fc4", "manner_creating_a_clear_legal_regulatory_plus_safety_regime", "manner_entrepreneurs", "manner_plus_associated_services_plus_only", "manner_private_sector_ism_consistent", "manner_stable_minimal_plus_appropriate_regulatory_guidelines_thatm_arem_fb864190", "object_qualifier_thatm_regulations_neither_stifle_technology_development_nor_expose_a69c7e65", "purpose_commercial_human_space_flight_plus_15_the_regulatory_dd75f33c", "purpose_crew_government_astronauts_plus_space_flight_participants", "purpose_department_of_transportation_ism", "purpose_growth", "recipient_all_mankind_2_private_applications_of_space_technology_05ba7798", "recipient_american_people_plus_their_private_commercial_scientific_plus_50c1ff9e", "recipient_avoidable_risks_asm_the_public_comes", "recipient_continually_improve_its_safety_performance_13_a_critical_area_of_responsibility", "recipient_develop_a_strong_space_transportation_infrastructure", "recipient_develop_commercial_launch_vehicles_capable_of_carrying_human_beings", "recipient_ensure_compliance", "recipient_expect_greater_safety", "recipient_extent_necessary_regulate_those_launches_reentries_plus_services", "recipient_national_interest_plus_economic_well_being_of_the_6f9daf50", "recipient_offer_benefits", "recipient_plus_complementary_facilities_the_providing_of_launch_services_02b8fd50", "recipient_plus_national_security_plus_foreign_policy_interests_of_c9f706b2", "recipient_plus_regulations_11_private_industry_hasm_begun", "recipient_plus_the_providing_of_support_services_ism_an_cb4d2ba5", "recipient_protect_the_public_health_plus_safety_safety_of_property", "recipient_regulate_the_operations_plus_safety_of_the_emerging_d6d73f20", "recipient_retain_its_competitive_position_internationally_contributing", "scope_1", "scope_a", "scope_congress_finds_thatm", "scope_findings"], exceptions := [], temporal := [] }
+
+theorem shardTransport1230 :
+    readRule rule = ("O", "peaceful_uses",
+      "evolve", "asm_the_industry_matures_so",
+      ["actor_coordination_particularly_in_the_united_states_3_new_plus_1f4bdf2e", "actor_qualifier_of_outer_space_continue_toward_be_of_great_value_plus", "adjunct_commerce_of_the_united_states_there_ism_a_need", "adjunct_establishment_of_a_space_transportation_related_infrastructure_including_1b35d30d", "adjunct_industry", "adjunct_international_obligations_of_the_united_states_plus", "adjunct_its_ability", "adjunct_national_security_plus_foreign_policy_interests_of_the_0db458fc", "adjunct_significant_private_sector_involvement_9_the_participation_of_state_governments", "locative_connection", "locative_encouraging_plus_facilitating_private_sector_involvement", "locative_future", "locative_national_interest_plus_ism_of_significant_public_benefit_a843bf5f", "locative_plus_associated_capabilities_of_the_united_states_government_9bc50f09", "locative_plus_associated_services_wouldm_enable_the_united_states", "locative_plus_the_future_of_the_commercial_human_space_flight_industry_will_depend", "locative_space_plus_greater_private_investment", "locative_space_related_activity_particularly", "locative_telecommunications_information_services_microgravity_research_human_space_flight_d8dc9ffa", "locative_these_efforts_will_stimulate_the_nation_s_commercial_b3477d40", "locative_united_states_hasm_the_capability_of_developing_plus_ddd21fc4", "manner_creating_a_clear_legal_regulatory_plus_safety_regime", "manner_entrepreneurs", "manner_plus_associated_services_plus_only", "manner_private_sector_ism_consistent", "manner_stable_minimal_plus_appropriate_regulatory_guidelines_thatm_arem_fb864190", "object_qualifier_thatm_regulations_neither_stifle_technology_development_nor_expose_a69c7e65", "purpose_commercial_human_space_flight_plus_15_the_regulatory_dd75f33c", "purpose_crew_government_astronauts_plus_space_flight_participants", "purpose_department_of_transportation_ism", "purpose_growth", "recipient_all_mankind_2_private_applications_of_space_technology_05ba7798", "recipient_american_people_plus_their_private_commercial_scientific_plus_50c1ff9e", "recipient_avoidable_risks_asm_the_public_comes", "recipient_continually_improve_its_safety_performance_13_a_critical_area_of_responsibility", "recipient_develop_a_strong_space_transportation_infrastructure", "recipient_develop_commercial_launch_vehicles_capable_of_carrying_human_beings", "recipient_ensure_compliance", "recipient_expect_greater_safety", "recipient_extent_necessary_regulate_those_launches_reentries_plus_services", "recipient_national_interest_plus_economic_well_being_of_the_6f9daf50", "recipient_offer_benefits", "recipient_plus_complementary_facilities_the_providing_of_launch_services_02b8fd50", "recipient_plus_national_security_plus_foreign_policy_interests_of_c9f706b2", "recipient_plus_regulations_11_private_industry_hasm_begun", "recipient_plus_the_providing_of_support_services_ism_an_cb4d2ba5", "recipient_protect_the_public_health_plus_safety_safety_of_property", "recipient_regulate_the_operations_plus_safety_of_the_emerging_d6d73f20", "recipient_retain_its_competitive_position_internationally_contributing", "scope_1", "scope_a", "scope_congress_finds_thatm", "scope_findings"], [],
+      []) := rfl
+
+#print axioms shardTransport1230
+end cffe3dadd
+
+-- Registration of usc:us:51:50901 is Python-audited (555 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title51.Sec50901

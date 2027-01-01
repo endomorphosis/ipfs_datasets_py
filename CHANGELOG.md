@@ -4,6 +4,52 @@ All notable package-level changes for the `ipfs_datasets_py` distribution are
 documented in this file. Detailed historical notes also exist under
 `docs/CHANGELOG.md`.
 
+## [Unreleased]
+
+### Added — whole-code US Code + Constitution registry (`IPFSLogic.Global`)
+
+- New additive Lean layer `ipfs_datasets_py/logic/autoformal/lean/IPFSLogic/Global/`:
+  core (`Ids`, `Registry`, `Edges`, `Graph`, `Definitions`, `CrossRef`,
+  `Synthesis`), per-title `Generated/` shards (entities, terms, edges,
+  manifest, well-formedness cert), a cross-title `XT` shard, a hand-authored
+  Constitution census, and per-section `Sections/` thin importers that keep
+  every original draft theorem (kernel replay) while referencing shared
+  `EntityId`/`TermId` identities. Default `lake build` target now includes the
+  whole registry via `IPFSLogic.Global.All`; Core stays corpus-free.
+- Deterministic pipeline beside the Lean tree (`logic/autoformal/`):
+  `uscode_global_pin.json` (release `us/pl/119/102`, live parent
+  `acc68ce…`, reseal excluded), `uscode_global_sample.py` (M0 reconciliation
+  gate), `uscode_global_registry.py` (parquet → IR),
+  `uscode_global_split.py` (per-title IRs + global edge-coverage gate),
+  `uscode_global_emit.py` (IR → Lean), `uscode_global_audit.py`
+  (dup/orphan/collision/coverage/census/drift gates),
+  `uscode_global_umbrellas.py`, `uscode_global_rollout.sh` (per-title
+  emit→audit→build loop). Same pinned parquet ⇒ byte-identical `.lean`.
+- Pin rationale, EdgeKind reconciliation table, Place assignment rule, and the
+  M4 reviewed extensions in `docs/uscode_global_registry_pin.md`; full design
+  synthesis in `docs/uscode_whole_system_formalization.md`.
+- Whole-system assembly (M6): per-title `SectionModule` values
+  (`Generated/Modules_TitleNN.lean` + hand-written `Modules_Constitution.lean`)
+  with imports/exports, `IPFSLogic.Global.System` (`wholeSystem`,
+  `wholeGraph`, proved `pairSystem_composed_edgeWf` and
+  `appendixSystem_closedWorld`), and a `--closure` audit gate proving every
+  cross-title import is exported by some module (30 imports, 0 unexported).
+
+### Migration notes (M5 legacy window)
+
+- Per-clause drafts were never Lean files in this tree (they live in the
+  pinned `lean_draft_parquet_v32` mirror / HF dataset), so there is no
+  `Sections/Legacy/` move: the pinned parquet IS the legacy source, and every
+  `Sections/` file embeds its original `lean_source` verbatim plus the
+  `lean_sha256` manifest row for drift detection.
+- Rollback at any point: delete the `import IPFSLogic.Global.All` line (and
+  the 7 core `Global` imports) from `IPFSLogic.lean` to restore the pre-registry
+  build exactly; no existing `USCode/*` or `Constitution/*` file was edited.
+- Known gaps: no `CanonicalRule → Rule TermId` decoder yet (v1 terms are
+  identity-level; no `ScopedDefinition` bodies are emitted from `rule_json`);
+  Constitution census is article/amendment level (sections/clauses deferred);
+  19,642 graph sections have no draft clause (orphan audit reports them).
+
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project aims to follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title21
+import IPFSLogic.Global.Generated.Terms_Title21
+import IPFSLogic.Global.Generated.Edges_Title21
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title21.Sec460
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:1f8f35540d77c7c6daf9d2b26746c8ec98ea51b6235f8c18c0ca31ad7105b834
+-- 21 U.S.C. § 460 (kernel_status=pass)
+namespace c77890f46
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "F", actor := "person", action := "buy", object := "sell_transport_alt_offer", conditions := ["locative_80de6cb993e4", "manner_64a16405a7ea", "manner_a4ed2f2faab8", "purpose_05811cd236a6", "purpose_969829276a72", "purpose_a3d71411c8f4"], exceptions := ["exception_7956073b0d9a", "exception_7b68e15140d1"], temporal := [] }
+
+theorem shardTransport4105 :
+    readRule rule = ("F", "person",
+      "buy", "sell_transport_alt_offer",
+      ["locative_80de6cb993e4", "manner_64a16405a7ea", "manner_a4ed2f2faab8", "purpose_05811cd236a6", "purpose_969829276a72", "purpose_a3d71411c8f4"], ["exception_7956073b0d9a", "exception_7b68e15140d1"],
+      []) := rfl
+
+#print axioms shardTransport4105
+end c77890f46
+
+-- Registration of usc:us:21:460 is Python-audited (1530 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title21.Sec460

@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title50
+import IPFSLogic.Global.Generated.Terms_Title50
+import IPFSLogic.Global.Generated.Edges_Title50
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title50.Sec3172
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:690e5ce2453a268899692a6ebba93db83352d14c755c70d2f0ba2ed9002105b5
+-- 50 U.S.C. § 3172 (kernel_status=pass)
+namespace c076c9eb6
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "P", actor := "authority", action := "be_used", object := "used", conditions := ["actor_qualifier_638ecc269cbc", "purpose_f0420213ae89", "recipient_62c84c3ad668", "recipient_663ea1bfffe5"], exceptions := [], temporal := [] }
+
+theorem shardTransport1692 :
+    readRule rule = ("P", "authority",
+      "be_used", "used",
+      ["actor_qualifier_638ecc269cbc", "purpose_f0420213ae89", "recipient_62c84c3ad668", "recipient_663ea1bfffe5"], [],
+      []) := rfl
+
+#print axioms shardTransport1692
+end c076c9eb6
+
+-- Registration of usc:us:50:3172 is Python-audited (2614 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title50.Sec3172

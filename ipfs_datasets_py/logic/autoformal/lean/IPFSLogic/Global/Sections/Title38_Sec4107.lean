@@ -1,0 +1,39 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title38
+import IPFSLogic.Global.Generated.Terms_Title38
+import IPFSLogic.Global.Generated.Edges_Title38
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title38.Sec4107
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:d119886880de5fc90ca1e8cec0364ee10d5c1376bab0cde68235541e4d875ee3
+-- 38 U.S.C. § 4107 (kernel_status=pass)
+namespace ce74208f0
+
+structure EnumeratedObligationRule where
+  preamble : String
+  verb : String
+  items : List String
+  scope : List String
+  crossRefs : List String
+  deriving DecidableEq, Repr
+
+def readEnumerated (d : EnumeratedObligationRule) :
+    String × String × List String × List String × List String :=
+  (d.preamble, d.verb, d.items, d.scope, d.crossRefs)
+
+def rule : EnumeratedObligationRule := { preamble := "The report", verb := "shall include", items := ["(1) specification, by State and by age group, of the numbers of eligible veterans, disabled veterans, special disabled veterans, eligible persons, recently separated veterans (as defined in ), and servicemembers transitioning to civilian careers who registered for assistance with, or who are identified as veterans by, the public employment service system and, for each of such categories, the numbers referred to and placed in permanent and other jobs, the numbers referred to and placed in jobs and job training programs supported by the Federal Government, the number who received intensive services, and the number who received some, and the number who received no, reportable service", "(2) a comparison of the rate of entered employment (as determined in a manner consistent with State performance measures applicable under section 136(b) of the Workforce Investment Act of 1998) for each of the categories of veterans and persons described in paragraph (1) of this subsection with such rate of entered employment (as so determined) for nonveterans of the same age groups registered for assistance with the public employment system in each State", "(3) any determination made by the Secretary during the preceding fiscal year under or subsection (a)(2) of this section and a statement of the reasons for such determination", "(4) a report on activities carried out during the preceding program year under", "(5) a report on the operation during the preceding program year of programs for the provision of employment and training services designed to meet the needs of eligible veterans and eligible persons, including an evaluation of the effectiveness of such programs during such program year in meeting the requirements of , the efficiency with which services were provided through such programs during such year, and such recommendations for further legislative action relating to veterans’ employment and training as the Secretary considers appropriate", "(6) a report on the operation during the preceding program year of the program of performance incentive awards for quality employment services under", "(7) performance measures for the provision of assistance under this chapter, including— (A) the percentage of participants in programs under this chapter who find employment before the end of the first 90-day period following their completion of the program", "(B) the percentage of participants described in subparagraph (A) who are employed during the first 180-day period following the period described in such subparagraph", "(C) the median earnings of participants described in subparagraph (A) during the period described in such subparagraph", "(D) the median earnings of participants described in subparagraph (B) during the period described in such subparagraph", "(E) the percentage of participants in programs under this chapter who obtain a certificate, degree, diploma, licensure, or industry-recognized credential relating to the program in which they participated under this chapter during the third 90-day period following their completion of the program"], scope := [], crossRefs := ["section 136(b)", "this chapter", "this section", "this subsection"] }
+
+theorem shardTransport3027 :
+    readEnumerated rule = ("The report", "shall include", ["(1) specification, by State and by age group, of the numbers of eligible veterans, disabled veterans, special disabled veterans, eligible persons, recently separated veterans (as defined in ), and servicemembers transitioning to civilian careers who registered for assistance with, or who are identified as veterans by, the public employment service system and, for each of such categories, the numbers referred to and placed in permanent and other jobs, the numbers referred to and placed in jobs and job training programs supported by the Federal Government, the number who received intensive services, and the number who received some, and the number who received no, reportable service", "(2) a comparison of the rate of entered employment (as determined in a manner consistent with State performance measures applicable under section 136(b) of the Workforce Investment Act of 1998) for each of the categories of veterans and persons described in paragraph (1) of this subsection with such rate of entered employment (as so determined) for nonveterans of the same age groups registered for assistance with the public employment system in each State", "(3) any determination made by the Secretary during the preceding fiscal year under or subsection (a)(2) of this section and a statement of the reasons for such determination", "(4) a report on activities carried out during the preceding program year under", "(5) a report on the operation during the preceding program year of programs for the provision of employment and training services designed to meet the needs of eligible veterans and eligible persons, including an evaluation of the effectiveness of such programs during such program year in meeting the requirements of , the efficiency with which services were provided through such programs during such year, and such recommendations for further legislative action relating to veterans’ employment and training as the Secretary considers appropriate", "(6) a report on the operation during the preceding program year of the program of performance incentive awards for quality employment services under", "(7) performance measures for the provision of assistance under this chapter, including— (A) the percentage of participants in programs under this chapter who find employment before the end of the first 90-day period following their completion of the program", "(B) the percentage of participants described in subparagraph (A) who are employed during the first 180-day period following the period described in such subparagraph", "(C) the median earnings of participants described in subparagraph (A) during the period described in such subparagraph", "(D) the median earnings of participants described in subparagraph (B) during the period described in such subparagraph", "(E) the percentage of participants in programs under this chapter who obtain a certificate, degree, diploma, licensure, or industry-recognized credential relating to the program in which they participated under this chapter during the third 90-day period following their completion of the program"], [], ["section 136(b)", "this chapter", "this section", "this subsection"]) := rfl
+
+#print axioms shardTransport3027
+end ce74208f0
+
+-- Registration of usc:us:38:4107 is Python-audited (2521 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title38.Sec4107

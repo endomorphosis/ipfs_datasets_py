@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title22
+import IPFSLogic.Global.Generated.Terms_Title22
+import IPFSLogic.Global.Generated.Edges_Title22
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title22.Sec8121
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:628d5343f936553b293b4b3515969fc7ef3ca97d5f94e669559166599fb4d452
+-- 22 U.S.C. § 8121 (kernel_status=pass)
+namespace c900b27c9
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "number_the_number", action := "be_kept", object := "kept", conditions := ["actor_qualifier_of_designated_united_states_representatives_accompanying_iaea_inspectors", "recipient_minimum_necessary", "scope_b"], exceptions := [], temporal := [] }
+
+theorem shardTransport6707 :
+    readRule rule = ("O", "number_the_number",
+      "be_kept", "kept",
+      ["actor_qualifier_of_designated_united_states_representatives_accompanying_iaea_inspectors", "recipient_minimum_necessary", "scope_b"], [],
+      []) := rfl
+
+#print axioms shardTransport6707
+end c900b27c9
+
+-- Registration of usc:us:22:8121 is Python-audited (7114 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title22.Sec8121

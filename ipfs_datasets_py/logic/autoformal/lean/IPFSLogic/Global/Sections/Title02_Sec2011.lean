@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title02
+import IPFSLogic.Global.Generated.Terms_Title02
+import IPFSLogic.Global.Generated.Edges_Title02
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title02.Sec2011
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:93834ad67309fe19d904c2e400645c642d494547f9ab1181debf4efd6b639019
+-- 2 U.S.C. § 2011 (kernel_status=pass)
+namespace c71d6e40b
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "unoccupied_space", action := "be_assigned", object := "assigned", conditions := ["condition_control_of_the_house_of_representatives", "locative_said_building", "manner_architect", "object_qualifier_of_the_capitol_under_the_direction_of_the_commission_plus"], exceptions := [], temporal := [] }
+
+theorem shardTransport945 :
+    readRule rule = ("O", "unoccupied_space",
+      "be_assigned", "assigned",
+      ["condition_control_of_the_house_of_representatives", "locative_said_building", "manner_architect", "object_qualifier_of_the_capitol_under_the_direction_of_the_commission_plus"], [],
+      []) := rfl
+
+#print axioms shardTransport945
+end c71d6e40b
+
+-- Registration of usc:us:2:2011 is Python-audited (2687 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title02.Sec2011

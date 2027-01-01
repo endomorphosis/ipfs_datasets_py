@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title16
+import IPFSLogic.Global.Generated.Terms_Title16
+import IPFSLogic.Global.Generated.Edges_Title16
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title16.Sec450ii
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:65deae00a429ff0ad4a21cc1182c575ff5ecde0dd083c999454e00f9061c468a
+-- 16 U.S.C. § 450ii (kernel_status=pass)
+namespace cc7cf7372
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "joshua_tree_national_monument", action := "comprise", object := "following_described_area_san_bernardino_meridian_township_1_south", conditions := ["locative_plus_3_south_range_8_east_township_1_add5a8fc", "locative_section_10_plus_the_portions_of_the_east_0baad9cb", "locative_section_14_thatm_portion_of_the_west_deception_camp_plus_dump_area", "locative_section_20_township_1_south_range_8_east_partly_unsurveyed_townships_2", "locative_section_27_township_1_south_range_6_east_sections_19", "locative_section_3_township_2_south_range_12_east_e2cc65c4", "locative_section_4_township_2_south_range_13_east_109b30fb", "locative_sections_5_plus_6_township_1_south_range_7_east_sections_1", "locative_state_of_california_established", "manner_proclamation_numbered_2193_of_august_10_1936", "object_qualifier_range_5_east_sections_22", "recipient_11_inclusive_plus_sections_14", "recipient_12_inclusive_partly_unsurveyed_plus_section_18_unsurveyed_20cacb9f", "recipient_14_inclusive_township_2_south_range_10_east_sections_25", "recipient_15_inclusive_unsurveyed_section_16_sections_19", "recipient_18_inclusive_partly_unsurveyed_township_1_south_range_15_east_sections_31", "recipient_18_inclusive_partly_unsurveyed_township_5_south_range_4a22a8e9", "recipient_18_inclusive_sections_22", "recipient_23_inclusive_plus_sections_26", "recipient_23_inclusive_section_24_unsurveyed_plus_sections_25", "recipient_24_inclusive_plus_sections_26", "recipient_26_inclusive_plus_sections_35_plus_36_township_39fc3003", "recipient_27_inclusive_plus_sections_34", "recipient_27_inclusive_plus_sections_34_35_plus_36_cb682067", "recipient_30_inclusive_thatm_portion_of_section_31_lying_8e297094", "recipient_34_inclusive_partly_unsurveyed_plus_portions_of_sections_eb7a546d", "recipient_35_inclusive_partly_unsurveyed_township_2_south_range_15_east_sections_2", "recipient_35_inclusive_township_2_south_range_9_east_sections_2", "recipient_36_inclusive_partly_unsurveyed_township_2_south_range_adbdd72b", "recipient_36_inclusive_partly_unsurveyed_township_3_south_range_13_east_sections_1", "recipient_36_inclusive_partly_unsurveyed_township_3_south_range_15_east_sections_1", "recipient_36_inclusive_partly_unsurveyed_township_3_south_range_2cfd8afd", "recipient_36_inclusive_partly_unsurveyed_townships_3_plus_4_ed31fbd7", "recipient_36_inclusive_township_2_south_range_5_east_855112c9", "recipient_36_inclusive_township_2_south_range_6_east_sections_1", "recipient_36_inclusive_township_2_south_range_7_east_071f8643", "recipient_36_inclusive_township_3_south_range_6_east_a199699c", "recipient_36_inclusive_unsurveyed_township_3_south_range_10_bf2d78ce", "recipient_36_inclusive_unsurveyed_townships_3_plus_4_south_71341adb", "recipient_4_inclusive_plus_9", "recipient_5_inclusive_plus_sections_11", "recipient_9_inclusive_sections_16", "recipient_north_right_of_way_line_of_the_colorado_19cb5fc9", "recipient_north_right_of_way_line_of_the_colorado_5ce4761c", "recipient_north_right_of_way_line_of_the_colorado_85ab6d19", "recipient_plus_10_lying_north_of_north_transmission_line_e8f121d1", "recipient_plus_19_unsurveyed_township_1_south_range_14_east_sections_33", "recipient_plus_31_unsurveyed_plus_township_3_south_range_cdcc3452", "recipient_plus_3_lying_north_of_north_transmission_line_d02a0c0d", "recipient_plus_dump_area"], exceptions := [], temporal := ["after_september_25_1950"] }
+
+theorem shardTransport6687 :
+    readRule rule = ("O", "joshua_tree_national_monument",
+      "comprise", "following_described_area_san_bernardino_meridian_township_1_south",
+      ["locative_plus_3_south_range_8_east_township_1_add5a8fc", "locative_section_10_plus_the_portions_of_the_east_0baad9cb", "locative_section_14_thatm_portion_of_the_west_deception_camp_plus_dump_area", "locative_section_20_township_1_south_range_8_east_partly_unsurveyed_townships_2", "locative_section_27_township_1_south_range_6_east_sections_19", "locative_section_3_township_2_south_range_12_east_e2cc65c4", "locative_section_4_township_2_south_range_13_east_109b30fb", "locative_sections_5_plus_6_township_1_south_range_7_east_sections_1", "locative_state_of_california_established", "manner_proclamation_numbered_2193_of_august_10_1936", "object_qualifier_range_5_east_sections_22", "recipient_11_inclusive_plus_sections_14", "recipient_12_inclusive_partly_unsurveyed_plus_section_18_unsurveyed_20cacb9f", "recipient_14_inclusive_township_2_south_range_10_east_sections_25", "recipient_15_inclusive_unsurveyed_section_16_sections_19", "recipient_18_inclusive_partly_unsurveyed_township_1_south_range_15_east_sections_31", "recipient_18_inclusive_partly_unsurveyed_township_5_south_range_4a22a8e9", "recipient_18_inclusive_sections_22", "recipient_23_inclusive_plus_sections_26", "recipient_23_inclusive_section_24_unsurveyed_plus_sections_25", "recipient_24_inclusive_plus_sections_26", "recipient_26_inclusive_plus_sections_35_plus_36_township_39fc3003", "recipient_27_inclusive_plus_sections_34", "recipient_27_inclusive_plus_sections_34_35_plus_36_cb682067", "recipient_30_inclusive_thatm_portion_of_section_31_lying_8e297094", "recipient_34_inclusive_partly_unsurveyed_plus_portions_of_sections_eb7a546d", "recipient_35_inclusive_partly_unsurveyed_township_2_south_range_15_east_sections_2", "recipient_35_inclusive_township_2_south_range_9_east_sections_2", "recipient_36_inclusive_partly_unsurveyed_township_2_south_range_adbdd72b", "recipient_36_inclusive_partly_unsurveyed_township_3_south_range_13_east_sections_1", "recipient_36_inclusive_partly_unsurveyed_township_3_south_range_15_east_sections_1", "recipient_36_inclusive_partly_unsurveyed_township_3_south_range_2cfd8afd", "recipient_36_inclusive_partly_unsurveyed_townships_3_plus_4_ed31fbd7", "recipient_36_inclusive_township_2_south_range_5_east_855112c9", "recipient_36_inclusive_township_2_south_range_6_east_sections_1", "recipient_36_inclusive_township_2_south_range_7_east_071f8643", "recipient_36_inclusive_township_3_south_range_6_east_a199699c", "recipient_36_inclusive_unsurveyed_township_3_south_range_10_bf2d78ce", "recipient_36_inclusive_unsurveyed_townships_3_plus_4_south_71341adb", "recipient_4_inclusive_plus_9", "recipient_5_inclusive_plus_sections_11", "recipient_9_inclusive_sections_16", "recipient_north_right_of_way_line_of_the_colorado_19cb5fc9", "recipient_north_right_of_way_line_of_the_colorado_5ce4761c", "recipient_north_right_of_way_line_of_the_colorado_85ab6d19", "recipient_plus_10_lying_north_of_north_transmission_line_e8f121d1", "recipient_plus_19_unsurveyed_township_1_south_range_14_east_sections_33", "recipient_plus_31_unsurveyed_plus_township_3_south_range_cdcc3452", "recipient_plus_3_lying_north_of_north_transmission_line_d02a0c0d", "recipient_plus_dump_area"], [],
+      ["after_september_25_1950"]) := rfl
+
+#print axioms shardTransport6687
+end cc7cf7372
+
+-- Registration of usc:us:16:450ii is Python-audited (10048 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title16.Sec450ii

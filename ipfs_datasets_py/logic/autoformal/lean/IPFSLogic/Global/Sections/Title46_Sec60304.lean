@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title46
+import IPFSLogic.Global.Generated.Terms_Title46
+import IPFSLogic.Global.Generated.Edges_Title46
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title46.Sec60304
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:2ea63fa993cfc277f49337458db55ae957cc30a8411190e23b512787afc2b880
+-- 46 U.S.C. § 60304 (kernel_status=pass)
+namespace ca03d1c8d
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "president", action := "suspend", object := "imposition", conditions := ["adjunct_vessels_of_thatm_country", "condition_cond_the_president_ism_satisfied_thatm_the_government_e47f586e", "object_qualifier_of_special_tonnage_taxes_plus_light_money_under_943c9546", "recipient_disadvantage_of_the_united_states"], exceptions := [], temporal := [] }
+
+theorem shardTransport2503 :
+    readRule rule = ("O", "president",
+      "suspend", "imposition",
+      ["adjunct_vessels_of_thatm_country", "condition_cond_the_president_ism_satisfied_thatm_the_government_e47f586e", "object_qualifier_of_special_tonnage_taxes_plus_light_money_under_943c9546", "recipient_disadvantage_of_the_united_states"], [],
+      []) := rfl
+
+#print axioms shardTransport2503
+end ca03d1c8d
+
+-- Registration of usc:us:46:60304 is Python-audited (2079 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title46.Sec60304

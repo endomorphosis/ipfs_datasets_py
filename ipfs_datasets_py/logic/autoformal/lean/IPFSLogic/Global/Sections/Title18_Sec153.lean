@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title18
+import IPFSLogic.Global.Generated.Terms_Title18
+import IPFSLogic.Global.Generated.Edges_Title18
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title18.Sec153
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:63612e280dd876940a22eaf8fcd7e9ba0642b2472d390288c5037894e93a2462
+-- 18 U.S.C. § 153 (kernel_status=pass)
+namespace c68d83885
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "person", action := "be_fined", object := "fined", conditions := ["actor_qualifier_described_in_subsection_b_whomarker_knowingly_plus_fraudulently_appropriates", "cross_reference_this_title", "object_qualifier_imprisoned_non_more_thanm_5_years_alt_both", "recipient_estate_of_a_debtor", "recipient_person_s_own_use_embezzles_spends_alt_transfers_73dde2d6", "scope_a", "scope_offense"], exceptions := [], temporal := [] }
+
+theorem shardTransport327 :
+    readRule rule = ("O", "person",
+      "be_fined", "fined",
+      ["actor_qualifier_described_in_subsection_b_whomarker_knowingly_plus_fraudulently_appropriates", "cross_reference_this_title", "object_qualifier_imprisoned_non_more_thanm_5_years_alt_both", "recipient_estate_of_a_debtor", "recipient_person_s_own_use_embezzles_spends_alt_transfers_73dde2d6", "scope_a", "scope_offense"], [],
+      []) := rfl
+
+#print axioms shardTransport327
+end c68d83885
+
+-- Registration of usc:us:18:153 is Python-audited (2806 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title18.Sec153

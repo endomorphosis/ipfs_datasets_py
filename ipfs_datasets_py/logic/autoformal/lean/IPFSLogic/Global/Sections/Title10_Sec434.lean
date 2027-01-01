@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title10
+import IPFSLogic.Global.Generated.Terms_Title10
+import IPFSLogic.Global.Generated.Edges_Title10
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title10.Sec434
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:3ead5af2bfe04e5da3926d728765ded6fff2d562bce232efcc26afa8ca318dc4
+-- 10 U.S.C. § 434 (kernel_status=pass)
+namespace cdf650df1
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "F", actor := "submission_toward_judicial_proceedings", action := "constitute", object := "waiver", conditions := ["adjunct_commercial_activity_undertaken_pursuant", "locative_connection", "locative_state_alt_other_legal_jurisdiction", "object_qualifier_of_the_defenses_plus_immunities_of_the_united_states", "recipient_this_subchapter"], exceptions := [], temporal := [] }
+
+theorem shardTransport8792 :
+    readRule rule = ("F", "submission_toward_judicial_proceedings",
+      "constitute", "waiver",
+      ["adjunct_commercial_activity_undertaken_pursuant", "locative_connection", "locative_state_alt_other_legal_jurisdiction", "object_qualifier_of_the_defenses_plus_immunities_of_the_united_states", "recipient_this_subchapter"], [],
+      []) := rfl
+
+#print axioms shardTransport8792
+end cdf650df1
+
+-- Registration of usc:us:10:434 is Python-audited (8268 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title10.Sec434

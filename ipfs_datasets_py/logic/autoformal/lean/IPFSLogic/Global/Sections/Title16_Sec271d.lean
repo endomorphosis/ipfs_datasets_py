@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title16
+import IPFSLogic.Global.Generated.Terms_Title16
+import IPFSLogic.Global.Generated.Edges_Title16
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title16.Sec271d
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:c01d7ec403d591af9e5a0806101cfb99004a51cd679e826c906f3473a84167ce
+-- 16 U.S.C. § 271d (kernel_status=pass)
+namespace cfa2b8167
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "administration", action := "be_exercised", object := "exercised", conditions := ["actor_coordination_protection_plus_development_of_the_canyonlands_national_park_90df5d47", "condition_subject_toward_the_provisions_of_this_subchapter", "manner_provisions_of_the_act_of_august_25_1916_2def6e3c", "manner_secretary_of_the_interior"], exceptions := [], temporal := [] }
+
+theorem shardTransport3192 :
+    readRule rule = ("O", "administration",
+      "be_exercised", "exercised",
+      ["actor_coordination_protection_plus_development_of_the_canyonlands_national_park_90df5d47", "condition_subject_toward_the_provisions_of_this_subchapter", "manner_provisions_of_the_act_of_august_25_1916_2def6e3c", "manner_secretary_of_the_interior"], [],
+      []) := rfl
+
+#print axioms shardTransport3192
+end cfa2b8167
+
+-- Registration of usc:us:16:271d is Python-audited (10048 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title16.Sec271d

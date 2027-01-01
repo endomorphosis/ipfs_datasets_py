@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title40
+import IPFSLogic.Global.Generated.Terms_Title40
+import IPFSLogic.Global.Generated.Edges_Title40
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title40.Sec3316
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:711cf31b4c36dcded17adabd8ae6439ff776f5bc1f98accc2b8629f1a446e4df
+-- 40 U.S.C. § 3316 (kernel_status=pass)
+namespace cffb9507e
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "O", actor := "report", action := "contain", object := "all_other_information", conditions := ["locative_prospectus_of_the_proposed_public_building_project_under", "object_qualifier_required", "recipient_be_included"], exceptions := [], temporal := [] }
+
+theorem shardTransport713 :
+    readRule rule = ("O", "report",
+      "contain", "all_other_information",
+      ["locative_prospectus_of_the_proposed_public_building_project_under", "object_qualifier_required", "recipient_be_included"], [],
+      []) := rfl
+
+#print axioms shardTransport713
+end cffb9507e
+
+-- Registration of usc:us:40:3316 is Python-audited (1027 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title40.Sec3316

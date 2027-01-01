@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title16
+import IPFSLogic.Global.Generated.Terms_Title16
+import IPFSLogic.Global.Generated.Edges_Title16
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title16.Sec6701
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:9af90c238ad3f0e38945a220448f6f40f71b9d6995a2b965e325c858a1b71d49
+-- 16 U.S.C. § 6701 (kernel_status=pass)
+namespace cc807eff7
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "P", actor := "there_ism_an_increasing_threat", action := "be_of", object := "commercial_value_13_ecologically_based_forest_plus_woodland_ecosystem_restoration", conditions := ["actor_qualifier_including_practices_toward_control_plus_prevent_wildfires_plus_the_failure", "actor_qualifier_of_wildfire_toward_millions_of_acres_of_forest_65602571", "actor_qualifier_plus_rangeland_arem_degraded_asm_a_direct_consequence_of_land_management_practices", "adjunct_1994_werem_made", "adjunct_8_years_having_already_elapsed_since_the_assessment_0e20108c", "adjunct_landscape_scale_will_a_improve_long_term_community_2f7802d1", "adjunct_overstocked_stands_thatm_disrupt_the_occurrence_of_frequent_be84c83a", "adjunct_reduction_of_excess_fuels_plus_thinning_of_subdominant_0584b63f", "adjunct_uncontrollable_wildfire_becomes_widespread", "locative_arizona_plus_56_percent_of_such_land", "locative_development_plus_implementation_of_wildfire_treatment", "locative_interior_west_5_the_number_size_plus_severity_of_wildfires", "locative_interior_west_arem_at_high_risk_of_wildfire_3efd2135", "locative_interior_west_arem_increasing_6_of_the_timberland", "locative_interior_west_estimated_thatm_only_a_15", "locative_national_forests", "locative_new_mexico_hasm_an_average_diameter_of_9", "locative_some_areas", "locative_states_of_arizona_plus_new_mexico_59_percent_of_such_land", "manner_forest_service", "purpose_a_the_design_implementation_monitoring", "purpose_economically_plus_environmentally_sustainable_uses_11_sustaining_the_b470e415", "purpose_effective_management_intervention", "purpose_future_generations_14_although_landscape_scale_restoration_ism_needed", "purpose_plus_adaptation_of_landscape_scale_restoration_treatments_plus_83af617e", "purpose_plus_g_protect_forests", "purpose_plus_resilience_of_these_systems_e_reduce_rehabilitation_8344f70a", "purpose_plus_their_associated_human_communities_requires_preventing_severe_wildfires", "purpose_wildfire_suppression", "purpose_wildfire_suppression_c_improve_resource_values_d_improve_the_ecological_integrity", "recipient_12_inches_diameter_at_breast_height_7_the_14b5bc61", "recipient_30_year_window_of_opportunity_exists", "recipient_effectively_reverse_degradation_scientific_understanding_of_landscape_scale_ae05d1a4", "recipient_forests_plus_communities_b_improve_wildlife_habitat_plus_800a7799", "recipient_habitat_of_threatened_plus_endangered_species_9_a_bea406df", "recipient_harvest_subdominant_trees", "recipient_plus_shrub_productivity_d_enhance_watershed_values_e_2899986e", "recipient_suppress_wildfires", "scope_1", "scope_congress_finds_thatm"], exceptions := [], temporal := ["before_damage", "before_the_wildfires_occur_plus_permitting_natural_low_intensity_ground_fires_12_more_natural_fire_regimes_cannot_be_accomplished", "during_fiscal_years_1990", "during_the_1990s_8_catastrophic_wildfires_a_endanger_homes_plus_communities_b_damage_plus_destroy_watersheds_plus_soils_plus_c_pose_a_serious_threat"] }
+
+theorem shardTransport10877 :
+    readRule rule = ("P", "there_ism_an_increasing_threat",
+      "be_of", "commercial_value_13_ecologically_based_forest_plus_woodland_ecosystem_restoration",
+      ["actor_qualifier_including_practices_toward_control_plus_prevent_wildfires_plus_the_failure", "actor_qualifier_of_wildfire_toward_millions_of_acres_of_forest_65602571", "actor_qualifier_plus_rangeland_arem_degraded_asm_a_direct_consequence_of_land_management_practices", "adjunct_1994_werem_made", "adjunct_8_years_having_already_elapsed_since_the_assessment_0e20108c", "adjunct_landscape_scale_will_a_improve_long_term_community_2f7802d1", "adjunct_overstocked_stands_thatm_disrupt_the_occurrence_of_frequent_be84c83a", "adjunct_reduction_of_excess_fuels_plus_thinning_of_subdominant_0584b63f", "adjunct_uncontrollable_wildfire_becomes_widespread", "locative_arizona_plus_56_percent_of_such_land", "locative_development_plus_implementation_of_wildfire_treatment", "locative_interior_west_5_the_number_size_plus_severity_of_wildfires", "locative_interior_west_arem_at_high_risk_of_wildfire_3efd2135", "locative_interior_west_arem_increasing_6_of_the_timberland", "locative_interior_west_estimated_thatm_only_a_15", "locative_national_forests", "locative_new_mexico_hasm_an_average_diameter_of_9", "locative_some_areas", "locative_states_of_arizona_plus_new_mexico_59_percent_of_such_land", "manner_forest_service", "purpose_a_the_design_implementation_monitoring", "purpose_economically_plus_environmentally_sustainable_uses_11_sustaining_the_b470e415", "purpose_effective_management_intervention", "purpose_future_generations_14_although_landscape_scale_restoration_ism_needed", "purpose_plus_adaptation_of_landscape_scale_restoration_treatments_plus_83af617e", "purpose_plus_g_protect_forests", "purpose_plus_resilience_of_these_systems_e_reduce_rehabilitation_8344f70a", "purpose_plus_their_associated_human_communities_requires_preventing_severe_wildfires", "purpose_wildfire_suppression", "purpose_wildfire_suppression_c_improve_resource_values_d_improve_the_ecological_integrity", "recipient_12_inches_diameter_at_breast_height_7_the_14b5bc61", "recipient_30_year_window_of_opportunity_exists", "recipient_effectively_reverse_degradation_scientific_understanding_of_landscape_scale_ae05d1a4", "recipient_forests_plus_communities_b_improve_wildlife_habitat_plus_800a7799", "recipient_habitat_of_threatened_plus_endangered_species_9_a_bea406df", "recipient_harvest_subdominant_trees", "recipient_plus_shrub_productivity_d_enhance_watershed_values_e_2899986e", "recipient_suppress_wildfires", "scope_1", "scope_congress_finds_thatm"], [],
+      ["before_damage", "before_the_wildfires_occur_plus_permitting_natural_low_intensity_ground_fires_12_more_natural_fire_regimes_cannot_be_accomplished", "during_fiscal_years_1990", "during_the_1990s_8_catastrophic_wildfires_a_endanger_homes_plus_communities_b_damage_plus_destroy_watersheds_plus_soils_plus_c_pose_a_serious_threat"]) := rfl
+
+#print axioms shardTransport10877
+end cc807eff7
+
+-- Registration of usc:us:16:6701 is Python-audited (10048 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title16.Sec6701

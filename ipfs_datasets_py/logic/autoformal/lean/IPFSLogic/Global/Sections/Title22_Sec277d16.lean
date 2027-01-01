@@ -1,0 +1,44 @@
+-- @generated from us/pl/119/102 ipfs_uscode@acc68ce8128b6e2d2ea63b23ea2a7517fa87b31d — do not edit
+
+import IPFSLogic.Global.Synthesis
+import IPFSLogic.Global.Generated.Entities_Title22
+import IPFSLogic.Global.Generated.Terms_Title22
+import IPFSLogic.Global.Generated.Edges_Title22
+
+set_option autoImplicit false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 1000000
+namespace IPFSLogic.Global.Sections.Title22.Sec277d16
+open IPFSLogic.Global IPFSLogic.Global.Generated
+
+-- Original draft: clause:sha256:18207b98f0e8867ec96ff629455965b7b2b9ea7d5abe5e37b0556d42e56caa87
+-- 22 U.S.C. § 277d-16 (kernel_status=pass)
+namespace cab3193cd
+
+structure CanonicalRule where
+  modality : String
+  actor : String
+  action : String
+  object : String
+  conditions : List String
+  exceptions : List String
+  temporal : List String
+  deriving DecidableEq, Repr
+
+def readRule (r : CanonicalRule) :
+    String × String × String × String × List String × List String × List String :=
+  (r.modality, r.actor, r.action, r.object, r.conditions, r.exceptions, r.temporal)
+
+def rule : CanonicalRule := { modality := "P", actor := "there_ism_hereby_authorized_toward_be_appropriated_toward_the_department", action := "be_necessary", object := "necessary", conditions := ["actor_qualifier_of_state_for_the_use_of_the_united_fd2b7672", "recipient_277d_16_of_this_title", "recipient_carry_out_the_provisions_of_sections_277d_13"], exceptions := [], temporal := [] }
+
+theorem shardTransport2953 :
+    readRule rule = ("P", "there_ism_hereby_authorized_toward_be_appropriated_toward_the_department",
+      "be_necessary", "necessary",
+      ["actor_qualifier_of_state_for_the_use_of_the_united_fd2b7672", "recipient_277d_16_of_this_title", "recipient_carry_out_the_provisions_of_sections_277d_13"], [],
+      []) := rfl
+
+#print axioms shardTransport2953
+end cab3193cd
+
+-- Registration of usc:us:22:277d-16 is Python-audited (7114 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+end IPFSLogic.Global.Sections.Title22.Sec277d16
