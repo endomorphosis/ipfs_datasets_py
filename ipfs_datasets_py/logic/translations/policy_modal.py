@@ -78,6 +78,7 @@ class EncodingKind(str, Enum):
     REIFIED_FOL = "reified_fol"
     ATP_TPTP = "atp_tptp"
     MODAL_HOL = "modal_hol"
+    HOL = "hol"
 
 
 class ReificationKind(str, Enum):
@@ -774,6 +775,143 @@ def build_authorization_to_secpal_edge() -> PolicyModalEdge:
             "norm:can_say_delegation",
             "norm:constraint_guards",
             "norm:authorization_decision_only",
+        ),
+        event_closure=("event_closure:not_applicable_authorization",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
+def build_authorization_secpal_to_higher_order_edge() -> PolicyModalEdge:
+    """Stratified SecPAL policy → higher-order inductive embedding (Lean-bound).
+
+    Statutory scope: delegations of authority, permits, and licenses once
+    lowered to stratified says/delegation atoms with explicit depths and
+    explicit deny; that IR lowering does not exist yet, so this contract
+    is the admission gate it must target. The target interpretation is
+    ``IPFSLogic.Authority``: depth-indexed ``Supports`` chains over
+    says/speaksFor/canSay with exclusion-as-deny. Silence-is-denial is
+    proven (``cycles_cannot_originate``), not assumed, so unlike the
+    Datalog sibling this edge needs no closed-world axiom. Axiom budget:
+    zero beyond Lean core (see Tests/Axioms.lean).
+    """
+
+    edge_id = "authorization_secpal_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "authorization",
+            profile_id="authorization_secpal_core",
+            fragment_id="authorization_stratified",
+            notation_id="secpal_controlled",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_secpal_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node("n_fact", "t_fact", disposition=NodeDisposition.PRESERVED),
+            _node("n_rule", "t_horn_prop", disposition=NodeDisposition.MAPPED),
+            _node("n_says", "t_says_atom", disposition=NodeDisposition.MAPPED),
+            _node(
+                "n_delegation",
+                "t_supports_inductive",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_deny",
+                "t_exclusion",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_query",
+                "t_allowed_goal",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_unstratified_negation",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="unstratified negation not admitted",
+            ),
+            _node(
+                "n_unbounded_delegation",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="delegation depth must be an explicit Supports index",
+            ),
+        ),
+        symbol_map=(
+            _symbol("may", "may", disposition=NodeDisposition.PRESERVED),
+            _symbol("role", "role", disposition=NodeDisposition.PRESERVED),
+            _symbol("speaks_for", "speaks_for", disposition=NodeDisposition.MAPPED),
+            _symbol("says", "says", disposition=NodeDisposition.MAPPED),
+            _symbol("can_say", "can_say", disposition=NodeDisposition.MAPPED),
+            _symbol("deny", "exclusion", disposition=NodeDisposition.MAPPED),
+        ),
+        required_source_node_ids=(
+            "n_fact",
+            "n_rule",
+            "n_says",
+            "n_delegation",
+            "n_deny",
+            "n_query",
+            "n_unstratified_negation",
+            "n_unbounded_delegation",
+        ),
+        required_source_symbol_ids=(
+            "may",
+            "role",
+            "speaks_for",
+            "says",
+            "can_say",
+            "deny",
+        ),
+        feature_preconditions=(
+            "feat_authorization_facts",
+            "feat_stratified_rules",
+            "feat_decision_query",
+            "feat_explicit_deny",
+            "feat_bounded_delegation",
+        ),
+        unsupported_constructs=(
+            "feat_unstratified_negation",
+            "feat_unbounded_delegation",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            closure_assumptions=("closure:stratified_negation",),
+            bounds=("bound:explicit_delegation_depth",),
+            other=(
+                "assumption:deny_overrides_explicit",
+                "assumption:faithful_secpal_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds stratified SecPAL says/delegation atoms as HOL "
+            "inductive Supports chains with exclusion-as-deny "
+            "(IPFSLogic.Authority); delegation depth is an explicit "
+            "index, silence-is-denial is proven, and the axiom budget "
+            "is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=("frame:not_applicable_authorization",),
+        norm_semantics=(
+            "norm:allow_deny_effects",
+            "norm:deny_overrides",
+            "norm:speaks_for_delegation",
+            "norm:silence_denies_proven",
+            "norm:delegation_depth_explicit",
         ),
         event_closure=("event_closure:not_applicable_authorization",),
         agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
@@ -1721,6 +1859,7 @@ def build_tdfol_to_fol_relational_edge() -> PolicyModalEdge:
 _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_authorization_to_datalog_edge,
     build_authorization_to_secpal_edge,
+    build_authorization_secpal_to_higher_order_edge,
     build_frame_logic_to_fol_edge,
     build_event_calculus_to_fol_edge,
     build_event_calculus_to_atp_edge,
@@ -1981,6 +2120,7 @@ __all__ = [
     "PolicyModalTranslationEdges",
     "PolicyModalTranslationError",
     "ReificationKind",
+    "build_authorization_secpal_to_higher_order_edge",
     "build_authorization_to_datalog_edge",
     "build_authorization_to_secpal_edge",
     "build_dcec_to_fol_reified_edge",

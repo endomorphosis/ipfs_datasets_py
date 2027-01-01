@@ -1457,6 +1457,21 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "authorization_to_higher_order",
+            "authorization",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("authorization",),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Stratified SecPAL says/delegation atoms to HOL inductive "
+                "Supports chains with exclusion-as-deny (theorem-preserving; "
+                "contract authorization_secpal_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 

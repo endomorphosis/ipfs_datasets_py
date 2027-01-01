@@ -908,12 +908,26 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "authorization",
+                    SupportLevel.TRANSLATED,
+                    fragments=("datalog",),
+                    properties=("authorization",),
+                    operations=("authorize", "translate"),
+                    translation_ids=("authorization_to_higher_order",),
+                    notes=(
+                        "Stratified SecPAL via the HOL inductive embedding "
+                        "(IPFSLogic.Authority); explicit depths and deny, "
+                        "zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
                 ),
             ),
             translation_ids=(
+                "authorization_to_higher_order",
                 "deontic_to_higher_order",
                 "temporal_to_higher_order",
             ),
