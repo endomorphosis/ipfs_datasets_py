@@ -46,6 +46,10 @@ documented in this file. Detailed historical notes also exist under
   level (90 entities, 89 `contains` edges), structure verified against the
   National Archives transcripts (`docs/constitution_census.json`);
   `Cert_Constitution` re-checked by kernel decide.
+- Constitution modification notes (M9): 9 `cites` edges from the Archives
+  amendment notes (e.g. amd11 → art3:sec2, amd20:sec3 → amd12), endpoints
+  verified against the census, full pairs in `docs/constitution_census.json`;
+  pipeline runbook in `docs/uscode_global_pipeline.md`.
 
 ### Migration notes (M5 legacy window)
 

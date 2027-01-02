@@ -273,7 +273,36 @@ def edgesConstitution : List Edge :=
       kind := .contains, evidence := "manual-census" },
     { src := { legalId := "const:us:amd26", release := constEnrolled },
       dst := { legalId := "const:us:amd26:sec2", release := constEnrolled },
-      kind := .contains, evidence := "manual-census" }
+      kind := .contains, evidence := "manual-census" },
+    -- M9: modification notes from the National Archives transcripts
+    -- (amendments-11-27; src amends/supersedes dst).
+    { src := { legalId := "const:us:amd11", release := constEnrolled },
+      dst := { legalId := "const:us:art3:sec2", release := constEnrolled },
+      kind := .cites, evidence := "archives-note" },
+    { src := { legalId := "const:us:amd12", release := constEnrolled },
+      dst := { legalId := "const:us:art2:sec1", release := constEnrolled },
+      kind := .cites, evidence := "archives-note" },
+    { src := { legalId := "const:us:amd13", release := constEnrolled },
+      dst := { legalId := "const:us:art4:sec2", release := constEnrolled },
+      kind := .cites, evidence := "archives-note" },
+    { src := { legalId := "const:us:amd14:sec2", release := constEnrolled },
+      dst := { legalId := "const:us:art1:sec2", release := constEnrolled },
+      kind := .cites, evidence := "archives-note" },
+    { src := { legalId := "const:us:amd16", release := constEnrolled },
+      dst := { legalId := "const:us:art1:sec9", release := constEnrolled },
+      kind := .cites, evidence := "archives-note" },
+    { src := { legalId := "const:us:amd17", release := constEnrolled },
+      dst := { legalId := "const:us:art1:sec3", release := constEnrolled },
+      kind := .cites, evidence := "archives-note" },
+    { src := { legalId := "const:us:amd20:sec2", release := constEnrolled },
+      dst := { legalId := "const:us:art1:sec4", release := constEnrolled },
+      kind := .cites, evidence := "archives-note" },
+    { src := { legalId := "const:us:amd20:sec3", release := constEnrolled },
+      dst := { legalId := "const:us:amd12", release := constEnrolled },
+      kind := .cites, evidence := "archives-note" },
+    { src := { legalId := "const:us:amd26:sec1", release := constEnrolled },
+      dst := { legalId := "const:us:amd14:sec2", release := constEnrolled },
+      kind := .cites, evidence := "archives-note" }
   ]
 
 end IPFSLogic.Global.Generated

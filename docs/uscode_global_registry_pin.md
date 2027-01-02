@@ -66,7 +66,8 @@ pin: changing it churns every `Sections/` file, so it changes only with a new
   (21 sections: I:10, II:4, III:3, IV:4; V–VII unsectioned) + 27 amendments
   (33 sections: XIII:2, XIV:5, XV:2, XVIII:3, XX:6, XXI:3, XXII–XXIV:2 each,
   XXV:4, XXVI:2; I–XII, XVI–XVII, XIX, XXVII unsectioned) = 90 entities,
-  89 `contains` edges, hand-authored in
+  89 `contains` edges + 9 modification `cites` edges (M9: Archives amendment
+  notes, e.g. amd11 → art3:sec2), hand-authored in
   `IPFSLogic/Global/Generated/*_Constitution.lean` with
   `manual-census` provenance. Structure verified against the National Archives
   transcripts (constitution / bill-of-rights / amendments-11-27, retrieved

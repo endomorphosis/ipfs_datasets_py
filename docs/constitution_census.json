@@ -45,5 +45,61 @@
   "https://www.archives.gov/founding-docs/amendments-11-27"
  ],
  "retrieved": "2027-01-01",
- "preamble": true
+ "preamble": true,
+ "modification_notes": [
+  {
+   "src": "const:us:amd11",
+   "dst": "const:us:art3:sec2",
+   "verb": "modified",
+   "source": "https://www.archives.gov/founding-docs/amendments-11-27"
+  },
+  {
+   "src": "const:us:amd12",
+   "dst": "const:us:art2:sec1",
+   "verb": "superseded",
+   "source": "https://www.archives.gov/founding-docs/amendments-11-27"
+  },
+  {
+   "src": "const:us:amd13",
+   "dst": "const:us:art4:sec2",
+   "verb": "superseded",
+   "source": "https://www.archives.gov/founding-docs/amendments-11-27"
+  },
+  {
+   "src": "const:us:amd14:sec2",
+   "dst": "const:us:art1:sec2",
+   "verb": "modified",
+   "source": "https://www.archives.gov/founding-docs/amendments-11-27"
+  },
+  {
+   "src": "const:us:amd16",
+   "dst": "const:us:art1:sec9",
+   "verb": "modified",
+   "source": "https://www.archives.gov/founding-docs/amendments-11-27"
+  },
+  {
+   "src": "const:us:amd17",
+   "dst": "const:us:art1:sec3",
+   "verb": "modified",
+   "source": "https://www.archives.gov/founding-docs/amendments-11-27"
+  },
+  {
+   "src": "const:us:amd20:sec2",
+   "dst": "const:us:art1:sec4",
+   "verb": "modified",
+   "source": "https://www.archives.gov/founding-docs/amendments-11-27"
+  },
+  {
+   "src": "const:us:amd20:sec3",
+   "dst": "const:us:amd12",
+   "verb": "superseded",
+   "source": "https://www.archives.gov/founding-docs/amendments-11-27"
+  },
+  {
+   "src": "const:us:amd26:sec1",
+   "dst": "const:us:amd14:sec2",
+   "verb": "modified",
+   "source": "https://www.archives.gov/founding-docs/amendments-11-27"
+  }
+ ]
 }
