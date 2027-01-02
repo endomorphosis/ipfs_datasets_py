@@ -28,6 +28,9 @@ def sectionModuleTitle20 : SectionModule :=
         EntityId.ofLegalId "title:54",
         EntityId.ofLegalId "usc:us:10:1073f",
         EntityId.ofLegalId "usc:us:10:1094",
+        EntityId.ofLegalId "usc:us:10:12301",
+        EntityId.ofLegalId "usc:us:10:688",
+        EntityId.ofLegalId "usc:us:15:1638",
         EntityId.ofLegalId "usc:us:15:9021",
         EntityId.ofLegalId "usc:us:18:220",
         EntityId.ofLegalId "usc:us:18:24",
@@ -37,7 +40,8 @@ def sectionModuleTitle20 : SectionModule :=
         EntityId.ofLegalId "usc:us:38:1703A",
         EntityId.ofLegalId "usc:us:42:1769a",
         EntityId.ofLegalId "usc:us:42:2991b-3",
-        EntityId.ofLegalId "usc:us:43:641a"
+        EntityId.ofLegalId "usc:us:43:641a",
+        EntityId.ofLegalId "usc:us:5:504"
       ] }
 
 end IPFSLogic.Global.Generated

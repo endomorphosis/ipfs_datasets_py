@@ -385,5 +385,5 @@ theorem shardTransport9908 :
 #print axioms shardTransport9908
 end c2ae6c4e9
 
--- Registration of usc:us:7:7913 is Python-audited (5640 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:7:7913 is Python-audited (5644 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title07.Sec7913

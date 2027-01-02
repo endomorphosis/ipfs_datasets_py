@@ -67,5 +67,5 @@ theorem shardTransport1733 :
 #print axioms shardTransport1733
 end cfc10ffcd
 
--- Registration of usc:us:43:3003 is Python-audited (2782 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:43:3003 is Python-audited (2783 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title43.Sec3003

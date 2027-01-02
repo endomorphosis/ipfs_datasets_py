@@ -212,5 +212,5 @@ theorem shardTransport10541 :
 #print axioms shardTransport10541
 end ce724c65f
 
--- Registration of usc:us:7:8314 is Python-audited (5640 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:7:8314 is Python-audited (5644 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title07.Sec8314

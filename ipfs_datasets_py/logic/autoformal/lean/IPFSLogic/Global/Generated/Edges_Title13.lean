@@ -230,6 +230,7 @@ def edgesTitle13 : List Edge :=
     { src := EntityId.ofLegalId "usc:us:22:3142", dst := EntityId.ofLegalId "title:13", kind := .cites, evidence := "clause:sha256:dfe7729ecb6b16a2d5693f74033a438c861d122a71f6324289e2d1c3bd703516" },
     { src := EntityId.ofLegalId "usc:us:42:2000f", dst := EntityId.ofLegalId "title:13", kind := .cites, evidence := "clause:sha256:6a6da8972c1138a5f0304d3a84fb41da3596cced91757465e9ef5c12b474d24e" },
     { src := EntityId.ofLegalId "usc:us:52:10507", dst := EntityId.ofLegalId "title:13", kind := .cites, evidence := "clause:sha256:4c9db07573a53c748a4d55f1416ba695a0a4ae607d6a26589134af7450b84339" },
+    { src := EntityId.ofLegalId "usc:us:52:10507", dst := EntityId.ofLegalId "usc:us:13:9", kind := .cites, evidence := "clause:sha256:4c9db07573a53c748a4d55f1416ba695a0a4ae607d6a26589134af7450b84339|inferred-from-context" },
     { src := EntityId.ofLegalId "usc:us:6:665a", dst := EntityId.ofLegalId "title:13", kind := .cites, evidence := "clause:sha256:4010476d32d43d4040f6d710ab12c5872b9d01d61b10782082dd932c550852bb" }
   ]
 

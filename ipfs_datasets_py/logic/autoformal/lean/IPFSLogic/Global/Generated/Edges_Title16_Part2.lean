@@ -9,6 +9,7 @@ namespace IPFSLogic.Global.Generated
 
 def edgesTitle16Part2 : List Edge :=
   [
+    { src := EntityId.ofLegalId "usc:us:16:459f-2", dst := EntityId.ofLegalId "source:802f83bbfe2a95d821dab7931d68de935fc166306bb1bce51422583caf581bce", kind := .hasSource, evidence := "1afb96c96e9166940193f5e1a3b11d4156ec3d9c4238ec54b2606a053775362a" },
     { src := EntityId.ofLegalId "usc:us:16:459f-3", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "e6bfce49e428d469cf1ee3b96c850418be43a2301180074927bbf127b2b7974e" },
     { src := EntityId.ofLegalId "usc:us:16:459f-3", dst := EntityId.ofLegalId "source:38f3bc272a14c40065aad4427e9c1d184f29c07c2e80ca0a8ffd480f71a92d1a", kind := .hasSource, evidence := "96fa5295e103e27bf3b40bba756f876c9a222c0514a116cb731c3a2f74b4c01a" },
     { src := EntityId.ofLegalId "usc:us:16:459f-4", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "50576ee372962f75daebfecba3b8befc64e8c3ce129ca63b30b3ec1f0bcd8ef9" },
@@ -568,6 +569,7 @@ def edgesTitle16Part2 : List Edge :=
     { src := EntityId.ofLegalId "usc:us:16:460l-17", dst := EntityId.ofLegalId "title:16", kind := .cites, evidence := "clause:sha256:f28606031b42b904e4581e937755e3d19771e1bffa8ecd9a503f16d3d4bff03a" },
     { src := EntityId.ofLegalId "usc:us:16:460l-17", dst := EntityId.ofLegalId "title:54", kind := .cites, evidence := "clause:sha256:9b8d7c6700d0508a93630ec5f48819e7f03773efa67785c8b779ad32b05c87be" },
     { src := EntityId.ofLegalId "usc:us:16:460l-17", dst := EntityId.ofLegalId "usc:us:16:460", kind := .cites, evidence := "clause:sha256:9b8d7c6700d0508a93630ec5f48819e7f03773efa67785c8b779ad32b05c87be" },
+    { src := EntityId.ofLegalId "usc:us:16:460l-17", dst := EntityId.ofLegalId "usc:us:54:200306", kind := .cites, evidence := "clause:sha256:9b8d7c6700d0508a93630ec5f48819e7f03773efa67785c8b779ad32b05c87be|inferred-from-context+subsection-folded" },
     { src := EntityId.ofLegalId "usc:us:16:460l-18", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "23f08107ad765e2aebac7e436e9aec2a4f052c8e6bf03dc9f9acce0f54ef228d" },
     { src := EntityId.ofLegalId "usc:us:16:460l-18", dst := EntityId.ofLegalId "source:d5839dbecb15c35fbc6430ae86a2bb949df4150fd29dc0d815f03971dc231f66", kind := .hasSource, evidence := "2ccf49d4c48b047813e8debde7907c45573aa3065cdfe9dd7b35e83b5bb970eb" },
     { src := EntityId.ofLegalId "usc:us:16:460l-19", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "a3ed228e4ce748c7b97e3d0aa1350d290733ca1e0c91d5062582e016fca50003" },
@@ -5006,9 +5008,7 @@ def edgesTitle16Part2 : List Edge :=
     { src := EntityId.ofLegalId "usc:us:16:8521", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "669e9bc8e0f1f00a2554b12110b42ad45fd799a5d9cd85389609e8f732aea163" },
     { src := EntityId.ofLegalId "usc:us:16:8521", dst := EntityId.ofLegalId "source:a18d5d25ca45b694a71383c1454529cf339e49634b57ae967dcaa6d1d79a44cc", kind := .hasSource, evidence := "3e42b3c0ac8e88ce675b941d6b15e07cb365bd8b4072ef1e48e8f1b2c6bbedbe" },
     { src := EntityId.ofLegalId "usc:us:16:8531", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "bf37e2bd0a1334b660fc99851cb97537d09057cc85455c03de906f4569c61511" },
-    { src := EntityId.ofLegalId "usc:us:16:8531", dst := EntityId.ofLegalId "source:0db70e3f6aea5b12fb2b69f36ebac1676d8c1390938e87710ac31b763d2bd45f", kind := .hasSource, evidence := "d42a6ca43b11987cdd8d9994bd2e6b6e6799d0d8b9a963a0b9f1ebd535930a66" },
-    { src := EntityId.ofLegalId "usc:us:16:8541", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "8207c41b3a5d5efab443aa4d14db170b211b56e057bc29be6d50244671eca571" },
-    { src := EntityId.ofLegalId "usc:us:16:8541", dst := EntityId.ofLegalId "source:eacc43c7d770b3d875a645fb8fa6e9ab3b76a00a06855203f0ede3b9926f338f", kind := .hasSource, evidence := "4dac58b027f03c843d604d17eec03be2c2e1eea9985f49e76ddd1c4ada1bb5ff" }
+    { src := EntityId.ofLegalId "usc:us:16:8531", dst := EntityId.ofLegalId "source:0db70e3f6aea5b12fb2b69f36ebac1676d8c1390938e87710ac31b763d2bd45f", kind := .hasSource, evidence := "d42a6ca43b11987cdd8d9994bd2e6b6e6799d0d8b9a963a0b9f1ebd535930a66" }
   ]
 
 end IPFSLogic.Global.Generated

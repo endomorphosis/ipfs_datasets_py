@@ -60,6 +60,12 @@ documented in this file. Detailed historical notes also exist under
   once (transient-flake mitigation, logic verified by simulation). Negative
   findings recorded: chapter entities blocked on cross-edition join (2024
   corpus vs 119/102 graph at 70%), doc-centric KG files redundant.
+- Context disambiguation (M12): same-title misses with 2+ holders resolve
+  when the source rule links the section to exactly one holder title in a
+  single string (CFR-vetoed, `|inferred-from-context`); +107 resolutions,
+  185,129 edges, closure 1,673/0. Corrected the M10 miss-bucket table
+  (stale pre-regen probe; artifacts were always right), documented the
+  unfired `ff-folded` path, fixed a stale `usesTerm` comment.
 
 ### Migration notes (M5 legacy window)
 

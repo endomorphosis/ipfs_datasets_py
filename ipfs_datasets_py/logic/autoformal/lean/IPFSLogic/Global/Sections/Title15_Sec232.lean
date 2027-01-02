@@ -62,5 +62,5 @@ theorem shardTransport2632 :
 #print axioms shardTransport2632
 end cbf1ec51d
 
--- Registration of usc:us:15:232 is Python-audited (5441 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:15:232 is Python-audited (5449 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title15.Sec232

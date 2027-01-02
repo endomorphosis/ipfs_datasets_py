@@ -20,9 +20,14 @@ def sectionModuleTitle34 : SectionModule :=
         EntityId.ofLegalId "title:42",
         EntityId.ofLegalId "title:5",
         EntityId.ofLegalId "title:8",
+        EntityId.ofLegalId "usc:us:18:922",
         EntityId.ofLegalId "usc:us:19:574",
         EntityId.ofLegalId "usc:us:20:10005",
-        EntityId.ofLegalId "usc:us:29:705"
+        EntityId.ofLegalId "usc:us:22:7102",
+        EntityId.ofLegalId "usc:us:22:7105",
+        EntityId.ofLegalId "usc:us:29:705",
+        EntityId.ofLegalId "usc:us:42:10606",
+        EntityId.ofLegalId "usc:us:8:1252"
       ] }
 
 end IPFSLogic.Global.Generated

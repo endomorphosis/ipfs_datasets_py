@@ -33,5 +33,5 @@ theorem shardTransport888 :
 #print axioms shardTransport888
 end c4272e367
 
--- Registration of usc:us:34:11295a is Python-audited (1632 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:34:11295a is Python-audited (1637 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title34.Sec11295a

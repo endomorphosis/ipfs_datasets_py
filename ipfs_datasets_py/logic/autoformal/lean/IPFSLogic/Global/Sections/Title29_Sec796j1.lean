@@ -96,5 +96,5 @@ theorem shardTransport4183 :
 #print axioms shardTransport4183
 end cf5ed7ed1
 
--- Registration of usc:us:29:796j-1 is Python-audited (1714 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:29:796j-1 is Python-audited (1718 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title29.Sec796j1

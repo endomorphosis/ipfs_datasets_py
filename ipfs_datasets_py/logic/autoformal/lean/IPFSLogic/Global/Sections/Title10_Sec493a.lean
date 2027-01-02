@@ -62,5 +62,5 @@ theorem shardTransport9375 :
 #print axioms shardTransport9375
 end c40ad6d7e
 
--- Registration of usc:us:10:493a is Python-audited (8329 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:10:493a is Python-audited (8331 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title10.Sec493a

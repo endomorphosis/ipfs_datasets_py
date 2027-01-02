@@ -125,5 +125,5 @@ theorem shardTransport1206 :
 #print axioms shardTransport1206
 end c43b6a920
 
--- Registration of usc:us:15:1666c is Python-audited (5441 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:15:1666c is Python-audited (5449 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title15.Sec1666c

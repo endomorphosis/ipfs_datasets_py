@@ -96,5 +96,5 @@ theorem shardTransport3021 :
 #print axioms shardTransport3021
 end cca1d2c9d
 
--- Registration of usc:us:49:30304 is Python-audited (3070 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:49:30304 is Python-audited (3074 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title49.Sec30304

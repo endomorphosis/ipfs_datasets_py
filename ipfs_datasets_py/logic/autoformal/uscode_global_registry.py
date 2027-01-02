@@ -41,6 +41,7 @@ from uscode_global_citeref import (  # noqa: E402
     evidence_for as citeref_evidence,
 )
 from uscode_global_citeref import resolve as resolve_citeref  # noqa: E402
+from uscode_global_citeref import rule_strings as citeref_context  # noqa: E402
 
 NODETYPE_TO_KIND = {
     "source_package": "sourcePackage",
@@ -316,12 +317,14 @@ def build_ir(
                         "surface": surface,
                         "definitionRef": row["clause_id"],
                     }
-            # Mined citation edges from cross_ref_targets (M7, extended M10).
+            # Mined citation edges from cross_ref_targets (M7, M10, M12).
             # Needs the global entity set: only in keep_all runs.
             if keep_all and rule is not None and legal_id in entities:
-                for raw in rule.get("cross_ref_targets") or []:
+                targets = rule.get("cross_ref_targets") or []
+                context = citeref_context(rule) if targets else None
+                for raw in targets:
                     kind, target, note = resolve_citeref(
-                        raw, legal_id, title, entities, code_index
+                        raw, legal_id, title, entities, code_index, context
                     )
                     cite_stats[kind] = cite_stats.get(kind, 0) + 1
                     if kind == "cites":

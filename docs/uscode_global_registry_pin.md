@@ -143,6 +143,52 @@ means/includes/excludes (8,641/1,155/150).
   closure now 1,586 imports, 0 unexported. Also fixed: evidence no longer
   doubles the `clause:` prefix (`clause:clause:` → `clause:`).
 
+## M12 context disambiguation
+
+- Same-title section misses with 2+ holders now consult the source rule's
+  own strings: when exactly one holder title shares a single string with
+  the section number (`section N ... of title T`), the cite resolves with
+  `|inferred-from-context` (plus `+subsection-folded` when the raw carries
+  hierarchy: 51 plain + 56 compound = 107 new resolutions, 97 new edges
+  after dedup; total 185,129; unresolved 7,660 → 7,553; closure 1,673/0).
+- Precision guards, each earned by a probed failure: strings mentioning
+  CFR are vetoed (CFR titles are a different code — a Title 16 CFR mention
+  nearly mis-resolved a cite); no title-after-section order constraint
+  (anaphoric `section 3555 of that title` forms put the title first, and
+  the linkage is genuine); multi-linked (3) stay unresolved.
+- A first loose co-occurrence probe (126 hits over rule+Lean text) was
+  rejected for mixing genuine linkages with bare-slot coincidences; the
+  shipped rule mines rule_json only, never generated Lean text.
+- Also M12: fixed the stale M0 `usesTerm`/`definesTerm` comment in
+  `Edges.lean` (those predicates were never added — terms ride in
+  `Term`/`ScopedDefinition`); the M11 retry pass proved itself on its
+  first real run (titles 50, 29, 49 failed transiently, all green on
+  retry, `M3C-DONE fail=0`).
+
+## TRUE citation-resolution table (M10 regen, corrected M12)
+
+An M12 recount caught stale reporting: the M10 turn's miss-bucket table was
+probed from the pre-regen misses file, not the shipped IR. The Lean
+artifacts were always correct (built from the true regen); only the prose
+table was stale. Authoritative counts, recomputed from
+`build/global_registry.json` plus a full `resolve()` replay over all
+21,238 `cross_ref_targets` (7,672 cites resolutions → 6,341+ edges after
+per-key dedup; 6,013 self-skips):
+
+- cites: same-title 2,250; subsection-folded 2,563; containing-title 1,408;
+  title-node 1,263; unique-code-wide 81 (→75 edges); from-context (M12) 107.
+- unresolved 7,553 (M12): `this subsection` 3,204; `this chapter` 2,368;
+  chapter/part/subchapter/paragraph/subsection forms 1,079; section-form
+  898 (747 ambiguous 2+ holders, 151 nowhere); phantom `title:62` 4.
+- unparsed: 0 (paren repair + multi-letter suffixes cleared the last ~21).
+- `ff-folded` fallback UNFIRED on this corpus: 5 `Nff` raws hit literal
+  `Nff` sections; no stem fallback ever triggered. The rule stays as
+  defensive code, documented here.
+- Nowhere-classification (M12): 150 of 151 section-form nowheres are
+  phantoms (absent from both the 119/102 graph and the 2024 corpus); 1
+  appears in the 2024 corpus only (repealed/renumbered since, or a 2024
+  artifact — recorded, not merged, per the edition rule).
+
 ## M11 reachability demo + negative findings
 
 - `Tests/GlobalTitle01.lean` now proves real two-hop `Reach` over generated

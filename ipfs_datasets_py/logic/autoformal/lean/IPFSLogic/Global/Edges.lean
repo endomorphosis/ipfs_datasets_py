@@ -1,8 +1,8 @@
 import IPFSLogic.Global.Registry
 
 /- Typed cross-reference edges. Exactly the six M0-reconciled predicates;
-   `usesTerm`/`definesTerm` arrive with the M2 drafts join, as a reviewed
-   breaking change, not a silent extension. -/
+   draft terms ride in `Term`/`ScopedDefinition` (M2), not as edge kinds —
+   no `usesTerm`/`definesTerm` predicates were ever added. -/
 set_option autoImplicit false
 namespace IPFSLogic.Global
 

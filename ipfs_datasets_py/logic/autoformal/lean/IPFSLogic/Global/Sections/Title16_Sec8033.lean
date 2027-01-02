@@ -38,5 +38,5 @@ theorem shardTransport12032 :
 #print axioms shardTransport12032
 end c72aa6c3d
 
--- Registration of usc:us:16:8033 is Python-audited (10073 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:16:8033 is Python-audited (10075 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title16.Sec8033

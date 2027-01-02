@@ -1353,6 +1353,7 @@ def edgesTitle02 : List Edge :=
     { src := EntityId.ofLegalId "title:2", dst := EntityId.ofLegalId "usc:us:2:938", kind := .contains, evidence := "6c3cf2e357f919fd7f2fb5214d1eeb33a18e17fc8afb5a1ced782d550ffbbd76" },
     { src := EntityId.ofLegalId "title:2", dst := EntityId.ofLegalId "usc:us:2:939", kind := .contains, evidence := "51b1e1792a4dd9624e30957cd1a58313137112575df38cf773064e2805a6c7b0" },
     { src := EntityId.ofLegalId "usc:us:12:1772c", dst := EntityId.ofLegalId "title:2", kind := .cites, evidence := "clause:sha256:1ed957b43e4251930d9196cd94dbbfd211bf93e35d052643399a904df423c54e" },
+    { src := EntityId.ofLegalId "usc:us:12:1772c", dst := EntityId.ofLegalId "usc:us:2:906", kind := .cites, evidence := "clause:sha256:1ed957b43e4251930d9196cd94dbbfd211bf93e35d052643399a904df423c54e|inferred-from-context+subsection-folded" },
     { src := EntityId.ofLegalId "usc:us:22:2403", dst := EntityId.ofLegalId "usc:us:2:142d", kind := .cites, evidence := "clause:sha256:89bd5a103f62fe7e404070ef5f81d7471b24399dd9c2f119027e8d52187ee231|inferred-unique-code-wide" },
     { src := EntityId.ofLegalId "usc:us:2:1", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "eb8395e29dc138e7c8c1fd4d6ffb24af2e47d056ca2ac2a50b44dec59026131a" },
     { src := EntityId.ofLegalId "usc:us:2:1", dst := EntityId.ofLegalId "source:47bc44e93ccdf4189d9d7128d7381ce2987e556742b93f3f2875529ad3b555d8", kind := .hasSource, evidence := "d82de2820e1743a3fa7b87a68a23a9aee32cc9d7551edcae6c5573b8d0828593" },

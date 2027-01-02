@@ -62,5 +62,5 @@ theorem shardTransport762 :
 #print axioms shardTransport762
 end c653d3a1a
 
--- Registration of usc:us:52:10501 is Python-audited (348 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:52:10501 is Python-audited (349 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title52.Sec10501

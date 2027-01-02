@@ -270,5 +270,5 @@ theorem shardTransport2111 :
 #print axioms shardTransport2111
 end ca0cf039d
 
--- Registration of usc:us:21:360bbb-4b is Python-audited (1538 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:21:360bbb-4b is Python-audited (1541 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title21.Sec360bbb4b
