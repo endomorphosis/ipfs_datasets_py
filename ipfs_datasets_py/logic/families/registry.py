@@ -1580,6 +1580,21 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "dcec_to_higher_order",
+            "dcec",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("theorem", "validity"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "DCEC attitudes and agent-indexed duties to HOL box "
+                "modalities over per-agent frames (theorem-preserving; "
+                "contract dcec_cognitive_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 

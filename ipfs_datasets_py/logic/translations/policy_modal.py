@@ -2328,6 +2328,194 @@ def build_dcec_to_fol_reified_edge() -> PolicyModalEdge:
     )
 
 
+def build_dcec_cognitive_to_higher_order_edge() -> PolicyModalEdge:
+    """DCEC attitudes + agent-indexed duties → HOL embedding (Lean-bound).
+
+    Statutory scope: mens rea ascriptions ("knowingly", "willfully",
+    "with intent"), agent-indexed duties ("the Secretary shall"),
+    known-duty/notice structure, and duty-to-intention bridges, over
+    the event-calculus substrate the EC contract already covers. The
+    target interpretation is the cognitive fragment of
+    ``IPFSLogic.DCEC``: five attitudes as agent-indexed box
+    modalities with K detachment, factive knowledge from explicit
+    reflexivity, knowledge-to-belief from explicit inclusion, and the
+    ``Adopts`` duty-intention bridge as an explicit hypothesis —
+    plus the ``mistaken_belief`` countermodel pinning belief's
+    non-factivity. Knowledge gets T only: S5 (symmetry, axiom 5)
+    fails closed, as do Hohfeldian positions (carried but
+    uninterpreted), common knowledge, and attitude dynamics. Axiom
+    budget: zero beyond Lean core (see Tests/Axioms.lean).
+    """
+
+    edge_id = "dcec_cognitive_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "dcec",
+            profile_id="dcec_cognitive_static",
+            fragment_id="dcec_attitudes_duties",
+            notation_id="dcec_surface",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_dcec_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node(
+                "n_knows", "t_box_agent", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_believes",
+                "t_box_agent",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_intends",
+                "t_box_agent",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_desires",
+                "t_box_agent",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_goals", "t_box_agent", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_owes", "t_ideal_agent", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_may_agent",
+                "t_may_agent",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_barred",
+                "t_barred_agent",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_adopts",
+                "t_adopts_hyp",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_hohfeld_position",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="Hohfeldian positions carried but uninterpreted (no theorems)",
+            ),
+            _node(
+                "n_s5_knowledge",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="S5 knowledge needs symmetry/axiom-5 (only factivity covered)",
+            ),
+            _node(
+                "n_common_knowledge",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="common knowledge fixed-point not admitted",
+            ),
+            _node(
+                "n_attitude_dynamics",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="attitude revision dynamics not admitted (static snapshot)",
+            ),
+        ),
+        symbol_map=(
+            _symbol("knows", "knows", disposition=NodeDisposition.MAPPED),
+            _symbol(
+                "believes", "believes", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol(
+                "intends", "intends", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol("owes", "owes", disposition=NodeDisposition.MAPPED),
+            _symbol("agent", "agent", disposition=NodeDisposition.PRESERVED),
+        ),
+        required_source_node_ids=(
+            "n_knows",
+            "n_believes",
+            "n_intends",
+            "n_desires",
+            "n_goals",
+            "n_owes",
+            "n_may_agent",
+            "n_barred",
+            "n_adopts",
+            "n_hohfeld_position",
+            "n_s5_knowledge",
+            "n_common_knowledge",
+            "n_attitude_dynamics",
+        ),
+        required_source_symbol_ids=(
+            "knows",
+            "believes",
+            "intends",
+            "owes",
+            "agent",
+        ),
+        feature_preconditions=(
+            "feat_agent_attitudes",
+            "feat_factive_knowledge",
+            "feat_agent_indexed_duties",
+            "feat_known_duties",
+            "feat_duty_intention_bridge",
+            "feat_mens_rea",
+        ),
+        unsupported_constructs=(
+            "feat_hohfeld_positions",
+            "feat_s5_knowledge",
+            "feat_common_knowledge",
+            "feat_attitude_dynamics",
+            "feat_shadowprover_extensions",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:agent_indexed_accessibility",),
+            other=(
+                "assumption:reflexive_knowledge_explicit",
+                "assumption:adopts_bridge_explicit",
+                "assumption:faithful_dcec_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds DCEC attitudes and agent-indexed duties as HOL "
+            "box modalities over per-agent frames (IPFSLogic.DCEC); "
+            "factivity and duty-intention bridges are explicit "
+            "hypotheses, S5/Hohfeld/dynamics fail closed, and the "
+            "axiom budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.MODAL_HOL,
+        frame_conditions=("frame:agent_kripke_frames",),
+        norm_semantics=(
+            "norm:agent_indexed_obligation",
+            "norm:agent_indexed_permission",
+            "norm:known_duty_factive",
+            "norm:mens_rea_knowledge",
+            "norm:belief_nonfactive",
+        ),
+        event_closure=(
+            "event_closure:history_supplied_complete",
+            "event_closure:nat_time_points",
+            "event_closure:attitudes_static_snapshot",
+        ),
+        agent_indices=AgentIndexPolicy.MULTI_AGENT_INDEXED,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 def build_tdfol_to_fol_relational_edge() -> PolicyModalEdge:
     """TDFOL (temporal deontic FOL) → relational FOL with time + norms."""
 
@@ -2960,6 +3148,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_epistemic_to_fol_relational_edge,
     build_intention_to_fol_reified_edge,
     build_dcec_to_fol_reified_edge,
+    build_dcec_cognitive_to_higher_order_edge,
     build_tdfol_to_fol_relational_edge,
     build_tdfol_composite_to_higher_order_edge,
     build_propositional_exact_to_higher_order_edge,
@@ -3218,6 +3407,7 @@ __all__ = [
     "build_authorization_to_datalog_edge",
     "build_authorization_to_secpal_edge",
     "build_datalog_positive_to_higher_order_edge",
+    "build_dcec_cognitive_to_higher_order_edge",
     "build_dcec_to_fol_reified_edge",
     "build_deontic_sdl_to_higher_order_edge",
     "build_deontic_to_fol_reified_edge",

@@ -1020,6 +1020,20 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "dcec",
+                    SupportLevel.TRANSLATED,
+                    fragments=("deontic", "event_calculus", "modal", "quantifiers"),
+                    properties=("theorem", "validity"),
+                    operations=("prove", "translate"),
+                    translation_ids=("dcec_to_higher_order",),
+                    notes=(
+                        "DCEC attitudes and agent-indexed duties via "
+                        "per-agent box modalities (IPFSLogic.DCEC); "
+                        "factivity and bridges explicit, S5/Hohfeld/dynamics "
+                        "excluded, zero axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
@@ -1028,6 +1042,7 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
             translation_ids=(
                 "authorization_to_higher_order",
                 "datalog_to_higher_order",
+                "dcec_to_higher_order",
                 "deontic_to_higher_order",
                 "event_calculus_to_higher_order",
                 "first_order_to_higher_order",
