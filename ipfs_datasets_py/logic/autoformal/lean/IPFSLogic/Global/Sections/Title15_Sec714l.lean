@@ -33,5 +33,5 @@ theorem shardTransport7524 :
 #print axioms shardTransport7524
 end c0154badb
 
--- Registration of usc:us:15:714l is Python-audited (5438 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:15:714l is Python-audited (5441 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title15.Sec714l

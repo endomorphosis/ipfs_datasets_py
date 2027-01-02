@@ -270,5 +270,5 @@ theorem shardTransport26505 :
 #print axioms shardTransport26505
 end c8a18a6cf
 
--- Registration of usc:us:42:300j-19b is Python-audited (16613 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:42:300j-19b is Python-audited (16634 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title42.Sec300j19b

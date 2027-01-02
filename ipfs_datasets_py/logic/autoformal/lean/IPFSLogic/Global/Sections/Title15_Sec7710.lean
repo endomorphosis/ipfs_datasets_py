@@ -38,5 +38,5 @@ theorem shardTransport8158 :
 #print axioms shardTransport8158
 end c2d41ee61
 
--- Registration of usc:us:15:7710 is Python-audited (5438 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:15:7710 is Python-audited (5441 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title15.Sec7710

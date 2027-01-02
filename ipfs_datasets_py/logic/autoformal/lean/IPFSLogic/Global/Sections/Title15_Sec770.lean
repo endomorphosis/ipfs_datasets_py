@@ -67,5 +67,5 @@ theorem shardTransport8107 :
 #print axioms shardTransport8107
 end cc7b74a5e
 
--- Registration of usc:us:15:770 is Python-audited (5438 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:15:770 is Python-audited (5441 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title15.Sec770

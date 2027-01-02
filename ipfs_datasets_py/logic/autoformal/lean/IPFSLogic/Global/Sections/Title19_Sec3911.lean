@@ -62,5 +62,5 @@ theorem shardTransport2799 :
 #print axioms shardTransport2799
 end c9ae14dfa
 
--- Registration of usc:us:19:3911 is Python-audited (2297 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:19:3911 is Python-audited (2300 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title19.Sec3911

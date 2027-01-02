@@ -31,6 +31,7 @@ def sectionModuleTitle38 : SectionModule :=
         EntityId.ofLegalId "usc:us:12:1735g",
         EntityId.ofLegalId "usc:us:12:2803",
         EntityId.ofLegalId "usc:us:15:1022a",
+        EntityId.ofLegalId "usc:us:20:1128a",
         EntityId.ofLegalId "usc:us:26:414",
         EntityId.ofLegalId "usc:us:26:6428",
         EntityId.ofLegalId "usc:us:26:6428A",

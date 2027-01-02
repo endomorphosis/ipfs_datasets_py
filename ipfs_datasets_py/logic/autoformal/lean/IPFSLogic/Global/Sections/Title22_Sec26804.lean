@@ -120,5 +120,5 @@ theorem shardTransport2385 :
 #print axioms shardTransport2385
 end c978d7937
 
--- Registration of usc:us:22:2680-4 is Python-audited (7126 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:22:2680-4 is Python-audited (7142 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title22.Sec26804

@@ -110,5 +110,5 @@ theorem shardTransport7672 :
 #print axioms shardTransport7672
 end cec0c4ef4
 
--- Registration of usc:us:15:717x is Python-audited (5438 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:15:717x is Python-audited (5441 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title15.Sec717x

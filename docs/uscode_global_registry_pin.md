@@ -127,6 +127,22 @@ means/includes/excludes (8,641/1,155/150).
   (Synthesis + Entities); the unused Terms/Edges imports that coupled 40k
   files to every shard rebuild are gone.
 
+## M10 resolver yield expansion
+
+- Multi-letter section suffixes (`1395ww`, `77jjj(b)(1)`), balanced-paren
+  repair in both directions (`section 581)` → `581`, `section 354(a` →
+  `354(a)`), `ff` handling (literal `300ff` wins when it exists, else
+  `|ff-folded` to the stem), bare `subsection N` → same-section skip.
+- Same-title misses with exactly one code-wide holder resolve with an
+  `|inferred-unique-code-wide` marker (81 refs, e.g. Title 10 citing
+  `section 5596` → 5 USC 5596); ambiguous (846) and nowhere (151) stay
+  unresolved. Folded/inferred evidence carries `|subsection-folded`,
+  `|ff-folded`, or `|inferred-unique-code-wide` markers; raw strings stay
+  recoverable via the `clause:` evidence join.
+- Yield: 7,565 resolved refs → 6,341 `cites` edges (total 185,032);
+  closure now 1,586 imports, 0 unexported. Also fixed: evidence no longer
+  doubles the `clause:` prefix (`clause:clause:` → `clause:`).
+
 ## Graph appendix titles
 
 Titles `18a` and `5a` exist in the graph (19 + 13 entities) but have no

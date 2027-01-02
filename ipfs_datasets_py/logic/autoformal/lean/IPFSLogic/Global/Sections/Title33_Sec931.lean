@@ -154,5 +154,5 @@ theorem shardTransport4434 :
 #print axioms shardTransport4434
 end c794df697
 
--- Registration of usc:us:33:931 is Python-audited (3101 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:33:931 is Python-audited (3102 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title33.Sec931

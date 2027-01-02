@@ -38,5 +38,5 @@ theorem shardTransport10964 :
 #print axioms shardTransport10964
 end c4b3e443c
 
--- Registration of usc:us:16:677 is Python-audited (10070 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:16:677 is Python-audited (10073 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title16.Sec677

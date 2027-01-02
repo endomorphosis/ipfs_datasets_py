@@ -50,6 +50,11 @@ documented in this file. Detailed historical notes also exist under
   amendment notes (e.g. amd11 → art3:sec2, amd20:sec3 → amd12), endpoints
   verified against the census, full pairs in `docs/constitution_census.json`;
   pipeline runbook in `docs/uscode_global_pipeline.md`.
+- Resolver yield expansion (M10): multi-letter suffixes, bidirectional
+  paren repair, `ff`-literal-first, bare-subsection skips, and
+  unique-code-wide fallback for same-title misses (81, marked
+  `|inferred-unique-code-wide`); 6,341 mined `cites` edges (total 185,032),
+  closure 1,586/0; fixed doubled `clause:clause:` evidence prefix.
 
 ### Migration notes (M5 legacy window)
 

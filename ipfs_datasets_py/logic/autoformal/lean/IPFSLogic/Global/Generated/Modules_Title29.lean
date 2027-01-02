@@ -15,6 +15,7 @@ def sectionModuleTitle29 : SectionModule :=
     imports :=
       [
         EntityId.ofLegalId "title:11",
+        EntityId.ofLegalId "title:12",
         EntityId.ofLegalId "title:15",
         EntityId.ofLegalId "title:26",
         EntityId.ofLegalId "title:28",

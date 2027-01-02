@@ -212,5 +212,5 @@ theorem shardTransport25437 :
 #print axioms shardTransport25437
 end c2a7f38f5
 
--- Registration of usc:us:42:300ff-51 is Python-audited (16613 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:42:300ff-51 is Python-audited (16634 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title42.Sec300ff51

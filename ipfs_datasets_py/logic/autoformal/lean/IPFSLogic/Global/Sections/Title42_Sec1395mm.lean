@@ -1482,5 +1482,5 @@ theorem shardTransport6595 :
 #print axioms shardTransport6595
 end cb5b06acd
 
--- Registration of usc:us:42:1395mm is Python-audited (16613 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:42:1395mm is Python-audited (16634 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title42.Sec1395mm

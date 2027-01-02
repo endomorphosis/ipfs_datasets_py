@@ -13,7 +13,7 @@ open IPFSLogic.Global
 
 def titleGraph50 : LegalGraph := ⟨entitiesTitle50, termsTitle50, edgesTitle50⟩
 
--- Shard above kernel decide budget (77610810 ops > 100000):
+-- Shard above kernel decide budget (77709753 ops > 100000):
 -- well-formedness is checked by uscode_global_audit.py (edgeWf/orphan
 -- audits), which gates the build. No WellFormed claim is made here.
 end IPFSLogic.Global.Generated

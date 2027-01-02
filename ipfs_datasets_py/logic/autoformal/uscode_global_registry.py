@@ -27,6 +27,7 @@ import argparse
 import glob
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -36,6 +37,9 @@ HERE = Path(__file__).resolve().parent
 PIN_PATH = HERE / "uscode_global_pin.json"
 
 sys.path.insert(0, str(HERE))
+from uscode_global_citeref import (  # noqa: E402
+    evidence_for as citeref_evidence,
+)
 from uscode_global_citeref import resolve as resolve_citeref  # noqa: E402
 
 NODETYPE_TO_KIND = {
@@ -249,8 +253,17 @@ def build_ir(
     orphans = {"graph_nodes_without_draft": [], "drafts_without_graph_node": []}
     shapes: dict[str, int] = {}
     cite_stats: dict[str, int] = {}
+    cite_notes: dict[str, int] = {}
     mined_seen: set[tuple[str, str, str]] = set()
     unresolved_cites: list[dict] = []
+    # Section-number -> titles holding it (unique-code-wide fallback, M10).
+    code_index: dict[str, set[str]] | None = None
+    if keep_all:
+        code_index = {}
+        for ident in entities:
+            match = re.fullmatch(r"usc:us:(\d+[a-z]?):(\d+[a-z]*)", ident)
+            if match:
+                code_index.setdefault(match.group(2), set()).add(match.group(1))
     if titles is not None:
         draft_titles = titles
     else:
@@ -303,15 +316,16 @@ def build_ir(
                         "surface": surface,
                         "definitionRef": row["clause_id"],
                     }
-            # Mined citation edges from cross_ref_targets (M7). Needs the
-            # global entity set: only in keep_all runs (per-title runs skip).
+            # Mined citation edges from cross_ref_targets (M7, extended M10).
+            # Needs the global entity set: only in keep_all runs.
             if keep_all and rule is not None and legal_id in entities:
                 for raw in rule.get("cross_ref_targets") or []:
                     kind, target, note = resolve_citeref(
-                        raw, legal_id, title, entities
+                        raw, legal_id, title, entities, code_index
                     )
                     cite_stats[kind] = cite_stats.get(kind, 0) + 1
                     if kind == "cites":
+                        cite_notes[note] = cite_notes.get(note, 0) + 1
                         key = (legal_id, target, "cites")
                         if key not in mined_seen:
                             mined_seen.add(key)
@@ -320,7 +334,9 @@ def build_ir(
                                     "src": legal_id,
                                     "dst": target,
                                     "kind": "cites",
-                                    "evidence": f"clause:{row['clause_id']}",
+                                    "evidence": citeref_evidence(
+                                        row["clause_id"], note
+                                    ),
                                 }
                             )
                     elif kind == "unresolved":
@@ -342,6 +358,7 @@ def build_ir(
     print(f"rule shapes: {dict(sorted(shapes.items()))}")
     if cite_stats:
         print(f"mined cites: {dict(sorted(cite_stats.items()))}")
+        print(f"cite notes: {dict(sorted(cite_notes.items()))}")
 
     ir = {
         "release": release,

@@ -96,5 +96,5 @@ theorem shardTransport854 :
 #print axioms shardTransport854
 end c88aa563a
 
--- Registration of usc:us:41:8705 is Python-audited (567 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:41:8705 is Python-audited (569 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title41.Sec8705

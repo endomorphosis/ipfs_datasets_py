@@ -67,5 +67,5 @@ theorem shardTransport13485 :
 #print axioms shardTransport13485
 end cdf723ebd
 
--- Registration of usc:us:10:950a is Python-audited (8317 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:10:950a is Python-audited (8329 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title10.Sec950a

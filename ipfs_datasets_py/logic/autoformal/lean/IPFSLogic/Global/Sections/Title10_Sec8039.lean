@@ -294,5 +294,5 @@ theorem shardTransport11374 :
 #print axioms shardTransport11374
 end ccd8dad06
 
--- Registration of usc:us:10:8039 is Python-audited (8317 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:10:8039 is Python-audited (8329 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title10.Sec8039

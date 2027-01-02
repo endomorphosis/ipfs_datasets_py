@@ -62,5 +62,5 @@ theorem shardTransport840 :
 #print axioms shardTransport840
 end c76d8c9cb
 
--- Registration of usc:us:41:8504 is Python-audited (567 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:41:8504 is Python-audited (569 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title41.Sec8504

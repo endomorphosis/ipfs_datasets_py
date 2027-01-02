@@ -67,5 +67,5 @@ theorem shardTransport760 :
 #print axioms shardTransport760
 end c99bd7c5d
 
--- Registration of usc:us:11:701 is Python-audited (617 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:11:701 is Python-audited (618 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title11.Sec701
