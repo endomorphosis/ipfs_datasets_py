@@ -3903,6 +3903,181 @@ def build_fol_enumerated_records_to_higher_order_edge() -> PolicyModalEdge:
     )
 
 
+def build_fol_fee_records_to_higher_order_edge() -> PolicyModalEdge:
+    """Statutory fee records → HOL entry embedding (Lean-bound).
+
+    Statutory scope: fee items ("For [trigger], [amount][unit]") and
+    fee schedules (ordered items plus a joiner label) as linkable
+    records with opaque phrases (``IPFSLogic.FeeRecord``). Amounts
+    are never parsed — no arithmetic and no currency or unit claims
+    — schedule conjunction is explicitly unclaimed, and
+    cross-reference resolution and scope semantics fail closed.
+    Axiom budget: zero beyond Lean core (see Tests/Axioms.lean).
+    """
+
+    edge_id = "fol_fee_records_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "first_order",
+            profile_id="fol_fee_records",
+            fragment_id="fol_fee",
+            notation_id="fee_surface",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_fee_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node(
+                "n_fee_item",
+                "t_item_record",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_trigger",
+                "t_trigger_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_amount",
+                "t_amount_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_unit",
+                "t_unit_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_fee_schedule",
+                "t_schedule_record",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_items",
+                "t_items_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_joiner",
+                "t_joiner_label",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_scope_bound",
+                "t_scope_index",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_amount_arithmetic",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="amounts unparsed: no arithmetic or currency claims",
+            ),
+            _node(
+                "n_conjunction",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="schedule conjunction unclaimed",
+            ),
+            _node(
+                "n_cross_reference",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="references unresolved",
+            ),
+            _node(
+                "n_scope_semantics",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="scope labels uninterpreted beyond index",
+            ),
+        ),
+        symbol_map=(
+            _symbol(
+                "trigger",
+                "trigger_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _symbol(
+                "amount", "amount_opaque", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol("unit", "unit_opaque", disposition=NodeDisposition.MAPPED),
+            _symbol(
+                "items",
+                "items_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _symbol(
+                "joiner", "joiner_label", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol("scope", "scope", disposition=NodeDisposition.MAPPED),
+        ),
+        required_source_node_ids=(
+            "n_fee_item",
+            "n_trigger",
+            "n_amount",
+            "n_unit",
+            "n_fee_schedule",
+            "n_items",
+            "n_joiner",
+            "n_scope_bound",
+            "n_amount_arithmetic",
+            "n_conjunction",
+            "n_cross_reference",
+            "n_scope_semantics",
+        ),
+        required_source_symbol_ids=(
+            "trigger",
+            "amount",
+            "unit",
+            "items",
+            "joiner",
+            "scope",
+        ),
+        feature_preconditions=(
+            "feat_fee_records",
+            "feat_amount_labels",
+            "feat_scope_bound",
+        ),
+        unsupported_constructs=(
+            "feat_amount_arithmetic",
+            "feat_conjunctive_force",
+            "feat_cross_reference_resolution",
+            "feat_scope_semantics",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:fee_scope_entry_index",),
+            other=(
+                "assumption:amounts_opaque",
+                "assumption:faithful_fee_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds statutory fee items and schedules as HOL "
+            "records with opaque amounts (IPFSLogic.FeeRecord); "
+            "amounts are unparsed labels, schedule conjunction is "
+            "unclaimed, and the axiom budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=("frame:not_applicable_fee",),
+        norm_semantics=("norm:not_applicable_fee",),
+        event_closure=("event_closure:not_applicable_fee",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Catalog
 # ---------------------------------------------------------------------------
@@ -3935,6 +4110,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_fol_definition_records_to_higher_order_edge,
     build_fol_constitutive_records_to_higher_order_edge,
     build_fol_enumerated_records_to_higher_order_edge,
+    build_fol_fee_records_to_higher_order_edge,
 )
 
 
@@ -4202,6 +4378,7 @@ __all__ = [
     "build_fol_constitutive_records_to_higher_order_edge",
     "build_fol_definition_records_to_higher_order_edge",
     "build_fol_enumerated_records_to_higher_order_edge",
+    "build_fol_fee_records_to_higher_order_edge",
     "build_fol_many_sorted_to_higher_order_edge",
     "build_frame_logic_positive_to_higher_order_edge",
     "build_frame_logic_to_fol_edge",

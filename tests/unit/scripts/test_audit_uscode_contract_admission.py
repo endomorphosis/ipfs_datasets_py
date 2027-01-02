@@ -280,6 +280,96 @@ def test_rejects_malformed_enumerated_records() -> None:
         assert verdict["reason"] == reason, override
 
 
+def _fee_item_rule(**overrides: object) -> str:
+    rule: dict[str, object] = {
+        "amount": "500",
+        "cross_ref_targets": [],
+        "kind": "fee_item",
+        "scope_labels": ["(B)"],
+        "trigger": "For a month",
+        "unit_suffix": "",
+    }
+    rule.update(overrides)
+    return json.dumps(rule)
+
+
+def _fee_schedule_rule(**overrides: object) -> str:
+    rule: dict[str, object] = {
+        "cross_ref_targets": [],
+        "items": ["(A) operation one", "(B) operation two"],
+        "joiner": "; ",
+        "kind": "fee_schedule",
+        "scope_labels": ["(2)"],
+    }
+    rule.update(overrides)
+    return json.dumps(rule)
+
+
+def test_admits_fee_items_and_schedules() -> None:
+    module = _load_module()
+    item_verdict = module.classify_row(
+        _row(
+            selected_route="statutory_fee_item_embedding",
+            rule_json=_fee_item_rule(),
+        )
+    )
+    assert item_verdict["verdict"] == "admitted"
+    assert item_verdict["contract_id"] == module.ADMITTED_FEE_CONTRACT
+    assert item_verdict["evidence"]["record_shape"] == "fee_item"
+    unit_verdict = module.classify_row(
+        _row(
+            selected_route="statutory_fee_item_embedding",
+            rule_json=_fee_item_rule(unit_suffix="per bushel"),
+        )
+    )
+    assert unit_verdict["verdict"] == "admitted"
+    assert unit_verdict["evidence"]["has_unit"] is True
+    schedule_verdict = module.classify_row(
+        _row(
+            selected_route="statutory_fee_schedule_embedding",
+            rule_json=_fee_schedule_rule(),
+        )
+    )
+    assert schedule_verdict["verdict"] == "admitted"
+    assert schedule_verdict["contract_id"] == module.ADMITTED_FEE_CONTRACT
+    assert schedule_verdict["evidence"]["record_shape"] == "fee_schedule"
+    assert schedule_verdict["evidence"]["item_count"] == 2
+
+
+def test_rejects_malformed_fee_records() -> None:
+    module = _load_module()
+    item_cases = [
+        ({"kind": "norm"}, "fee_item_bad_kind"),
+        ({"trigger": ""}, "fee_item_missing_trigger_amount"),
+        ({"amount": ""}, "fee_item_missing_trigger_amount"),
+        ({"unit_suffix": None}, "fee_item_missing_trigger_amount"),
+        ({"cross_ref_targets": ["1 USC 1"]}, "fee_item_has_crossrefs"),
+    ]
+    for override, reason in item_cases:
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_fee_item_embedding",
+                rule_json=_fee_item_rule(**override),
+            )
+        )
+        assert verdict["reason"] == reason, override
+    schedule_cases = [
+        ({"kind": "norm"}, "fee_schedule_bad_kind"),
+        ({"items": []}, "fee_schedule_missing_items_joiner"),
+        ({"items": ["(A) one", ""]}, "fee_schedule_missing_items_joiner"),
+        ({"joiner": ""}, "fee_schedule_missing_items_joiner"),
+        ({"cross_ref_targets": ["1 USC 1"]}, "fee_schedule_has_crossrefs"),
+    ]
+    for override, reason in schedule_cases:
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_fee_schedule_embedding",
+                rule_json=_fee_schedule_rule(**override),
+            )
+        )
+        assert verdict["reason"] == reason, override
+
+
 def test_rejects_malformed_definitions() -> None:
     module = _load_module()
     cases = [

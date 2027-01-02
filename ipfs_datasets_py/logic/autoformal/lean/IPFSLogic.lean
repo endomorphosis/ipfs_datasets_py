@@ -74,6 +74,7 @@ import IPFSLogic.RefinedNorm
 import IPFSLogic.DefinedTerm
 import IPFSLogic.ConstitutiveStmt
 import IPFSLogic.EnumBundle
+import IPFSLogic.FeeRecord
 import IPFSLogic.Fairness
 import IPFSLogic.USCode.FairWorkflow
 import IPFSLogic.FrameProgram

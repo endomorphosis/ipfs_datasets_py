@@ -7,7 +7,7 @@ rejected with a fail-closed reason. Admitted contract ids are resolved
 against the live catalogs; the audit fails if a contract id vanishes.
 
 Admission is shape-based, not route-based: contracts admit fragments,
-producers emit routes. Six classes admit today, disjoint by
+producers emit routes. Seven classes admit today, disjoint by
 construction: the unconditioned single norm under the deontic SDL
 contract; the qualified-only single norm (no scope) under the
 deontic qualified-atom contract; the role/scoped single norm
@@ -23,9 +23,13 @@ opaque phrases under the FOL constitutive-records contract; and
 the enumerated record (shall-led verb, non-empty string preamble,
 non-empty list of non-empty string items, no cross-references) as
 a linkable ordered bundle with opaque items — conjunction
-explicitly unclaimed — under the FOL enumerated-records contract.
-Everything else is rejected with the reason that names the missing
-lowering.
+explicitly unclaimed — under the FOL enumerated-records contract;
+and the fee item (non-empty string trigger and amount, string unit,
+no cross-references) and the fee schedule (non-empty item list,
+non-empty joiner, no cross-references) as linkable records with
+opaque amounts — arithmetic explicitly unclaimed — under the FOL
+fee-records contract. Everything else is rejected with the reason
+that names the missing lowering.
 
 Reads one title shard at a time (bounded memory); writes a deterministic
 JSON summary and optional per-row JSONL verdicts.
@@ -54,6 +58,7 @@ ADMITTED_SCOPED_ROLES_CONTRACT = "deontic_scoped_roles_to_higher_order"
 ADMITTED_DEFINITION_CONTRACT = "fol_definition_records_to_higher_order"
 ADMITTED_CONSTITUTIVE_CONTRACT = "fol_constitutive_records_to_higher_order"
 ADMITTED_ENUMERATED_CONTRACT = "fol_enumerated_records_to_higher_order"
+ADMITTED_FEE_CONTRACT = "fol_fee_records_to_higher_order"
 
 QUALIFIER_PREFIXES = frozenset({"actor_qualifier", "object_qualifier"})
 ROLE_FIRST_SEGMENTS = frozenset(
@@ -124,6 +129,27 @@ _ENUMERATED_KEYS = frozenset(
         "preamble",
         "scope_labels",
         "verb",
+    }
+)
+
+_FEE_ITEM_KEYS = frozenset(
+    {
+        "amount",
+        "cross_ref_targets",
+        "kind",
+        "scope_labels",
+        "trigger",
+        "unit_suffix",
+    }
+)
+
+_FEE_SCHEDULE_KEYS = frozenset(
+    {
+        "cross_ref_targets",
+        "items",
+        "joiner",
+        "kind",
+        "scope_labels",
     }
 )
 
@@ -222,6 +248,10 @@ def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
         return classify_constitutive_row(base, rule)
     if isinstance(rule, dict) and set(rule) == _ENUMERATED_KEYS:
         return classify_enumerated_row(base, rule)
+    if isinstance(rule, dict) and set(rule) == _FEE_ITEM_KEYS:
+        return classify_fee_item_row(base, rule)
+    if isinstance(rule, dict) and set(rule) == _FEE_SCHEDULE_KEYS:
+        return classify_fee_schedule_row(base, rule)
     if not isinstance(rule, dict) or set(rule) != _CANONICAL_KEYS:
         return {
             **base,
@@ -533,6 +563,113 @@ def classify_enumerated_row(
             ),
             "item_count": len(items),
             "preamble_chars": len(preamble),
+        },
+    }
+
+
+def _fee_scope_labels(rule: Mapping[str, Any]) -> list[str]:
+    scope_labels = rule.get("scope_labels") or ()
+    return list(scope_labels) if isinstance(scope_labels, list) else []
+
+
+def classify_fee_item_row(
+    base: Mapping[str, Any], rule: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Classify one fee-item row (trigger/amount opaque, unit maybe empty)."""
+
+    if rule.get("kind") != "fee_item":
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "fee_item_bad_kind",
+            "evidence": {"kind": rule.get("kind")},
+        }
+    trigger = rule.get("trigger")
+    amount = rule.get("amount")
+    unit = rule.get("unit_suffix")
+    if (
+        not isinstance(trigger, str)
+        or not trigger
+        or not isinstance(amount, str)
+        or not amount
+        or not isinstance(unit, str)
+    ):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "fee_item_missing_trigger_amount",
+            "evidence": {
+                "has_trigger": bool(trigger),
+                "has_amount": bool(amount),
+            },
+        }
+    cross_refs = rule.get("cross_ref_targets") or ()
+    if cross_refs:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "fee_item_has_crossrefs",
+            "evidence": {"cross_ref_count": len(cross_refs)},
+        }
+    return {
+        **base,
+        "verdict": "admitted",
+        "contract_id": ADMITTED_FEE_CONTRACT,
+        "evidence": {
+            "record_shape": "fee_item",
+            "scope_labels": _fee_scope_labels(rule),
+            "trigger_chars": len(trigger),
+            "has_unit": bool(unit),
+        },
+    }
+
+
+def classify_fee_schedule_row(
+    base: Mapping[str, Any], rule: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Classify one fee-schedule row (ordered items, joiner required)."""
+
+    if rule.get("kind") != "fee_schedule":
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "fee_schedule_bad_kind",
+            "evidence": {"kind": rule.get("kind")},
+        }
+    items = rule.get("items")
+    joiner = rule.get("joiner")
+    if (
+        not isinstance(items, list)
+        or not items
+        or not all(isinstance(item, str) and item for item in items)
+        or not isinstance(joiner, str)
+        or not joiner
+    ):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "fee_schedule_missing_items_joiner",
+            "evidence": {
+                "has_items": bool(items),
+                "has_joiner": bool(joiner),
+            },
+        }
+    cross_refs = rule.get("cross_ref_targets") or ()
+    if cross_refs:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "fee_schedule_has_crossrefs",
+            "evidence": {"cross_ref_count": len(cross_refs)},
+        }
+    return {
+        **base,
+        "verdict": "admitted",
+        "contract_id": ADMITTED_FEE_CONTRACT,
+        "evidence": {
+            "record_shape": "fee_schedule",
+            "scope_labels": _fee_scope_labels(rule),
+            "item_count": len(items),
         },
     }
 
