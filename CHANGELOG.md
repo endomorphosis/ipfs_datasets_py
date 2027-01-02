@@ -42,6 +42,10 @@ documented in this file. Detailed historical notes also exist under
   dropped. Sections files import only Synthesis + Entities. Deliberately NOT
   shipped: regex `ScopedDefinition` bodies (definition bodies are prose; only
   9/9,946 exactly denote terms — see pin doc).
+- Constitution sections (M8): census extended to article/amendment section
+  level (90 entities, 89 `contains` edges), structure verified against the
+  National Archives transcripts (`docs/constitution_census.json`);
+  `Cert_Constitution` re-checked by kernel decide.
 
 ### Migration notes (M5 legacy window)
 

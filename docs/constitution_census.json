@@ -1,0 +1,49 @@
+{
+ "articles": {
+  "art1": 10,
+  "art2": 4,
+  "art3": 3,
+  "art4": 4,
+  "art5": 0,
+  "art6": 0,
+  "art7": 0
+ },
+ "amendments_sectioned": {
+  "amd13": 2,
+  "amd14": 5,
+  "amd15": 2,
+  "amd18": 3,
+  "amd20": 6,
+  "amd21": 3,
+  "amd22": 2,
+  "amd23": 2,
+  "amd24": 2,
+  "amd25": 4,
+  "amd26": 2
+ },
+ "amendments_unsectioned": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  16,
+  17,
+  19,
+  27
+ ],
+ "sources": [
+  "https://www.archives.gov/founding-docs/constitution-transcript",
+  "https://www.archives.gov/founding-docs/bill-of-rights-transcript",
+  "https://www.archives.gov/founding-docs/amendments-11-27"
+ ],
+ "retrieved": "2027-01-01",
+ "preamble": true
+}

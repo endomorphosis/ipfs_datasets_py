@@ -62,12 +62,17 @@ pin: changing it churns every `Sections/` file, so it changes only with a new
   Both are reviewed breaking changes to the closed M0 taxonomies, approved
   with this milestone; the generator's schema-diff gate still fails on any
   further unreviewed constructor.
-- Census: `const:us` root + `preamble` + `art1..7` + `amd1..27` (36 entities,
-  35 `contains` edges), hand-authored in
+- Census (M8: extended to sections): `const:us` root + `preamble` + 7 articles
+  (21 sections: I:10, II:4, III:3, IV:4; V–VII unsectioned) + 27 amendments
+  (33 sections: XIII:2, XIV:5, XV:2, XVIII:3, XX:6, XXI:3, XXII–XXIV:2 each,
+  XXV:4, XXVI:2; I–XII, XVI–XVII, XIX, XXVII unsectioned) = 90 entities,
+  89 `contains` edges, hand-authored in
   `IPFSLogic/Global/Generated/*_Constitution.lean` with
-  `manual-census` provenance. Article/amendment *section* level is deferred:
-  no section census source is wired yet. No terms (no `rule_json`), no cites
-  (cites would be legal interpretation, not census).
+  `manual-census` provenance. Structure verified against the National Archives
+  transcripts (constitution / bill-of-rights / amendments-11-27, retrieved
+  2027-01-01; machine-readable copy in `docs/constitution_census.json`).
+  No terms (no `rule_json`), no cites (cites would be legal interpretation,
+  not census).
 - Kernel pass != fidelity: the census shape is machine-checked
   (`Cert_Constitution`), but the enumeration itself needs the legal reviewer's
   sign-off, like any `training_eligible=false` artifact.
