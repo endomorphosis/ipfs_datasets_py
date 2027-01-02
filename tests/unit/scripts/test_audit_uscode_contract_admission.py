@@ -1,0 +1,184 @@
+"""Unit tests for the US Code contract admission audit (G4 slice 1)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SCRIPT_PATH = (
+    _REPO_ROOT
+    / "scripts"
+    / "ops"
+    / "legal_data"
+    / "audit_uscode_contract_admission.py"
+)
+
+
+def _load_module() -> ModuleType:
+    assert _SCRIPT_PATH.is_file(), f"missing admission audit: {_SCRIPT_PATH}"
+    spec = importlib.util.spec_from_file_location(
+        "audit_uscode_contract_admission_under_test",
+        _SCRIPT_PATH,
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _row(**overrides: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "clause_id": "c1",
+        "canonical_citation": "1 U.S.C. 1",
+        "selected_route": "statutory_deep_embedding",
+        "formalization_status": "preserved_transport_checked",
+        "preserved": True,
+        "rule_json": json.dumps(
+            {
+                "action": "investigate",
+                "actor": "general_counsel",
+                "conditions": [],
+                "exceptions": [],
+                "modality": "O",
+                "object": "charge",
+                "temporal": [],
+            }
+        ),
+        "scope_labels_json": "[]",
+    }
+    base.update(overrides)
+    return base
+
+
+def _rule(**overrides: object) -> str:
+    rule: dict[str, object] = {
+        "action": "investigate",
+        "actor": "general_counsel",
+        "conditions": [],
+        "exceptions": [],
+        "modality": "O",
+        "object": "charge",
+        "temporal": [],
+    }
+    rule.update(overrides)
+    return json.dumps(rule)
+
+
+def test_admits_clean_obligation_permission_prohibition() -> None:
+    module = _load_module()
+    for modality, norm in (("O", "obligation"), ("P", "permission"), ("F", "prohibition")):
+        verdict = module.classify_row(_row(rule_json=_rule(modality=modality)))
+        assert verdict["verdict"] == "admitted"
+        assert verdict["contract_id"] == module.ADMITTED_DEONTIC_CONTRACT
+        assert verdict["evidence"]["norm"] == norm
+
+
+def test_admission_is_shape_based_not_route_based() -> None:
+    module = _load_module()
+    for route in ("statutory_deep_embedding", "modal_segment_explicit_qualifier"):
+        verdict = module.classify_row(_row(selected_route=route))
+        assert verdict["verdict"] == "admitted"
+
+
+def test_rejects_unpreserved_rows() -> None:
+    module = _load_module()
+    verdict = module.classify_row(
+        _row(formalization_status="transport_only", preserved=False)
+    )
+    assert verdict["verdict"] == "rejected"
+    assert verdict["reason"] == "not_preserved"
+
+
+def test_rejects_unparseable_rule() -> None:
+    module = _load_module()
+    verdict = module.classify_row(_row(rule_json="{not json"))
+    assert verdict["reason"] == "rule_unparseable"
+
+
+def test_rejects_non_canonical_shapes() -> None:
+    module = _load_module()
+    verdict = module.classify_row(
+        _row(
+            selected_route="statutory_definition_embedding",
+            rule_json=json.dumps({"terms": ["Board"], "verb": "means"}),
+        )
+    )
+    assert verdict["reason"] == "shape_no_contract"
+
+
+def test_rejects_unknown_modality_and_missing_roles() -> None:
+    module = _load_module()
+    assert (
+        module.classify_row(_row(rule_json=_rule(modality="MUST")))["reason"]
+        == "modality_unknown"
+    )
+    assert (
+        module.classify_row(_row(rule_json=_rule(actor="")))["reason"]
+        == "roles_missing"
+    )
+
+
+def test_rejects_conditions_with_prefix_breakdown() -> None:
+    module = _load_module()
+    verdict = module.classify_row(
+        _row(rule_json=_rule(conditions=["actor_qualifier_of_x", "scope_b"]))
+    )
+    assert verdict["reason"] == "has_conditions"
+    assert verdict["evidence"]["qualifier_prefixes"] == {
+        "actor_qualifier": 1,
+        "scope_b": 1,
+    }
+
+
+def test_rejects_exceptions_temporal_scope() -> None:
+    module = _load_module()
+    assert (
+        module.classify_row(_row(rule_json=_rule(exceptions=["unless_x"])))[
+            "reason"
+        ]
+        == "has_exceptions"
+    )
+    assert (
+        module.classify_row(_row(rule_json=_rule(temporal=["six_years"])))[
+            "reason"
+        ]
+        == "has_temporal"
+    )
+    assert (
+        module.classify_row(_row(scope_labels_json='["(b)"]'))["reason"]
+        == "has_scope"
+    )
+
+
+def test_qualifier_prefix_is_stable() -> None:
+    module = _load_module()
+    assert module.qualifier_prefix("actor_qualifier_of_x") == "actor_qualifier"
+    assert module.qualifier_prefix("scope_b") == "scope_b"
+    assert module.qualifier_prefix("x") == "x"
+
+
+def test_verify_contracts_resolves_and_fails_closed() -> None:
+    module = _load_module()
+    assert module.verify_contracts(
+        [module.ADMITTED_DEONTIC_CONTRACT],
+        catalog={module.ADMITTED_DEONTIC_CONTRACT},
+    ) == {module.ADMITTED_DEONTIC_CONTRACT: module.ADMITTED_DEONTIC_CONTRACT}
+    with pytest.raises(ValueError, match="unknown contract"):
+        module.verify_contracts(["no_such_contract"], catalog=set())
+
+
+def test_verify_contracts_hits_live_catalogs() -> None:
+    module = _load_module()
+    resolved = module.verify_contracts([module.ADMITTED_DEONTIC_CONTRACT])
+    assert resolved == {
+        module.ADMITTED_DEONTIC_CONTRACT: module.ADMITTED_DEONTIC_CONTRACT
+    }
+    with pytest.raises(ValueError, match="unknown contract"):
+        module.verify_contracts(["no_such_contract"])

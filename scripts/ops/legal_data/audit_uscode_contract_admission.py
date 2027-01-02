@@ -1,0 +1,351 @@
+"""Contract admission audit for US Code Lean drafts (G4 slice 1).
+
+Measurement before migration: classifies every draft row of a Lean-draft
+bundle against the G3 family-contract catalogs WITHOUT changing producer
+output. Each row gets a verdict — admitted under a named contract, or
+rejected with a fail-closed reason. Admitted contract ids are resolved
+against the live catalogs; the audit fails if a contract id vanishes.
+
+Admission is shape-based, not route-based: contracts admit fragments,
+producers emit routes. The only admitted class today is the unconditioned
+single norm (modality O/P/F, explicit actor/action/object, empty
+conditions/exceptions/temporal/scope), which the deontic SDL contract
+covers. Everything else is rejected with the reason that names the
+missing lowering (conditions, exceptions with ambiguous scope, unparsed
+temporal strings, non-CanonicalRule record shapes, unpreserved rows).
+
+Reads one title shard at a time (bounded memory); writes a deterministic
+JSON summary and optional per-row JSONL verdicts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _datetime
+import glob
+import json
+import os
+import sys
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
+ADMITTED_DEONTIC_CONTRACT = "deontic_sdl_to_higher_order"
+
+_CANONICAL_KEYS = frozenset(
+    {
+        "action",
+        "actor",
+        "conditions",
+        "exceptions",
+        "modality",
+        "object",
+        "temporal",
+    }
+)
+
+_NORM_OF_MODALITY = {"O": "obligation", "P": "permission", "F": "prohibition"}
+
+
+def qualifier_prefix(token: str) -> str:
+    """Return the stable two-segment qualifier prefix of a condition token."""
+
+    parts = str(token).split("_")
+    if len(parts) >= 3:
+        return "_".join(parts[:2])
+    return str(token)
+
+
+def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Classify one draft row into admitted/rejected with evidence.
+
+    ``row`` carries the bundle columns (selected_route,
+    formalization_status, preserved, rule_json, scope_labels_json,
+    clause_id, canonical_citation). Pure function of the row.
+    """
+
+    clause_id = row.get("clause_id")
+    citation = row.get("canonical_citation")
+    route = row.get("selected_route")
+    base: dict[str, Any] = {
+        "clause_id": clause_id,
+        "canonical_citation": citation,
+        "route": route,
+    }
+    if row.get("formalization_status") != "preserved_transport_checked" or row.get(
+        "preserved"
+    ) is not True:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "not_preserved",
+            "evidence": {
+                "formalization_status": row.get("formalization_status"),
+                "preserved": row.get("preserved"),
+            },
+        }
+    try:
+        rule = json.loads(row.get("rule_json") or "{}")
+    except (TypeError, ValueError):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "rule_unparseable",
+            "evidence": {},
+        }
+    if not isinstance(rule, dict) or set(rule) != _CANONICAL_KEYS:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "shape_no_contract",
+            "evidence": {
+                "rule_keys": sorted(rule) if isinstance(rule, dict) else None,
+            },
+        }
+    try:
+        scope = json.loads(row.get("scope_labels_json") or "[]")
+    except (TypeError, ValueError):
+        scope = ["<unparseable>"]
+    modality = rule.get("modality")
+    if modality not in _NORM_OF_MODALITY:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "modality_unknown",
+            "evidence": {"modality": modality},
+        }
+    if not rule.get("actor") or not rule.get("action") or not rule.get("object"):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "roles_missing",
+            "evidence": {
+                "actor": bool(rule.get("actor")),
+                "action": bool(rule.get("action")),
+                "object": bool(rule.get("object")),
+            },
+        }
+    if rule.get("conditions"):
+        prefixes = Counter(
+            qualifier_prefix(token) for token in rule.get("conditions") or ()
+        )
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "has_conditions",
+            "evidence": {
+                "condition_count": len(rule.get("conditions") or ()),
+                "qualifier_prefixes": dict(sorted(prefixes.items())),
+            },
+        }
+    if rule.get("exceptions"):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "has_exceptions",
+            "evidence": {
+                "exception_count": len(rule.get("exceptions") or ()),
+                "note": "exception scope ambiguous (narrow vs wide unmarked)",
+            },
+        }
+    if rule.get("temporal"):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "has_temporal",
+            "evidence": {
+                "temporal_count": len(rule.get("temporal") or ()),
+                "note": "unparsed temporal strings (no Nat-offset lowering)",
+            },
+        }
+    if scope:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "has_scope",
+            "evidence": {"scope_labels": scope},
+        }
+    return {
+        **base,
+        "verdict": "admitted",
+        "contract_id": ADMITTED_DEONTIC_CONTRACT,
+        "evidence": {
+            "norm": _NORM_OF_MODALITY[modality],
+            "fragment": "single-norm O/P/F, explicit bearer/action, no scope",
+        },
+    }
+
+
+def verify_contracts(
+    contract_ids: Sequence[str], *, catalog: Any | None = None
+) -> dict[str, str]:
+    """Resolve every admitted contract id against the live catalogs.
+
+    Returns {contract_id: edge_id}. Raises ValueError (fail closed) when
+    any id is unknown. ``catalog`` is an injectable lookup used by tests;
+    when omitted, the real policy/state-temporal catalogs are consulted.
+    """
+
+    resolved: dict[str, str] = {}
+    if catalog is not None:
+        unknown = [cid for cid in contract_ids if cid not in catalog]
+        if unknown:
+            raise ValueError(f"unknown contract ids: {sorted(set(unknown))}")
+        return {cid: cid for cid in contract_ids}
+    from ipfs_datasets_py.logic.translations import policy_modal, state_temporal
+
+    policy_ids = {edge.edge_id for edge in policy_modal.iter_policy_modal_edges()}
+    temporal_ids = {
+        edge.edge_id for edge in state_temporal.build_state_temporal_edges().edges
+    }
+    known = policy_ids | temporal_ids
+    unknown = [cid for cid in contract_ids if cid not in known]
+    if unknown:
+        raise ValueError(f"unknown contract ids: {sorted(set(unknown))}")
+    return {cid: cid for cid in contract_ids}
+
+
+def _iter_shard_files(bundle_dir: str | Path) -> list[str]:
+    pattern = str(Path(bundle_dir) / "data" / "lean_drafts" / "*.parquet")
+    return sorted(glob.glob(pattern))
+
+
+def audit_bundle(
+    bundle_dir: str | Path,
+    *,
+    limit: int | None = None,
+    shards: Sequence[str] | None = None,
+    verdict_sink: Any | None = None,
+) -> dict[str, Any]:
+    """Audit a Lean-draft bundle shard by shard (bounded memory).
+
+    ``verdict_sink`` optionally receives every per-row verdict dict.
+    Returns the deterministic summary report (contract ids verified).
+    """
+
+    import pyarrow.parquet as pq
+
+    files = _iter_shard_files(bundle_dir)
+    if shards:
+        wanted = set(shards)
+        files = [f for f in files if Path(f).stem in wanted]
+    by_route: Counter[str] = Counter()
+    by_verdict: Counter[str] = Counter()
+    by_reason: Counter[str] = Counter()
+    by_contract: Counter[str] = Counter()
+    qualifier_prefixes: Counter[str] = Counter()
+    rows_total = 0
+    admitted = 0
+    for path in files:
+        table = pq.read_table(
+            path,
+            columns=[
+                "clause_id",
+                "canonical_citation",
+                "selected_route",
+                "formalization_status",
+                "preserved",
+                "rule_json",
+                "scope_labels_json",
+            ],
+        ).to_pylist()
+        for row in table:
+            if limit is not None and rows_total >= limit:
+                break
+            verdict = classify_row(row)
+            rows_total += 1
+            by_route[str(verdict["route"])] += 1
+            by_verdict[verdict["verdict"]] += 1
+            if verdict["verdict"] == "admitted":
+                admitted += 1
+                contract_id = verdict["contract_id"]
+                by_contract[contract_id] += 1
+            else:
+                by_reason[verdict["reason"]] += 1
+                for prefix, count in (
+                    verdict.get("evidence", {}).get("qualifier_prefixes", {}).items()
+                ):
+                    qualifier_prefixes[prefix] += count
+            if verdict_sink is not None:
+                verdict_sink(verdict)
+        if limit is not None and rows_total >= limit:
+            break
+    resolved = verify_contracts(tuple(by_contract))
+    return {
+        "bundle": str(bundle_dir),
+        "generated_at": _datetime.datetime.now(_datetime.timezone.utc).isoformat(),
+        "rows_total": rows_total,
+        "rows_admitted": admitted,
+        "admitted_fraction": (admitted / rows_total) if rows_total else 0.0,
+        "by_route": dict(sorted(by_route.items())),
+        "by_verdict": dict(sorted(by_verdict.items())),
+        "by_reason": dict(sorted(by_reason.items())),
+        "by_contract": dict(sorted(by_contract.items())),
+        "contracts_resolved": dict(sorted(resolved.items())),
+        "qualifier_prefixes": dict(sorted(qualifier_prefixes.items())),
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI: audit a bundle, write the JSON summary (+ optional JSONL)."""
+
+    parser = argparse.ArgumentParser(
+        description="Audit US Code Lean drafts against G3 family contracts."
+    )
+    parser.add_argument("--bundle", required=True, help="Lean-draft bundle dir")
+    parser.add_argument("--output", required=True, help="JSON summary path")
+    parser.add_argument(
+        "--verdicts-out", default="", help="Optional per-row JSONL path"
+    )
+    parser.add_argument("--limit", type=int, default=0, help="Row cap (0 = all)")
+    parser.add_argument(
+        "--shard", action="append", default=[], help="Shard stem (repeatable)"
+    )
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    verdict_file = None
+    sink = None
+    if args.verdicts_out:
+        verdict_file = open(args.verdicts_out, "w", encoding="utf-8")
+
+        def sink(verdict: dict[str, Any]) -> None:
+            assert verdict_file is not None
+            verdict_file.write(
+                json.dumps(verdict, ensure_ascii=True, sort_keys=True) + "\n"
+            )
+
+    try:
+        report = audit_bundle(
+            args.bundle,
+            limit=args.limit or None,
+            shards=args.shard or None,
+            verdict_sink=sink,
+        )
+    except ValueError as error:
+        print(f"contract admission audit failed closed: {error}", file=sys.stderr)
+        return 2
+    finally:
+        if verdict_file is not None:
+            verdict_file.close()
+
+    output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        json.dumps(report, ensure_ascii=True, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    print(
+        f"audited {report['rows_total']} rows: "
+        f"{report['rows_admitted']} admitted "
+        f"({report['admitted_fraction']:.4f}) -> {output_path}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
