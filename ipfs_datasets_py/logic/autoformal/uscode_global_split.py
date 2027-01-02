@@ -74,11 +74,20 @@ def main(argv: list[str]) -> int:
             - {d["legal_id"] for d in drafts}
         )
         no_node = sorted(d["clause_id"] for d in drafts if d["legal_id"] not in keep_ids)
+        unresolved = sorted(
+            (
+                c
+                for c in ir.get("unresolved_cites", [])
+                if ent_title.get(c["src"]) == title
+            ),
+            key=lambda c: (c["src"], c["raw"], c["clause_id"]),
+        )
         by_title[title] = {
             "release": ir["release"],
             "pin_source": ir["pin_source"],
             "titles": [title],
             "imports": imports,
+            "unresolved_cites": unresolved,
             "entities": entities,
             "terms": terms,
             "edges": sorted(kept_edges, key=lambda e: (e["src"], e["dst"], e["kind"], e["evidence"])),
@@ -100,20 +109,25 @@ def main(argv: list[str]) -> int:
             fh.write("\n")
     print(f"wrote {len(by_title)} per-title IRs to {outdir}")
 
-    # Global coverage gate.
-    covered: set[str] = set()
+    # Global coverage gate. Keyed on (src, dst, kind, evidence): mined edges
+    # share one clause evidence string across siblings, so bare evidence
+    # would undercount them (M7 fix).
+    def key(edge: dict) -> tuple[str, str, str, str]:
+        return (edge["src"], edge["dst"], edge["kind"], edge["evidence"])
+
+    covered: set[tuple[str, str, str, str]] = set()
     for sub in by_title.values():
-        covered |= {e["evidence"] for e in sub["edges"]}
+        covered |= {key(e) for e in sub["edges"]}
     xt_path = Path(args.xt)
     if xt_path.exists():
         xt = json.load(open(xt_path, encoding="utf-8"))
-        covered |= {e["evidence"] for e in xt["edges"]}
-    all_evidence = {e["evidence"] for e in ir["edges"]}
-    missing = all_evidence - covered
+        covered |= {key(e) for e in xt["edges"]}
+    all_edges = {key(e) for e in ir["edges"]}
+    missing = all_edges - covered
     if missing:
         print(f"COVERAGE FAIL: {len(missing)} edge(s) in no shard, e.g. {sorted(missing)[:3]}")
         return 1
-    print(f"coverage green: all {len(all_evidence)} edges in >=1 shard (+XT)")
+    print(f"coverage green: all {len(all_edges)} edges in >=1 shard (+XT)")
     return 0
 
 

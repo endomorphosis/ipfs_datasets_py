@@ -14,8 +14,45 @@ def sectionModuleTitle15 : SectionModule :=
     exports := entitiesTitle15.map Entity.id
     imports :=
       [
+        EntityId.ofLegalId "title:1",
+        EntityId.ofLegalId "title:10",
+        EntityId.ofLegalId "title:11",
+        EntityId.ofLegalId "title:12",
+        EntityId.ofLegalId "title:13",
+        EntityId.ofLegalId "title:16",
+        EntityId.ofLegalId "title:17",
+        EntityId.ofLegalId "title:18",
+        EntityId.ofLegalId "title:20",
+        EntityId.ofLegalId "title:26",
+        EntityId.ofLegalId "title:28",
+        EntityId.ofLegalId "title:31",
+        EntityId.ofLegalId "title:35",
+        EntityId.ofLegalId "title:38",
+        EntityId.ofLegalId "title:42",
+        EntityId.ofLegalId "title:44",
+        EntityId.ofLegalId "title:47",
+        EntityId.ofLegalId "title:48",
+        EntityId.ofLegalId "title:49",
+        EntityId.ofLegalId "title:5",
+        EntityId.ofLegalId "title:54",
+        EntityId.ofLegalId "title:7",
+        EntityId.ofLegalId "usc:us:12:1426a",
+        EntityId.ofLegalId "usc:us:12:1441b",
+        EntityId.ofLegalId "usc:us:12:2290",
+        EntityId.ofLegalId "usc:us:12:5471",
+        EntityId.ofLegalId "usc:us:12:5903",
         EntityId.ofLegalId "usc:us:18:6001",
-        EntityId.ofLegalId "usc:us:42:7101"
+        EntityId.ofLegalId "usc:us:20:1019b",
+        EntityId.ofLegalId "usc:us:29:1002",
+        EntityId.ofLegalId "usc:us:33:907",
+        EntityId.ofLegalId "usc:us:42:1780",
+        EntityId.ofLegalId "usc:us:42:7101",
+        EntityId.ofLegalId "usc:us:42:9675",
+        EntityId.ofLegalId "usc:us:7:2",
+        EntityId.ofLegalId "usc:us:7:2016",
+        EntityId.ofLegalId "usc:us:7:3007",
+        EntityId.ofLegalId "usc:us:7:6f",
+        EntityId.ofLegalId "usc:us:7:7b-1"
       ] }
 
 end IPFSLogic.Global.Generated

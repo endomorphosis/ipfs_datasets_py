@@ -12,6 +12,22 @@ def sectionModuleTitle25 : SectionModule :=
   { root := EntityId.ofLegalId "title:25"
     graph := titleGraph25
     exports := entitiesTitle25.map Entity.id
-    imports := [] }
+    imports :=
+      [
+        EntityId.ofLegalId "title:1",
+        EntityId.ofLegalId "title:17",
+        EntityId.ofLegalId "title:18",
+        EntityId.ofLegalId "title:26",
+        EntityId.ofLegalId "title:28",
+        EntityId.ofLegalId "title:31",
+        EntityId.ofLegalId "title:40",
+        EntityId.ofLegalId "title:41",
+        EntityId.ofLegalId "title:42",
+        EntityId.ofLegalId "title:44",
+        EntityId.ofLegalId "title:45",
+        EntityId.ofLegalId "title:48",
+        EntityId.ofLegalId "title:5",
+        EntityId.ofLegalId "title:9"
+      ] }
 
 end IPFSLogic.Global.Generated

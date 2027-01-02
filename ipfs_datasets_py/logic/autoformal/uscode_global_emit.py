@@ -277,8 +277,6 @@ def emit_section(
     clause_rows: list[dict],
     entities_name: str,
     entities_mod: str,
-    terms_mod: str,
-    edges_mod: str,
     release: str,
     source: str,
     mod_suffix: str,
@@ -290,11 +288,11 @@ def emit_section(
     (kernel replay: its theorem must still elaborate). At most one
     registration certificate per file, budget-gated.
     """
+    # M7: import only what sections use (Synthesis + Entities). Terms/Edges
+    # were unused imports that needlessly coupled 40k files to shard rebuilds.
     lines = [HEADER.format(release=release, source=source)]
     lines.append("import IPFSLogic.Global.Synthesis")
-    lines.append(f"import IPFSLogic.Global.Generated.{entities_mod}")
-    lines.append(f"import IPFSLogic.Global.Generated.{terms_mod}")
-    lines.append(f"import IPFSLogic.Global.Generated.{edges_mod}\n")
+    lines.append(f"import IPFSLogic.Global.Generated.{entities_mod}\n")
     mod = mod_suffix.replace("_", ".")
     lines.append("set_option autoImplicit false")
     lines.append(OPTIONS.rstrip("\n"))
@@ -404,8 +402,6 @@ def main(argv: list[str]) -> int:
             clause_rows,
             f"entitiesTitle{title}",
             f"Entities_Title{title}",
-            f"Terms_Title{title}",
-            f"Edges_Title{title}",
             release,
             source,
             sec_path.stem,

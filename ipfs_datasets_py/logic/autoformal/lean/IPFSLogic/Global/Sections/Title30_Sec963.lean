@@ -2,8 +2,6 @@
 
 import IPFSLogic.Global.Synthesis
 import IPFSLogic.Global.Generated.Entities_Title30
-import IPFSLogic.Global.Generated.Terms_Title30
-import IPFSLogic.Global.Generated.Edges_Title30
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
@@ -151,5 +149,5 @@ theorem shardTransport2100 :
 #print axioms shardTransport2100
 end cf4ba2ea0
 
--- Registration of usc:us:30:963 is Python-audited (1228 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:30:963 is Python-audited (1233 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title30.Sec963

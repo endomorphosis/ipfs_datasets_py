@@ -89,6 +89,38 @@ pin: changing it churns every `Sections/` file, so it changes only with a new
   is verified by `uscode_global_audit.py --closure build/titles/`, which gates
   the build: every import must be exported by some module.
 
+## M7 term mining + draft citation edges (decoder verdict)
+
+Rule-shape census over all 214,495 drafts: canonical 173,496, constitutive
+17,276, enumerated 12,740, definition 9,946, fee_item 637, fee_schedule 400;
+zero nulls, zero parse failures. Definition verbs are exactly
+means/includes/excludes (8,641/1,155/150).
+
+- **Defined-term mining.** Definition rows contribute their `terms[]` as
+  `TermId`s (~10k, the Code's actual defined vocabulary). Constitutive /
+  enumerated / fee rows carry prose, not term lists: nothing mined.
+- **Body-decoder verdict: NOT EMITTED in v1.** Definition bodies are prose
+  ("the department or agency ... that negotiates ..."), not term references:
+  only 9 of 9,946 bodies exactly denote defined terms (or a binary and/or of
+  them). Substring/heuristic parsing of the rest would fabricate meaning, so
+  no `ScopedDefinition` bodies are generated; terms stay identity-level with
+  `definitionRef` provenance. Bodies need semantic parsing (future work, with
+  human review) — never regex.
+- **Draft citation edges.** 15,134 clauses carry `cross_ref_targets` (21,238
+  refs). The conservative resolver (`uscode_global_citeref.py`) resolves
+  same-title `section N[(...)]` (subsection folded, recorded), `title N`, and
+  `this title` against the entity set: 7,261 refs → 6,080 `cites` edges
+  (evidence `clause:<id>`, deduplicated first-wins). 6,011 `this section`
+  self-loops are skipped; 7,966 stay unresolved and RECORDED in IR
+  (`unresolved_cites`: sub-chapter scopes with no entity, missing targets
+  such as cross-title `section 8126`, 240 unparsed forms). Cross-title mined
+  cites ride in both endpoint titles' shards; the XT shard keeps graph edges
+  only. Total edges: 178,691 → 184,771, coverage gate re-keyed to
+  (src, dst, kind, evidence) since mined siblings share one clause evidence.
+- **Sections import narrowing.** Section files import only what they use
+  (Synthesis + Entities); the unused Terms/Edges imports that coupled 40k
+  files to every shard rebuild are gone.
+
 ## Graph appendix titles
 
 Titles `18a` and `5a` exist in the graph (19 + 13 entities) but have no

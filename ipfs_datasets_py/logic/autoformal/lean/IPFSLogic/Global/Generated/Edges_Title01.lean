@@ -49,6 +49,11 @@ def edgesTitle01 : List Edge :=
     { src := EntityId.ofLegalId "title:1", dst := EntityId.ofLegalId "usc:us:1:6", kind := .contains, evidence := "e54e410b0bc7b18140ac38b6fc67180a912adac4c234d47eebaa0042c1e426b0" },
     { src := EntityId.ofLegalId "title:1", dst := EntityId.ofLegalId "usc:us:1:7", kind := .contains, evidence := "36c1719fbbde82f84a723dc2cb88ff70dbea508b55f0d6d41561e2945f7196ab" },
     { src := EntityId.ofLegalId "title:1", dst := EntityId.ofLegalId "usc:us:1:8", kind := .contains, evidence := "34eb50342d99403ad31f64ddf1af49157683a87b6f2e3a1958d895827f6b6d88" },
+    { src := EntityId.ofLegalId "usc:us:12:5517", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:8c0818910eb2f19163babf71e73002685b06fd91b69254081129b1cc8dff7f57" },
+    { src := EntityId.ofLegalId "usc:us:12:5551", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:4a3c3f9f0f5d4d638d19a25d73442c39ff70c30e39aa172632088b569b544b91" },
+    { src := EntityId.ofLegalId "usc:us:12:5552", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:cab4be6e606f43f465de35c9eeb7a6b71c2e17b741fd504a50300604318e5104" },
+    { src := EntityId.ofLegalId "usc:us:12:5581", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:5eb05dc8452dd0df343f05042290d88c869ce2baff4481eee0b374793f4e84d4" },
+    { src := EntityId.ofLegalId "usc:us:15:8307", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:4e264b03b7d6a0ec5501205ea219cf316cc06f9de4befb88f02a872c16edf759" },
     { src := EntityId.ofLegalId "usc:us:1:1", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "5bdd38071c6eeb9e892b65270f957ded754f849e0c3fbbf190c11485a9b48668" },
     { src := EntityId.ofLegalId "usc:us:1:1", dst := EntityId.ofLegalId "source:66950c05959696a14832497f33b816df3d7d88d7c5c75e94ac1ebc45288eb299", kind := .hasSource, evidence := "7662fa008eb40fbbf9227bd193b857239e88b22a2a28b99cc04afc95b9546923" },
     { src := EntityId.ofLegalId "usc:us:1:101", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "f0fa781283a967d1e0ea48082cb4bb42267c33833fb18a0759afe1c0d8bae017" },
@@ -126,7 +131,19 @@ def edgesTitle01 : List Edge :=
     { src := EntityId.ofLegalId "usc:us:1:7", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "6cc7d556b3dc018897cd0614fdaeeeb728640a0eb2d943f67e8e88e8d71938b4" },
     { src := EntityId.ofLegalId "usc:us:1:7", dst := EntityId.ofLegalId "source:ed106f643c3b7e13b03c74d5197259f82546c143126e38c670a051e9f65544eb", kind := .hasSource, evidence := "0c4d3242b35ab3af2319fdeabf04f81032b1410838c51ea646b07bbe20858acf" },
     { src := EntityId.ofLegalId "usc:us:1:8", dst := EntityId.ofLegalId "release_point:us/pl/119/102", kind := .hasSource, evidence := "e65be68329df7bce6e35a56717da8481664fa49fd189882e5b1c08662482ff2d" },
-    { src := EntityId.ofLegalId "usc:us:1:8", dst := EntityId.ofLegalId "source:197f3cf3ddf78dedd89ec6da29f972d243f1fa3252420704fdb2795bb70eaa9a", kind := .hasSource, evidence := "171a3cd9b43b891c011e82f92ae7aa494c903366b91c16fcbfc2d8c391d125a9" }
+    { src := EntityId.ofLegalId "usc:us:1:8", dst := EntityId.ofLegalId "source:197f3cf3ddf78dedd89ec6da29f972d243f1fa3252420704fdb2795bb70eaa9a", kind := .hasSource, evidence := "171a3cd9b43b891c011e82f92ae7aa494c903366b91c16fcbfc2d8c391d125a9" },
+    { src := EntityId.ofLegalId "usc:us:25:5328", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:13211609dbe3230b107ebce831f478afe6fa1d872af14e46c8056af4b0f91e90" },
+    { src := EntityId.ofLegalId "usc:us:34:20103", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:0386e3501cc3078671b9344f673fbced007488f4585bbd4cb9d1e2259f031bf7" },
+    { src := EntityId.ofLegalId "usc:us:42:12876", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:a51d9dba40ae7d3d3e00107d89a219cd50f36ac070744a0a55f41d7140755838" },
+    { src := EntityId.ofLegalId "usc:us:42:18021", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:4ad6a5923ca9b498c7887a462e639b473916be061d6e717021d1b9143102e057" },
+    { src := EntityId.ofLegalId "usc:us:42:18022", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:15cf3b96afc07c4b27b9199c9e1f40a3b42f800ce26a633cd9a8a2acd919c311" },
+    { src := EntityId.ofLegalId "usc:us:42:18023", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:1e838528bc2452baf684dc06c564adcfe1b707fcc1d11a47ab096becce6eb4e3" },
+    { src := EntityId.ofLegalId "usc:us:42:18032", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:30afd8d7112e725c703e3306e0a01fcf0a6c506f7d246cfea7a0914d4ffc1775" },
+    { src := EntityId.ofLegalId "usc:us:42:18041", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:a3d6f2c99486059dc19d9344965e6c9074811917cb2f53263bf7b555003f98c3" },
+    { src := EntityId.ofLegalId "usc:us:42:18081", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:6dfd7acd4d834d0f2829e0d146c4debe7b7258dd769faf9e36718e4966cb3d8c" },
+    { src := EntityId.ofLegalId "usc:us:42:18116", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:be1fafc001b1e7913933b56177e65447c1ffdeebc185a29a93fb50145e84d372" },
+    { src := EntityId.ofLegalId "usc:us:42:18118", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:3d3af5df968b59dfb56fdd4b3ac31c6d3e074b6bb0302b4690c44749f9ab32ad" },
+    { src := EntityId.ofLegalId "usc:us:7:519a", dst := EntityId.ofLegalId "title:1", kind := .cites, evidence := "clause:clause:sha256:514fa3558ca59db76d9d9b641e6957a160045c72f10a6495cebe6da1fbf85fd2" }
   ]
 
 end IPFSLogic.Global.Generated

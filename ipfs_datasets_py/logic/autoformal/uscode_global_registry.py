@@ -35,6 +35,9 @@ import pyarrow.parquet as pq
 HERE = Path(__file__).resolve().parent
 PIN_PATH = HERE / "uscode_global_pin.json"
 
+sys.path.insert(0, str(HERE))
+from uscode_global_citeref import resolve as resolve_citeref  # noqa: E402
+
 NODETYPE_TO_KIND = {
     "source_package": "sourcePackage",
     "section": "section",
@@ -142,6 +145,21 @@ def entity_identity(node: dict) -> str:
     return node["legal_id"] or node["node_key"]
 
 
+def rule_shape(rule: dict | None) -> str:
+    """Classify a rule_json row by its key shape (M7 census: 6 shapes)."""
+    if not rule:
+        return "empty"
+    if "modality" in rule:
+        return "canonical"
+    if "terms" in rule and "body" in rule:
+        return "definition"
+    if "preamble" in rule and "items" in rule:
+        return "enumerated"
+    if "preamble" in rule:
+        return "constitutive"
+    return "other:" + str(rule.get("kind", "?"))
+
+
 def title_of_identity(identity: str) -> str | None:
     # Legal sections: usc:us:<title>:<section>. Title nodes: title:<N>.
     if identity.startswith("usc:us:"):
@@ -221,10 +239,18 @@ def build_ir(
             }
         )
 
-    # Drafts join on legal_id; terms mined from rule_json slots (identity only).
+    # Drafts join on legal_id; terms mined from rule_json (identity only).
+    # Canonical rows contribute actor/action/object + conditions/exceptions/
+    # temporal slot surfaces; definition rows contribute their defined terms
+    # (the Code's actual defined vocabulary). Constitutive/enumerated/other
+    # rows carry prose, not term lists: nothing mined (documented, M7).
     terms: dict[tuple[str, str], dict] = {}
     drafts: list[dict] = []
     orphans = {"graph_nodes_without_draft": [], "drafts_without_graph_node": []}
+    shapes: dict[str, int] = {}
+    cite_stats: dict[str, int] = {}
+    mined_seen: set[tuple[str, str, str]] = set()
+    unresolved_cites: list[dict] = []
     if titles is not None:
         draft_titles = titles
     else:
@@ -236,6 +262,12 @@ def build_ir(
         table = pq.read_table(drafts_dir / f"title={title}.parquet")
         for row in table.to_pylist():
             legal_id = row["legal_id"]
+            try:
+                rule = json.loads(row["rule_json"])
+            except (TypeError, json.JSONDecodeError):
+                rule = None
+            shape = rule_shape(rule)
+            shapes[shape] = shapes.get(shape, 0) + 1
             drafts.append(
                 {
                     "legal_id": legal_id,
@@ -245,20 +277,24 @@ def build_ir(
                     "lean_sha256": row["lean_sha256"],
                     "kernel_status": row["kernel_status"],
                     "title": row["title"],
+                    "rule_shape": shape,
                 }
             )
             if legal_id not in entities:
                 orphans["drafts_without_graph_node"].append(row["clause_id"])
-            try:
-                rule = json.loads(row["rule_json"])
-            except (TypeError, json.JSONDecodeError):
+            if rule is None:
                 continue
-            surfaces: list[str] = []
-            for slot in TERM_SLOTS:
-                if rule.get(slot):
-                    surfaces.append(rule[slot])
-            for slot in ("conditions", "exceptions", "temporal"):
-                surfaces.extend(rule.get(slot) or [])
+            if shape == "definition":
+                surfaces = [t for t in rule.get("terms") or [] if t]
+            elif shape == "canonical":
+                surfaces = []
+                for slot in TERM_SLOTS:
+                    if rule.get(slot):
+                        surfaces.append(rule[slot])
+                for slot in ("conditions", "exceptions", "temporal"):
+                    surfaces.extend(rule.get(slot) or [])
+            else:
+                surfaces = []
             for surface in surfaces:
                 key = (legal_id, surface)
                 if key not in terms:
@@ -267,6 +303,35 @@ def build_ir(
                         "surface": surface,
                         "definitionRef": row["clause_id"],
                     }
+            # Mined citation edges from cross_ref_targets (M7). Needs the
+            # global entity set: only in keep_all runs (per-title runs skip).
+            if keep_all and rule is not None and legal_id in entities:
+                for raw in rule.get("cross_ref_targets") or []:
+                    kind, target, note = resolve_citeref(
+                        raw, legal_id, title, entities
+                    )
+                    cite_stats[kind] = cite_stats.get(kind, 0) + 1
+                    if kind == "cites":
+                        key = (legal_id, target, "cites")
+                        if key not in mined_seen:
+                            mined_seen.add(key)
+                            kept_edges.append(
+                                {
+                                    "src": legal_id,
+                                    "dst": target,
+                                    "kind": "cites",
+                                    "evidence": f"clause:{row['clause_id']}",
+                                }
+                            )
+                    elif kind == "unresolved":
+                        unresolved_cites.append(
+                            {
+                                "src": legal_id,
+                                "raw": raw,
+                                "reason": note,
+                                "clause_id": row["clause_id"],
+                            }
+                        )
     if wanted is not None:
         drafted = {d["legal_id"] for d in drafts}
         for ident, ent in entities.items():
@@ -274,16 +339,25 @@ def build_ir(
                 if ident not in drafted:
                     orphans["graph_nodes_without_draft"].append(ident)
 
+    print(f"rule shapes: {dict(sorted(shapes.items()))}")
+    if cite_stats:
+        print(f"mined cites: {dict(sorted(cite_stats.items()))}")
+
     ir = {
         "release": release,
         "pin_source": source,
-        "titles": sorted(draft_titles, key=int),
+        "titles": sorted(
+            draft_titles, key=lambda t: (0, int(t)) if t.isdigit() else (1, t)
+        ),
         "entities": [entities[k] for k in sorted(entities)],
         "terms": [terms[k] for k in sorted(terms)],
         "edges": sorted(kept_edges, key=lambda e: (e["src"], e["dst"], e["kind"], e["evidence"])),
         "drafts": sorted(drafts, key=lambda d: (d["legal_id"], d["clause_id"])),
         "orphans": {k: sorted(v) for k, v in orphans.items()},
         "dangling_edge_endpoints": dangling,
+        "unresolved_cites": sorted(
+            unresolved_cites, key=lambda c: (c["src"], c["raw"], c["clause_id"])
+        ),
     }
     return ir
 

@@ -14,6 +14,10 @@ def sectionModuleTitle08 : SectionModule :=
     exports := entitiesTitle08.map Entity.id
     imports :=
       [
+        EntityId.ofLegalId "title:18",
+        EntityId.ofLegalId "title:44",
+        EntityId.ofLegalId "title:5",
+        EntityId.ofLegalId "usc:us:34:12110",
         EntityId.ofLegalId "usc:us:7:7501"
       ] }
 

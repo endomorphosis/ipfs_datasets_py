@@ -2,8 +2,6 @@
 
 import IPFSLogic.Global.Synthesis
 import IPFSLogic.Global.Generated.Entities_Title32
-import IPFSLogic.Global.Generated.Terms_Title32
-import IPFSLogic.Global.Generated.Edges_Title32
 
 set_option autoImplicit false
 set_option maxRecDepth 100000

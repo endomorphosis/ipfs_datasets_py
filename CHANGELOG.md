@@ -34,6 +34,14 @@ documented in this file. Detailed historical notes also exist under
   `wholeGraph`, proved `pairSystem_composed_edgeWf` and
   `appendixSystem_closedWorld`), and a `--closure` audit gate proving every
   cross-title import is exported by some module (30 imports, 0 unexported).
+- Draft mining (M7): rule-shape census recorded per clause; DefinitionRule
+  `terms[]` mined as defined `TermId`s; conservative `cross_ref_targets`
+  resolver (`uscode_global_citeref.py`, fail-closed) emitting 6,080 `cites`
+  edges with `clause:` provenance (total edges 178,691 → 184,771; closure now
+  1,439 imports, 0 unexported); 7,966 unresolvable refs recorded in IR, never
+  dropped. Sections files import only Synthesis + Entities. Deliberately NOT
+  shipped: regex `ScopedDefinition` bodies (definition bodies are prose; only
+  9/9,946 exactly denote terms — see pin doc).
 
 ### Migration notes (M5 legacy window)
 

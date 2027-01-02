@@ -2,8 +2,6 @@
 
 import IPFSLogic.Global.Synthesis
 import IPFSLogic.Global.Generated.Entities_Title35
-import IPFSLogic.Global.Generated.Terms_Title35
-import IPFSLogic.Global.Generated.Edges_Title35
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
@@ -257,5 +255,5 @@ theorem pilotTransport45 :
 #print axioms pilotTransport45
 end c6a77c2ad
 
--- Registration of usc:us:35:112 is Python-audited (379 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
+-- Registration of usc:us:35:112 is Python-audited (385 entities exceed the 250 kernel decide budget); see uscode_global_audit.py drafts_without_graph_node.
 end IPFSLogic.Global.Sections.Title35.Sec112

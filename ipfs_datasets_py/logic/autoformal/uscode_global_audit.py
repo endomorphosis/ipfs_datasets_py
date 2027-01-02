@@ -141,6 +141,13 @@ def main(argv: list[str]) -> int:
     print(f"coverage: {len(no_draft)} sections w/o draft, {len(no_node)} drafts w/o node")
     if no_node:
         failures.append(f"{len(no_node)} drafts without graph node")
+    unresolved = ir.get("unresolved_cites", [])
+    if unresolved:
+        reasons: dict[str, int] = {}
+        for cite in unresolved:
+            reasons[cite["reason"]] = reasons.get(cite["reason"], 0) + 1
+        print(f"cites: {len(unresolved)} unresolved (reported, not gated): "
+              + ", ".join(f"{v} {k}" for k, v in sorted(reasons.items()))[:200])
 
     # Section-file census: one file per passing legal_id (catches filename
     # collisions that would silently overwrite a section, e.g. 1361 vs 136-1).

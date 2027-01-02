@@ -14,7 +14,20 @@ def sectionModuleTitle33 : SectionModule :=
     exports := entitiesTitle33.map Entity.id
     imports :=
       [
-        EntityId.ofLegalId "usc:us:42:9601"
+        EntityId.ofLegalId "title:10",
+        EntityId.ofLegalId "title:11",
+        EntityId.ofLegalId "title:15",
+        EntityId.ofLegalId "title:26",
+        EntityId.ofLegalId "title:28",
+        EntityId.ofLegalId "title:31",
+        EntityId.ofLegalId "title:37",
+        EntityId.ofLegalId "title:40",
+        EntityId.ofLegalId "title:42",
+        EntityId.ofLegalId "title:5",
+        EntityId.ofLegalId "title:54",
+        EntityId.ofLegalId "usc:us:14:312",
+        EntityId.ofLegalId "usc:us:42:9601",
+        EntityId.ofLegalId "usc:us:46:70001"
       ] }
 
 end IPFSLogic.Global.Generated
