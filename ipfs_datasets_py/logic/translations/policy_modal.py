@@ -2213,6 +2213,194 @@ def build_deontic_qualified_atom_to_higher_order_edge() -> PolicyModalEdge:
     )
 
 
+def build_deontic_scoped_roles_to_higher_order_edge() -> PolicyModalEdge:
+    """Monadic SDL with role/scope refinements → HOL embedding (Lean-bound).
+
+    Statutory scope: single norms whose tuple carries role
+    attachments (recipients, manner, locatives, purpose, adjuncts,
+    qualifiers) and scope labels (the statutory address). Both
+    refinements are IDENTITY ONLY (``IPFSLogic.RefinedNorm``):
+    distinctly-refined norms are distinct norms, role strings are
+    never interpreted as predicates, and scope labels are never
+    interpreted as anything but provenance. The unrefined fragment
+    embeds as the nil-roles, nil-scope special case. Genuine guards
+    (condition_*), coordination, quantification, cross-references,
+    and temporal content fail closed to their own future slices.
+    Axiom budget: zero beyond Lean core (see Tests/Axioms.lean).
+    """
+
+    edge_id = "deontic_scoped_roles_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "deontic",
+            profile_id="deontic_scoped_roles",
+            fragment_id="deontic_opf_scoped",
+            notation_id="canonical_modal",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_kripke_scoped_roles",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node("n_obligation", "t_box_serial", disposition=NodeDisposition.MAPPED),
+            _node("n_permission", "t_diamond", disposition=NodeDisposition.MAPPED),
+            _node("n_prohibition", "t_box_neg", disposition=NodeDisposition.MAPPED),
+            _node("n_and", "t_and", disposition=NodeDisposition.PRESERVED),
+            _node("n_or", "t_or", disposition=NodeDisposition.PRESERVED),
+            _node("n_not", "t_not", disposition=NodeDisposition.PRESERVED),
+            _node("n_atom", "t_holds_world", disposition=NodeDisposition.MAPPED),
+            _node(
+                "n_qualified_atom",
+                "t_refined_atom",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_role_attachment",
+                "t_role_index",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_scope_label",
+                "t_scope_index",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_role_content",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="role strings uninterpreted (identity only)",
+            ),
+            _node(
+                "n_scope_content",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="scope labels are provenance only, never interpreted",
+            ),
+            _node(
+                "n_qualifier_content",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="qualifier strings uninterpreted (identity only)",
+            ),
+            _node(
+                "n_dyadic",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="dyadic/conditional norms fail closed under monadic SDL profile",
+            ),
+            _node(
+                "n_defeasible",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="defeasible/priority norms not admitted",
+            ),
+            _node(
+                "n_contrary_to_duty",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="contrary-to-duty structures not admitted",
+            ),
+        ),
+        symbol_map=(
+            _symbol("o", "box_serial", disposition=NodeDisposition.MAPPED),
+            _symbol("p", "diamond", disposition=NodeDisposition.MAPPED),
+            _symbol("f", "box_negation", disposition=NodeDisposition.MAPPED),
+            _symbol("r", "deontic_accessible", disposition=NodeDisposition.SYNTHESIZED),
+            _symbol("q", "qualifier_list", disposition=NodeDisposition.MAPPED),
+            _symbol("role", "role_list", disposition=NodeDisposition.MAPPED),
+            _symbol("scope", "scope_path", disposition=NodeDisposition.MAPPED),
+        ),
+        required_source_node_ids=(
+            "n_obligation",
+            "n_permission",
+            "n_prohibition",
+            "n_and",
+            "n_or",
+            "n_not",
+            "n_atom",
+            "n_qualified_atom",
+            "n_role_attachment",
+            "n_scope_label",
+            "n_role_content",
+            "n_scope_content",
+            "n_qualifier_content",
+            "n_dyadic",
+            "n_defeasible",
+            "n_contrary_to_duty",
+        ),
+        required_source_symbol_ids=("o", "p", "f", "r", "q", "role", "scope"),
+        feature_preconditions=(
+            "feat_obligation",
+            "feat_permission",
+            "feat_prohibition",
+            "feat_monadic_norms",
+            "feat_serial_frame",
+            "feat_qualified_atoms",
+            "feat_role_attachments",
+            "feat_scope_index",
+        ),
+        unsupported_constructs=(
+            "feat_dyadic_norms",
+            "feat_defeasible_norms",
+            "feat_contrary_to_duty",
+            "feat_qualifier_content_interpretation",
+            "feat_role_content_interpretation",
+            "feat_scope_content_interpretation",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=(
+                "domain:deontic_accessibility_parameter",
+                "domain:atom_index_refinement",
+                "domain:norm_tuple_refinement",
+                "domain:scope_provenance_index",
+            ),
+            other=(
+                "assumption:serial_frame_hypothesis_explicit",
+                "assumption:faithful_sdl_embedding_claim",
+                "assumption:permission_duality_collapse_strong_weak",
+                "assumption:qualifiers_identity_only",
+                "assumption:roles_identity_only",
+                "assumption:scope_provenance_only",
+            ),
+        ),
+        description=(
+            "Embeds monadic SDL O/P/F with role/scope refinements as "
+            "HOL box/diamond over a serial frame with refined norm "
+            "index (IPFSLogic.DeonticNorm + IPFSLogic.RefinedNorm); "
+            "roles distinguish norms without logical content, scope "
+            "is provenance only, and the axiom budget is zero beyond "
+            "Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.MODAL_HOL,
+        frame_conditions=(
+            "frame:kripke_deontic",
+            "frame:accessibility_serial",
+        ),
+        norm_semantics=(
+            "norm:monadic_obligation",
+            "norm:monadic_permission_duality_defined",
+            "norm:monadic_prohibition",
+            "norm:qualified_atoms_identity_only",
+            "norm:roles_identity_only",
+            "norm:scope_provenance_only",
+            "norm:dyadic_unsupported",
+            "norm:defeasible_unsupported",
+            "norm:contrary_to_duty_unsupported",
+        ),
+        event_closure=("event_closure:not_applicable_deontic",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 def build_epistemic_to_fol_relational_edge() -> PolicyModalEdge:
     """Epistemic K[a] → multi-agent relational FOL."""
 
@@ -3294,6 +3482,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_deontic_to_fol_reified_edge,
     build_deontic_sdl_to_higher_order_edge,
     build_deontic_qualified_atom_to_higher_order_edge,
+    build_deontic_scoped_roles_to_higher_order_edge,
     build_epistemic_to_fol_relational_edge,
     build_intention_to_fol_reified_edge,
     build_dcec_to_fol_reified_edge,
@@ -3559,6 +3748,7 @@ __all__ = [
     "build_dcec_cognitive_to_higher_order_edge",
     "build_dcec_to_fol_reified_edge",
     "build_deontic_qualified_atom_to_higher_order_edge",
+    "build_deontic_scoped_roles_to_higher_order_edge",
     "build_deontic_sdl_to_higher_order_edge",
     "build_deontic_to_fol_reified_edge",
     "build_epistemic_to_fol_relational_edge",

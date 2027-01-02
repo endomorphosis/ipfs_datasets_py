@@ -7,13 +7,14 @@ rejected with a fail-closed reason. Admitted contract ids are resolved
 against the live catalogs; the audit fails if a contract id vanishes.
 
 Admission is shape-based, not route-based: contracts admit fragments,
-producers emit routes. Two classes admit today: the unconditioned
-single norm (modality O/P/F, explicit actor/action/object, empty
-conditions/exceptions/temporal/scope) under the deontic SDL contract,
-and the qualified-only single norm (conditions restricted to
-actor_qualifier/object_qualifier attachments, identity only) under
-the deontic qualified-atom contract. Everything else is rejected with
-the reason that names the missing lowering (non-qualifier conditions,
+producers emit routes. Three classes admit today, disjoint by
+construction: the unconditioned single norm under the deontic SDL
+contract; the qualified-only single norm (no scope) under the
+deontic qualified-atom contract; and the role/scoped single norm
+(conditions restricted to an allowlist of qualifier, role-family,
+and scope_* attachments, scope labels as provenance) under the
+deontic scoped-roles contract. Everything else is rejected with the
+reason that names the missing lowering (non-allowlisted conditions,
 exceptions with ambiguous scope, unparsed temporal strings,
 non-CanonicalRule record shapes, unpreserved rows).
 
@@ -40,8 +41,29 @@ if str(REPOSITORY_ROOT) not in sys.path:
 
 ADMITTED_DEONTIC_CONTRACT = "deontic_sdl_to_higher_order"
 ADMITTED_QUALIFIED_CONTRACT = "deontic_qualified_atom_to_higher_order"
+ADMITTED_SCOPED_ROLES_CONTRACT = "deontic_scoped_roles_to_higher_order"
 
 QUALIFIER_PREFIXES = frozenset({"actor_qualifier", "object_qualifier"})
+ROLE_FIRST_SEGMENTS = frozenset(
+    {"recipient", "manner", "locative", "purpose", "adjunct"}
+)
+
+
+def condition_admittable(token: str) -> bool:
+    """Allowlisted condition attachments (fail closed on anything else).
+
+    Admits exact qualifier prefixes, role-family first segments, and
+    scope_* labels. Genuine guards (condition_*), coordination,
+    quantification, cross-references, temporal content, and every
+    unknown shape reject.
+    """
+
+    prefix = qualifier_prefix(token)
+    if prefix in QUALIFIER_PREFIXES:
+        return True
+    if prefix.startswith("scope"):
+        return True
+    return prefix.split("_")[0] in ROLE_FIRST_SEGMENTS
 
 _CANONICAL_KEYS = frozenset(
     {
@@ -156,48 +178,65 @@ def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
                 "note": "unparsed temporal strings (no Nat-offset lowering)",
             },
         }
-    if scope:
+    if scope == ["<unparseable>"]:
         return {
             **base,
             "verdict": "rejected",
-            "reason": "has_scope",
-            "evidence": {"scope_labels": scope},
+            "reason": "scope_unparseable",
+            "evidence": {},
         }
-    if rule.get("conditions"):
-        prefixes = Counter(
-            qualifier_prefix(token) for token in rule.get("conditions") or ()
-        )
-        rest = {p for p in prefixes} - QUALIFIER_PREFIXES
-        if not rest:
-            return {
-                **base,
-                "verdict": "admitted",
-                "contract_id": ADMITTED_QUALIFIED_CONTRACT,
-                "evidence": {
-                    "norm": _NORM_OF_MODALITY[modality],
-                    "fragment": (
-                        "single-norm O/P/F with qualified atoms "
-                        "(identity only, content uninterpreted)"
-                    ),
-                    "qualifier_prefixes": dict(sorted(prefixes.items())),
-                },
-            }
+    conditions = rule.get("conditions") or ()
+    prefixes = Counter(qualifier_prefix(token) for token in conditions)
+    if not conditions and not scope:
         return {
             **base,
-            "verdict": "rejected",
-            "reason": "has_conditions",
+            "verdict": "admitted",
+            "contract_id": ADMITTED_DEONTIC_CONTRACT,
             "evidence": {
-                "condition_count": len(rule.get("conditions") or ()),
+                "norm": _NORM_OF_MODALITY[modality],
+                "fragment": "single-norm O/P/F, explicit bearer/action, no scope",
+            },
+        }
+    if (
+        conditions
+        and not scope
+        and not ({p for p in prefixes} - QUALIFIER_PREFIXES)
+    ):
+        return {
+            **base,
+            "verdict": "admitted",
+            "contract_id": ADMITTED_QUALIFIED_CONTRACT,
+            "evidence": {
+                "norm": _NORM_OF_MODALITY[modality],
+                "fragment": (
+                    "single-norm O/P/F with qualified atoms "
+                    "(identity only, content uninterpreted)"
+                ),
                 "qualifier_prefixes": dict(sorted(prefixes.items())),
+            },
+        }
+    if all(condition_admittable(token) for token in conditions):
+        return {
+            **base,
+            "verdict": "admitted",
+            "contract_id": ADMITTED_SCOPED_ROLES_CONTRACT,
+            "evidence": {
+                "norm": _NORM_OF_MODALITY[modality],
+                "fragment": (
+                    "single-norm O/P/F with role/scope refinements "
+                    "(identity and provenance only, content uninterpreted)"
+                ),
+                "qualifier_prefixes": dict(sorted(prefixes.items())),
+                "scope_labels": scope,
             },
         }
     return {
         **base,
-        "verdict": "admitted",
-        "contract_id": ADMITTED_DEONTIC_CONTRACT,
+        "verdict": "rejected",
+        "reason": "has_conditions",
         "evidence": {
-            "norm": _NORM_OF_MODALITY[modality],
-            "fragment": "single-norm O/P/F, explicit bearer/action, no scope",
+            "condition_count": len(conditions),
+            "qualifier_prefixes": dict(sorted(prefixes.items())),
         },
     }
 

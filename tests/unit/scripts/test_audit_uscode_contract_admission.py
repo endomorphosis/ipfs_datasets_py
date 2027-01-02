@@ -159,22 +159,27 @@ def test_qualified_conditions_do_not_mask_other_lists() -> None:
             scope_labels_json='["(b)"]',
         )
     )
-    assert verdict["reason"] == "has_scope"
+    assert verdict["verdict"] == "admitted"
+    assert verdict["contract_id"] == module.ADMITTED_SCOPED_ROLES_CONTRACT
 
 
 def test_rejects_mixed_conditions_with_prefix_breakdown() -> None:
     module = _load_module()
     verdict = module.classify_row(
-        _row(rule_json=_rule(conditions=["actor_qualifier_of_x", "scope_b"]))
+        _row(
+            rule_json=_rule(
+                conditions=["actor_qualifier_of_x", "cross_reference_1234"]
+            )
+        )
     )
     assert verdict["reason"] == "has_conditions"
     assert verdict["evidence"]["qualifier_prefixes"] == {
         "actor_qualifier": 1,
-        "scope_b": 1,
+        "cross_reference": 1,
     }
 
 
-def test_rejects_exceptions_temporal_scope() -> None:
+def test_rejects_exceptions_temporal() -> None:
     module = _load_module()
     assert (
         module.classify_row(_row(rule_json=_rule(exceptions=["unless_x"])))[
@@ -188,10 +193,81 @@ def test_rejects_exceptions_temporal_scope() -> None:
         ]
         == "has_temporal"
     )
-    assert (
-        module.classify_row(_row(scope_labels_json='["(b)"]'))["reason"]
-        == "has_scope"
+
+
+def test_admits_scope_only_under_scoped_roles() -> None:
+    module = _load_module()
+    verdict = module.classify_row(_row(scope_labels_json='["(b)"]'))
+    assert verdict["verdict"] == "admitted"
+    assert verdict["contract_id"] == module.ADMITTED_SCOPED_ROLES_CONTRACT
+    assert verdict["evidence"]["scope_labels"] == ["(b)"]
+
+
+def test_admits_role_attachments_under_scoped_roles() -> None:
+    module = _load_module()
+    verdict = module.classify_row(
+        _row(
+            rule_json=_rule(
+                conditions=[
+                    "recipient_be_appointed",
+                    "manner_majority_leader",
+                    "scope_b",
+                ]
+            ),
+            scope_labels_json='["(b)"]',
+        )
     )
+    assert verdict["verdict"] == "admitted"
+    assert verdict["contract_id"] == module.ADMITTED_SCOPED_ROLES_CONTRACT
+
+
+def test_rejects_non_allowlisted_conditions() -> None:
+    module = _load_module()
+    for token in (
+        "cross_reference_1234",
+        "condition_cond_abcdef",
+        "actor_coordination",
+        "actor_quantifier_each",
+        "object_quantifier_all",
+        "temporal_63eaa5f8f398",
+        "discourse_marker",
+        "mystery_prefix_xyz",
+    ):
+        verdict = module.classify_row(_row(rule_json=_rule(conditions=[token])))
+        assert verdict["reason"] == "has_conditions", token
+
+
+def test_rejects_unparseable_scope() -> None:
+    module = _load_module()
+    verdict = module.classify_row(_row(scope_labels_json="{bad json"))
+    assert verdict["reason"] == "scope_unparseable"
+
+
+def test_condition_admittable_allowlist() -> None:
+    module = _load_module()
+    for token in (
+        "actor_qualifier_of_x",
+        "object_qualifier_of_y",
+        "recipient_be_appointed",
+        "manner_majority_leader",
+        "locative_subsection_3",
+        "purpose_purposes",
+        "adjunct_respect",
+        "scope_b",
+        "scope_0e77e68ba547",
+    ):
+        assert module.condition_admittable(token), token
+    for token in (
+        "cross_reference",
+        "condition_cond_x",
+        "actor_coordination",
+        "actor_quantifier",
+        "temporal_x",
+        "discourse_x",
+        "verb_x",
+        "basis_x",
+    ):
+        assert not module.condition_admittable(token), token
 
 
 def test_qualifier_prefix_is_stable() -> None:

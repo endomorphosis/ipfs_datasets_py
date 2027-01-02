@@ -1347,6 +1347,15 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.QualifiedAtom.distinct_of_quals_ne
 #print axioms IPFSLogic.QualifiedAtom.distinct_of_base_ne
 #print axioms IPFSLogic.QualifiedAtom.nil_embed
+#print axioms IPFSLogic.RefinedNorm.modality_inj
+#print axioms IPFSLogic.RefinedNorm.actor_inj
+#print axioms IPFSLogic.RefinedNorm.action_inj
+#print axioms IPFSLogic.RefinedNorm.object_inj
+#print axioms IPFSLogic.RefinedNorm.roles_inj
+#print axioms IPFSLogic.RefinedNorm.scope_inj
+#print axioms IPFSLogic.RefinedNorm.distinct_of_roles_ne
+#print axioms IPFSLogic.RefinedNorm.distinct_of_scope_ne
+#print axioms IPFSLogic.RefinedNorm.nil_embed
 #print axioms IPFSLogic.Fairness.common_future
 #print axioms IPFSLogic.Fairness.strong_is_weak
 #print axioms IPFSLogic.Fairness.weak_fair
