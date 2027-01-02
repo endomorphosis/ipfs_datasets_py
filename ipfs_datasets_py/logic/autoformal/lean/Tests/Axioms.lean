@@ -1395,6 +1395,10 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.FeeRecord.distinct_of_schedule_items_ne
 #print axioms IPFSLogic.FeeRecord.distinct_of_schedule_joiner_ne
 #print axioms IPFSLogic.FeeRecord.distinct_of_schedule_scope_ne
+#print axioms IPFSLogic.SelfScopedNorm.norm_inj
+#print axioms IPFSLogic.SelfScopedNorm.deictics_inj
+#print axioms IPFSLogic.SelfScopedNorm.distinct_of_norm_ne
+#print axioms IPFSLogic.SelfScopedNorm.distinct_of_deictics_ne
 #print axioms IPFSLogic.Fairness.common_future
 #print axioms IPFSLogic.Fairness.strong_is_weak
 #print axioms IPFSLogic.Fairness.weak_fair

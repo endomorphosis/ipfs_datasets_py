@@ -102,6 +102,61 @@ def test_rejects_unparseable_rule() -> None:
     assert verdict["reason"] == "rule_unparseable"
 
 
+def test_admits_selfref_scoped_norms() -> None:
+    module = _load_module()
+    verdict = module.classify_row(
+        _row(
+            rule_json=_rule(
+                conditions=[
+                    "cross_reference_this_section",
+                    "manner_temporary_employee",
+                ]
+            ),
+            scope_labels_json='["(2)"]',
+        )
+    )
+    assert verdict["verdict"] == "admitted"
+    assert verdict["contract_id"] == module.ADMITTED_SELF_SCOPE_CONTRACT
+    assert verdict["evidence"]["selfref_deictics"] == [
+        "cross_reference_this_section"
+    ]
+    for deictic in (
+        "cross_reference_this_subsection",
+        "cross_reference_this_chapter",
+        "cross_reference_this_title",
+    ):
+        scoped = module.classify_row(
+            _row(rule_json=_rule(conditions=[deictic]))
+        )
+        assert scoped["contract_id"] == module.ADMITTED_SELF_SCOPE_CONTRACT
+
+
+def test_selfref_class_is_disjoint_from_scoped_roles() -> None:
+    module = _load_module()
+    without_deictic = module.classify_row(
+        _row(rule_json=_rule(conditions=["manner_temporary_employee"]))
+    )
+    assert without_deictic["contract_id"] == module.ADMITTED_SCOPED_ROLES_CONTRACT
+    bare = module.classify_row(_row())
+    assert bare["contract_id"] == module.ADMITTED_DEONTIC_CONTRACT
+
+
+def test_rejects_selfref_mixed_with_guards_or_external_refs() -> None:
+    module = _load_module()
+    for conditions in (
+        ["cross_reference_this_section", "condition_only"],
+        ["cross_reference_this_section", "cross_reference_03870c04d399"],
+        ["cross_reference_this_section", "actor_coordination_x"],
+        ["cross_reference_this_section", "temporal_during_y"],
+        ["cross_reference_this_part"],
+        ["cross_reference_this_subchapter"],
+    ):
+        verdict = module.classify_row(
+            _row(rule_json=_rule(conditions=conditions))
+        )
+        assert verdict["reason"] == "has_conditions", conditions
+
+
 def _definition_rule(**overrides: object) -> str:
     rule: dict[str, object] = {
         "body": "the Secretary of State",

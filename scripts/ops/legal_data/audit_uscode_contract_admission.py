@@ -7,7 +7,7 @@ rejected with a fail-closed reason. Admitted contract ids are resolved
 against the live catalogs; the audit fails if a contract id vanishes.
 
 Admission is shape-based, not route-based: contracts admit fragments,
-producers emit routes. Seven classes admit today, disjoint by
+producers emit routes. Eight classes admit today, disjoint by
 construction: the unconditioned single norm under the deontic SDL
 contract; the qualified-only single norm (no scope) under the
 deontic qualified-atom contract; the role/scoped single norm
@@ -24,12 +24,14 @@ the enumerated record (shall-led verb, non-empty string preamble,
 non-empty list of non-empty string items, no cross-references) as
 a linkable ordered bundle with opaque items — conjunction
 explicitly unclaimed — under the FOL enumerated-records contract;
-and the fee item (non-empty string trigger and amount, string unit,
+the fee item (non-empty string trigger and amount, string unit,
 no cross-references) and the fee schedule (non-empty item list,
 non-empty joiner, no cross-references) as linkable records with
 opaque amounts — arithmetic explicitly unclaimed — under the FOL
-fee-records contract. Everything else is rejected with the reason
-that names the missing lowering.
+fee-records contract; and the self-scoped single norm (role/scope
+allowlist plus at least one this-section-family deictic, targets
+unresolved) under the deontic self-scope contract. Everything else
+is rejected with the reason that names the missing lowering.
 
 Reads one title shard at a time (bounded memory); writes a deterministic
 JSON summary and optional per-row JSONL verdicts.
@@ -59,6 +61,19 @@ ADMITTED_DEFINITION_CONTRACT = "fol_definition_records_to_higher_order"
 ADMITTED_CONSTITUTIVE_CONTRACT = "fol_constitutive_records_to_higher_order"
 ADMITTED_ENUMERATED_CONTRACT = "fol_enumerated_records_to_higher_order"
 ADMITTED_FEE_CONTRACT = "fol_fee_records_to_higher_order"
+ADMITTED_SELF_SCOPE_CONTRACT = "deontic_self_scope_to_higher_order"
+
+# Self-scope deictics (exactly the four observed this_* forms):
+# enclosing-unit markers carried as provenance only. Unseen this_*
+# forms (this_part, this_subchapter, ...) fail closed.
+SELFREF_DEICTICS = frozenset(
+    {
+        "cross_reference_this_section",
+        "cross_reference_this_subsection",
+        "cross_reference_this_chapter",
+        "cross_reference_this_title",
+    }
+)
 
 QUALIFIER_PREFIXES = frozenset({"actor_qualifier", "object_qualifier"})
 ROLE_FIRST_SEGMENTS = frozenset(
@@ -354,6 +369,27 @@ def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
                 ),
                 "qualifier_prefixes": dict(sorted(prefixes.items())),
                 "scope_labels": scope,
+            },
+        }
+    deictics = sorted({token for token in conditions if token in SELFREF_DEICTICS})
+    if deictics and all(
+        condition_admittable(token) or token in SELFREF_DEICTICS
+        for token in conditions
+    ):
+        return {
+            **base,
+            "verdict": "admitted",
+            "contract_id": ADMITTED_SELF_SCOPE_CONTRACT,
+            "evidence": {
+                "norm": _NORM_OF_MODALITY[modality],
+                "fragment": (
+                    "single-norm O/P/F with role/scope/self-scope "
+                    "refinements (identity and provenance only, "
+                    "deictic targets unresolved)"
+                ),
+                "qualifier_prefixes": dict(sorted(prefixes.items())),
+                "scope_labels": scope,
+                "selfref_deictics": deictics,
             },
         }
     return {
