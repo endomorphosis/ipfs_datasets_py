@@ -53,4 +53,24 @@ theorem title01_edges_resolve :
   intro e he _
   exact (titleWellFormed01.1 e he).1
 
+/-- Real two-hop reachability over generated edges: the Code contains Title 1,
+    which contains 1 U.S.C. § 102. Edge witnesses are the exact emitted
+    literals (evidence hashes from the GraphRAG release). -/
+def edgeCodeTitle1 : Edge :=
+  { src := EntityId.ofLegalId "code:us", dst := EntityId.ofLegalId "title:1",
+    kind := .contains,
+    evidence := "6015add59d39b23b5efdfe3dbec83ed52f9b2dc4661dd0dd556cff9e7a9f3f09" }
+
+def edgeTitle1Sec102 : Edge :=
+  { src := EntityId.ofLegalId "title:1",
+    dst := EntityId.ofLegalId "usc:us:1:102", kind := .contains,
+    evidence := "a5b101d3c262cabf7d2ad0add1cf68dd08bb03c02072f03a2632c5bb7e9380cb" }
+
+theorem reach_sec102 :
+    Reach edgesTitle01 (EntityId.ofLegalId "code:us")
+      (EntityId.ofLegalId "usc:us:1:102") := by
+  apply Reach.step _ (EntityId.ofLegalId "title:1") _
+  · exact Reach.direct edgeCodeTitle1 (by decide) (Or.inl rfl)
+  · exact Reach.direct edgeTitle1Sec102 (by decide) (Or.inl rfl)
+
 end IPFSLogic.Tests.GlobalTitle01

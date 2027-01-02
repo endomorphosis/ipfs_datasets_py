@@ -55,6 +55,11 @@ documented in this file. Detailed historical notes also exist under
   unique-code-wide fallback for same-title misses (81, marked
   `|inferred-unique-code-wide`); 6,341 mined `cites` edges (total 185,032),
   closure 1,586/0; fixed doubled `clause:clause:` evidence prefix.
+- Reachability + robustness (M11): proved two-hop `Reach` over generated
+  Title-1 edges in the acceptance demo; rollout script retries failed titles
+  once (transient-flake mitigation, logic verified by simulation). Negative
+  findings recorded: chapter entities blocked on cross-edition join (2024
+  corpus vs 119/102 graph at 70%), doc-centric KG files redundant.
 
 ### Migration notes (M5 legacy window)
 

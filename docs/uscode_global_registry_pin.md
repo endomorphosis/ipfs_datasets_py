@@ -143,6 +143,25 @@ means/includes/excludes (8,641/1,155/150).
   closure now 1,586 imports, 0 unexported. Also fixed: evidence no longer
   doubles the `clause:` prefix (`clause:clause:` → `clause:`).
 
+## M11 reachability demo + negative findings
+
+- `Tests/GlobalTitle01.lean` now proves real two-hop `Reach` over generated
+  edges (`code:us` → `title:1` → `usc:us:1:102`) with exact emitted edge
+  witnesses — the knowledge graph is traversable inside Lean, not just data.
+- Rollout script gained a one-retry pass for transient build flakes (all
+  steps idempotent); logic verified by simulation (`bash -n` + stub harness).
+- Chapter entities REJECTED: section payloads carry no chapter info, the
+  graph `CONTAINS` tree is flat (code→title 55 + title→section 59,520 =
+  59,575 exactly), and the `laws.parquet` corpus (2024 edition) joins the
+  119/102 graph at only 70% with 27% of rows lacking chapter labels.
+  Baking cross-edition structure in would corrupt the pin. The 3.4k
+  chapter refs stay unresolved-with-reason. Same edition verdict blocks
+  mining `citations_json` public-law histories for now.
+- Doc-centric KG files (`laws_knowledge_graph_entities/relationships`)
+  investigated: entity types are only document/legal_document/section/
+  usc_title with HAS_SECTION/IN_TITLE rels — redundant with the registry.
+  No join; documented here so nobody re-investigates.
+
 ## Graph appendix titles
 
 Titles `18a` and `5a` exist in the graph (19 + 13 entities) but have no
