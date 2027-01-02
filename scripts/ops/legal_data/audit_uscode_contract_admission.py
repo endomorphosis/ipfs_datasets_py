@@ -7,16 +7,17 @@ rejected with a fail-closed reason. Admitted contract ids are resolved
 against the live catalogs; the audit fails if a contract id vanishes.
 
 Admission is shape-based, not route-based: contracts admit fragments,
-producers emit routes. Three classes admit today, disjoint by
+producers emit routes. Four classes admit today, disjoint by
 construction: the unconditioned single norm under the deontic SDL
 contract; the qualified-only single norm (no scope) under the
-deontic qualified-atom contract; and the role/scoped single norm
+deontic qualified-atom contract; the role/scoped single norm
 (conditions restricted to an allowlist of qualifier, role-family,
 and scope_* attachments, scope labels as provenance) under the
-deontic scoped-roles contract. Everything else is rejected with the
-reason that names the missing lowering (non-allowlisted conditions,
-exceptions with ambiguous scope, unparsed temporal strings,
-non-CanonicalRule record shapes, unpreserved rows).
+deontic scoped-roles contract; and the definition record (known
+verb, non-empty string terms and body, no cross-references) as a
+linkable defined-term introduction with opaque body under the FOL
+definition-records contract. Everything else is rejected with the
+reason that names the missing lowering.
 
 Reads one title shard at a time (bounded memory); writes a deterministic
 JSON summary and optional per-row JSONL verdicts.
@@ -42,6 +43,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 ADMITTED_DEONTIC_CONTRACT = "deontic_sdl_to_higher_order"
 ADMITTED_QUALIFIED_CONTRACT = "deontic_qualified_atom_to_higher_order"
 ADMITTED_SCOPED_ROLES_CONTRACT = "deontic_scoped_roles_to_higher_order"
+ADMITTED_DEFINITION_CONTRACT = "fol_definition_records_to_higher_order"
 
 QUALIFIER_PREFIXES = frozenset({"actor_qualifier", "object_qualifier"})
 ROLE_FIRST_SEGMENTS = frozenset(
@@ -76,6 +78,22 @@ _CANONICAL_KEYS = frozenset(
         "temporal",
     }
 )
+
+_DEFINITION_KEYS = frozenset(
+    {
+        "body",
+        "cross_ref_targets",
+        "kind",
+        "qualifier_text",
+        "scope_labels",
+        "scope_text",
+        "terms",
+        "verb",
+        "verb_text",
+    }
+)
+
+_DEFINITION_VERBS = frozenset({"means", "includes", "excludes"})
 
 _NORM_OF_MODALITY = {"O": "obligation", "P": "permission", "F": "prohibition"}
 
@@ -126,6 +144,8 @@ def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
             "reason": "rule_unparseable",
             "evidence": {},
         }
+    if isinstance(rule, dict) and set(rule) == _DEFINITION_KEYS:
+        return classify_definition_row(base, rule)
     if not isinstance(rule, dict) or set(rule) != _CANONICAL_KEYS:
         return {
             **base,
@@ -237,6 +257,68 @@ def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "evidence": {
             "condition_count": len(conditions),
             "qualifier_prefixes": dict(sorted(prefixes.items())),
+        },
+    }
+
+
+def classify_definition_row(
+    base: Mapping[str, Any], rule: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Classify one definition-shape row (terms introduced, body opaque)."""
+
+    if rule.get("kind") != "definition":
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "definition_bad_kind",
+            "evidence": {"kind": rule.get("kind")},
+        }
+    if rule.get("verb") not in _DEFINITION_VERBS:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "definition_bad_verb",
+            "evidence": {"verb": rule.get("verb")},
+        }
+    terms = rule.get("terms")
+    body = rule.get("body")
+    if (
+        not isinstance(terms, list)
+        or not terms
+        or not all(isinstance(term, str) and term for term in terms)
+        or not isinstance(body, str)
+        or not body
+    ):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "definition_missing_terms_body",
+            "evidence": {
+                "has_terms": bool(terms),
+                "has_body": bool(body),
+            },
+        }
+    cross_refs = rule.get("cross_ref_targets") or ()
+    if cross_refs:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "definition_has_crossrefs",
+            "evidence": {"cross_ref_count": len(cross_refs)},
+        }
+    scope_labels = rule.get("scope_labels") or ()
+    return {
+        **base,
+        "verdict": "admitted",
+        "contract_id": ADMITTED_DEFINITION_CONTRACT,
+        "evidence": {
+            "verb": rule.get("verb"),
+            "terms": list(terms),
+            "scope_labels": (
+                list(scope_labels) if isinstance(scope_labels, list) else []
+            ),
+            "has_qualifier_text": bool(rule.get("qualifier_text")),
+            "has_scope_text": bool(rule.get("scope_text")),
         },
     }
 

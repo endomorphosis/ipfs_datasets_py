@@ -102,15 +102,66 @@ def test_rejects_unparseable_rule() -> None:
     assert verdict["reason"] == "rule_unparseable"
 
 
+def _definition_rule(**overrides: object) -> str:
+    rule: dict[str, object] = {
+        "body": "the Secretary of State",
+        "cross_ref_targets": [],
+        "kind": "definition",
+        "qualifier_text": None,
+        "scope_labels": ["(6)"],
+        "scope_text": None,
+        "terms": ["Secretary"],
+        "verb": "means",
+        "verb_text": "means",
+    }
+    rule.update(overrides)
+    return json.dumps(rule)
+
+
 def test_rejects_non_canonical_shapes() -> None:
     module = _load_module()
     verdict = module.classify_row(
         _row(
-            selected_route="statutory_definition_embedding",
-            rule_json=json.dumps({"terms": ["Board"], "verb": "means"}),
+            selected_route="statutory_constitutive_embedding",
+            rule_json=json.dumps({"preamble": "There is", "verb": "is"}),
         )
     )
     assert verdict["reason"] == "shape_no_contract"
+
+
+def test_admits_definition_records_by_verb() -> None:
+    module = _load_module()
+    for verb in ("means", "includes", "excludes"):
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_definition_embedding",
+                rule_json=_definition_rule(verb=verb),
+            )
+        )
+        assert verdict["verdict"] == "admitted"
+        assert verdict["contract_id"] == module.ADMITTED_DEFINITION_CONTRACT
+        assert verdict["evidence"]["verb"] == verb
+        assert verdict["evidence"]["terms"] == ["Secretary"]
+
+
+def test_rejects_malformed_definitions() -> None:
+    module = _load_module()
+    cases = [
+        ({"kind": "gloss"}, "definition_bad_kind"),
+        ({"verb": "denotes"}, "definition_bad_verb"),
+        ({"terms": []}, "definition_missing_terms_body"),
+        ({"terms": "Secretary"}, "definition_missing_terms_body"),
+        ({"body": ""}, "definition_missing_terms_body"),
+        ({"cross_ref_targets": ["1 USC 1"]}, "definition_has_crossrefs"),
+    ]
+    for override, reason in cases:
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_definition_embedding",
+                rule_json=_definition_rule(**override),
+            )
+        )
+        assert verdict["reason"] == reason, override
 
 
 def test_rejects_unknown_modality_and_missing_roles() -> None:

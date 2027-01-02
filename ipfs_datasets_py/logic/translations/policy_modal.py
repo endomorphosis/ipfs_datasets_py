@@ -3462,6 +3462,154 @@ def build_fol_many_sorted_to_higher_order_edge() -> PolicyModalEdge:
     )
 
 
+def build_fol_definition_records_to_higher_order_edge() -> PolicyModalEdge:
+    """Statutory definition records → HOL introduction embedding (Lean-bound).
+
+    Statutory scope: "X means Y" / "X includes Y" / "X excludes Y"
+    records as linkable defined-term introductions (term, scope)
+    with opaque bodies (``IPFSLogic.DefinedTerm``). The
+    means/includes/excludes verb fork is structural — different
+    verbs make different introductions — but bodies are never
+    interpreted: unfolding, exhaustiveness, cross-reference
+    resolution, and scope semantics all fail closed. Axiom budget:
+    zero beyond Lean core (see Tests/Axioms.lean).
+    """
+
+    edge_id = "fol_definition_records_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "first_order",
+            profile_id="fol_definition_records",
+            fragment_id="fol_definitions",
+            notation_id="definition_surface",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_definition_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node(
+                "n_defined_term",
+                "t_term_intro",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_means",
+                "t_exhaustive_intro",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_includes",
+                "t_membership_intro",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_excludes",
+                "t_negative_membership",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_scope_bound",
+                "t_scope_index",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_body_text",
+                "t_body_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_unfolding",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="body unparsed (no unfolding)",
+            ),
+            _node(
+                "n_exhaustiveness",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="includes/excludes open (no exhaustiveness)",
+            ),
+            _node(
+                "n_cross_reference",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="references unresolved",
+            ),
+            _node(
+                "n_scope_semantics",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="scope labels uninterpreted beyond index",
+            ),
+        ),
+        symbol_map=(
+            _symbol("term", "term", disposition=NodeDisposition.MAPPED),
+            _symbol("scope", "scope", disposition=NodeDisposition.MAPPED),
+            _symbol(
+                "body", "body_opaque", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol("verb", "verb", disposition=NodeDisposition.MAPPED),
+        ),
+        required_source_node_ids=(
+            "n_defined_term",
+            "n_means",
+            "n_includes",
+            "n_excludes",
+            "n_scope_bound",
+            "n_body_text",
+            "n_unfolding",
+            "n_exhaustiveness",
+            "n_cross_reference",
+            "n_scope_semantics",
+        ),
+        required_source_symbol_ids=("term", "scope", "body", "verb"),
+        feature_preconditions=(
+            "feat_defined_terms",
+            "feat_exhaustive_means",
+            "feat_inclusive_membership",
+            "feat_exclusive_membership",
+            "feat_scope_bound",
+        ),
+        unsupported_constructs=(
+            "feat_unfolding",
+            "feat_exhaustiveness",
+            "feat_cross_reference_resolution",
+            "feat_scope_semantics",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:term_scope_body_index",),
+            other=(
+                "assumption:bodies_opaque",
+                "assumption:faithful_definition_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds statutory definition records as HOL defined-term "
+            "introductions with opaque bodies "
+            "(IPFSLogic.DefinedTerm); the verb fork is structural, "
+            "unfolding and exhaustiveness fail closed, and the axiom "
+            "budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=("frame:not_applicable_definitions",),
+        norm_semantics=("norm:not_applicable_definitions",),
+        event_closure=("event_closure:not_applicable_definitions",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Catalog
 # ---------------------------------------------------------------------------
@@ -3491,6 +3639,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_tdfol_composite_to_higher_order_edge,
     build_propositional_exact_to_higher_order_edge,
     build_fol_many_sorted_to_higher_order_edge,
+    build_fol_definition_records_to_higher_order_edge,
 )
 
 
@@ -3755,6 +3904,7 @@ __all__ = [
     "build_event_calculus_to_atp_edge",
     "build_event_calculus_to_fol_edge",
     "build_event_calculus_to_higher_order_edge",
+    "build_fol_definition_records_to_higher_order_edge",
     "build_fol_many_sorted_to_higher_order_edge",
     "build_frame_logic_positive_to_higher_order_edge",
     "build_frame_logic_to_fol_edge",

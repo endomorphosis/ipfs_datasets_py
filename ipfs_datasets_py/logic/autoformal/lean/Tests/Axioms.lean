@@ -1356,6 +1356,15 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.RefinedNorm.distinct_of_roles_ne
 #print axioms IPFSLogic.RefinedNorm.distinct_of_scope_ne
 #print axioms IPFSLogic.RefinedNorm.nil_embed
+#print axioms IPFSLogic.DefinedTerm.term_inj
+#print axioms IPFSLogic.DefinedTerm.scope_inj
+#print axioms IPFSLogic.DefinedTerm.body_inj
+#print axioms IPFSLogic.DefinedTerm.verb_inj
+#print axioms IPFSLogic.DefinedTerm.distinct_of_term_ne
+#print axioms IPFSLogic.DefinedTerm.distinct_of_scope_ne
+#print axioms IPFSLogic.DefinedTerm.distinct_of_verb_ne
+#print axioms IPFSLogic.DefinedTerm.means_includes_distinct
+#print axioms IPFSLogic.DefinedTerm.means_excludes_distinct
 #print axioms IPFSLogic.Fairness.common_future
 #print axioms IPFSLogic.Fairness.strong_is_weak
 #print axioms IPFSLogic.Fairness.weak_fair
