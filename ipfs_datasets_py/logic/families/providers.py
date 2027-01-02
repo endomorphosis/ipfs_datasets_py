@@ -1006,6 +1006,20 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                     ),
                 ),
                 _support(
+                    "first_order",
+                    SupportLevel.TRANSLATED,
+                    fragments=("equality", "propositional", "quantifiers"),
+                    properties=("theorem", "validity"),
+                    operations=("prove", "translate"),
+                    translation_ids=("first_order_to_higher_order",),
+                    notes=(
+                        "Many-sorted FOL via the timeless/non-normative "
+                        "fragment (IPFSLogic.FirstOrder); forward proof "
+                        "transport only, no conservativity claim, zero "
+                        "axioms beyond Lean core."
+                    ),
+                ),
+                _support(
                     "dependent_type",
                     SupportLevel.DECLARATION_ONLY,
                     notes="Dependent-type kernel targets remain declaration-only in baseline.",
@@ -1016,6 +1030,7 @@ def build_baseline_provider_entries() -> tuple[ProviderCapabilityEntry, ...]:
                 "datalog_to_higher_order",
                 "deontic_to_higher_order",
                 "event_calculus_to_higher_order",
+                "first_order_to_higher_order",
                 "frame_logic_to_higher_order",
                 "modal_to_higher_order",
                 "propositional_to_higher_order",

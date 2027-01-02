@@ -2763,6 +2763,181 @@ def build_propositional_exact_to_higher_order_edge() -> PolicyModalEdge:
     )
 
 
+def build_fol_many_sorted_to_higher_order_edge() -> PolicyModalEdge:
+    """Many-sorted first-order formulas → HOL fragment embedding (Lean-bound).
+
+    Statutory scope: quantified statutory definitions and conditions
+    without modality ("every X that Y is Z") plus the hub role: this
+    edge's source endpoint reuses the exact target endpoint of the
+    eight FOL-target sibling edges, making their outputs Lean-
+    routable through composition. The target interpretation is the
+    timeless/non-normative fragment of ``IPFSLogic.TDFOL`` carved by
+    ``IPFSLogic.FirstOrder`` (``intersection``, ``no_temporal_cast``,
+    ``no_normative_cast``): sorts as Kinds, predicates/functions as
+    signature symbols, quantifiers native. Proofs transport forward
+    syntactically (FOL derivations are HOL derivations); the reverse
+    conservativity direction is UNPROVEN, which is exactly why
+    counterexample safety is False. Temporal, modal, and deontic
+    operators fail closed to their own edges. Axiom budget: zero
+    beyond Lean core (see Tests/Axioms.lean).
+    """
+
+    edge_id = "fol_many_sorted_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "first_order",
+            profile_id="fol_many_sorted",
+            fragment_id="fol_quantifiers",
+            notation_id="tptp_fof",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_fol_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node(
+                "n_forall", "t_forall", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_exists", "t_exists", disposition=NodeDisposition.MAPPED
+            ),
+            _node("n_and", "t_and", disposition=NodeDisposition.PRESERVED),
+            _node("n_or", "t_or", disposition=NodeDisposition.PRESERVED),
+            _node("n_not", "t_not", disposition=NodeDisposition.PRESERVED),
+            _node(
+                "n_implies", "t_arrow", disposition=NodeDisposition.PRESERVED
+            ),
+            _node(
+                "n_iff", "t_bicond", disposition=NodeDisposition.PRESERVED
+            ),
+            _node(
+                "n_equal", "t_equal", disposition=NodeDisposition.PRESERVED
+            ),
+            _node(
+                "n_atom",
+                "t_predicate_app",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_function_term",
+                "t_term",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_sort", "t_kind", disposition=NodeDisposition.MAPPED
+            ),
+            _node(
+                "n_temporal_operator",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="temporal operators rejected (use the temporal/TDFOL edges)",
+            ),
+            _node(
+                "n_modal_operator",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="modal operators rejected (use the modal edge)",
+            ),
+            _node(
+                "n_deontic_operator",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="deontic operators rejected (use the deontic/TDFOL edges)",
+            ),
+            _node(
+                "n_higher_order_quantification",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="quantification over predicates/functions rejected",
+            ),
+        ),
+        symbol_map=(
+            _symbol(
+                "predicate", "predicate", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol(
+                "function", "function", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol(
+                "constant", "constant", disposition=NodeDisposition.MAPPED
+            ),
+            _symbol("sort", "kind", disposition=NodeDisposition.MAPPED),
+            _symbol(
+                "variable", "variable", disposition=NodeDisposition.PRESERVED
+            ),
+        ),
+        required_source_node_ids=(
+            "n_forall",
+            "n_exists",
+            "n_and",
+            "n_or",
+            "n_not",
+            "n_implies",
+            "n_iff",
+            "n_equal",
+            "n_atom",
+            "n_function_term",
+            "n_sort",
+            "n_temporal_operator",
+            "n_modal_operator",
+            "n_deontic_operator",
+            "n_higher_order_quantification",
+        ),
+        required_source_symbol_ids=(
+            "predicate",
+            "function",
+            "constant",
+            "sort",
+            "variable",
+        ),
+        feature_preconditions=(
+            "feat_first_order_quantifiers",
+            "feat_predicates",
+            "feat_function_terms",
+            "feat_many_sorted",
+            "feat_equality",
+        ),
+        unsupported_constructs=(
+            "feat_temporal_operators",
+            "feat_modal_operators",
+            "feat_deontic_operators",
+            "feat_higher_order_quantification",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:sorts_as_kinds",),
+            other=(
+                "assumption:proof_transport_syntactic",
+                "assumption:no_conservativity_claim",
+                "assumption:faithful_fol_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds many-sorted first-order formulas in the "
+            "timeless/non-normative HOL fragment "
+            "(IPFSLogic.FirstOrder over IPFSLogic.TDFOL); proofs "
+            "transport forward, conservativity unclaimed, modal and "
+            "temporal operators rejected, and the axiom budget is zero "
+            "beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=("frame:not_applicable_first_order",),
+        norm_semantics=("norm:not_applicable_first_order",),
+        event_closure=("event_closure:not_applicable_first_order",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Catalog
 # ---------------------------------------------------------------------------
@@ -2788,6 +2963,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_tdfol_to_fol_relational_edge,
     build_tdfol_composite_to_higher_order_edge,
     build_propositional_exact_to_higher_order_edge,
+    build_fol_many_sorted_to_higher_order_edge,
 )
 
 
@@ -3049,6 +3225,7 @@ __all__ = [
     "build_event_calculus_to_atp_edge",
     "build_event_calculus_to_fol_edge",
     "build_event_calculus_to_higher_order_edge",
+    "build_fol_many_sorted_to_higher_order_edge",
     "build_frame_logic_positive_to_higher_order_edge",
     "build_frame_logic_to_fol_edge",
     "build_intention_to_fol_reified_edge",

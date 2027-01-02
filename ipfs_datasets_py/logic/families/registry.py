@@ -1564,6 +1564,22 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             ),
         )
     )
+    registry.register_translation(
+        TranslationDescriptor(
+            "first_order_to_higher_order",
+            "first_order",
+            "higher_order",
+            TranslationKind.LOSSLESS,
+            preserves_property_ids=("theorem", "validity"),
+            evidence_ids=("proof_certificate",),
+            description=(
+                "Many-sorted first-order formulas to the timeless/"
+                "non-normative HOL fragment (theorem-preserving, forward "
+                "proof transport only, no conservativity claim; contract "
+                "fol_many_sorted_to_higher_order)."
+            ),
+        )
+    )
     return registry.freeze() if frozen else registry
 
 
