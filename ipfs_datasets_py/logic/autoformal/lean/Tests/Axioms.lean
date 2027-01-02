@@ -1342,6 +1342,11 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.DeonticNorm.forbidden_iff_not_permitted
 #print axioms IPFSLogic.DeonticNorm.deontic_necessitation
 #print axioms IPFSLogic.DeonticNorm.no_conflicting_obligations
+#print axioms IPFSLogic.QualifiedAtom.base_inj
+#print axioms IPFSLogic.QualifiedAtom.quals_inj
+#print axioms IPFSLogic.QualifiedAtom.distinct_of_quals_ne
+#print axioms IPFSLogic.QualifiedAtom.distinct_of_base_ne
+#print axioms IPFSLogic.QualifiedAtom.nil_embed
 #print axioms IPFSLogic.Fairness.common_future
 #print axioms IPFSLogic.Fairness.strong_is_weak
 #print axioms IPFSLogic.Fairness.weak_fair

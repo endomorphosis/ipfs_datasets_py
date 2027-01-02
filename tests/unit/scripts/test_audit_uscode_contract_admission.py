@@ -125,7 +125,44 @@ def test_rejects_unknown_modality_and_missing_roles() -> None:
     )
 
 
-def test_rejects_conditions_with_prefix_breakdown() -> None:
+def test_admits_qualified_only_conditions() -> None:
+    module = _load_module()
+    verdict = module.classify_row(
+        _row(
+            rule_json=_rule(
+                conditions=["actor_qualifier_of_x", "object_qualifier_of_y"]
+            )
+        )
+    )
+    assert verdict["verdict"] == "admitted"
+    assert verdict["contract_id"] == module.ADMITTED_QUALIFIED_CONTRACT
+    assert verdict["evidence"]["qualifier_prefixes"] == {
+        "actor_qualifier": 1,
+        "object_qualifier": 1,
+    }
+
+
+def test_qualified_conditions_do_not_mask_other_lists() -> None:
+    module = _load_module()
+    conditions = ["actor_qualifier_of_x"]
+    verdict = module.classify_row(
+        _row(rule_json=_rule(conditions=conditions, exceptions=["u"]))
+    )
+    assert verdict["reason"] == "has_exceptions"
+    verdict = module.classify_row(
+        _row(rule_json=_rule(conditions=conditions, temporal=["t"]))
+    )
+    assert verdict["reason"] == "has_temporal"
+    verdict = module.classify_row(
+        _row(
+            rule_json=_rule(conditions=conditions),
+            scope_labels_json='["(b)"]',
+        )
+    )
+    assert verdict["reason"] == "has_scope"
+
+
+def test_rejects_mixed_conditions_with_prefix_breakdown() -> None:
     module = _load_module()
     verdict = module.classify_row(
         _row(rule_json=_rule(conditions=["actor_qualifier_of_x", "scope_b"]))

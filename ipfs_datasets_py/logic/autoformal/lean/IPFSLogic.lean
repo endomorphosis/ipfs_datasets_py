@@ -69,6 +69,7 @@ import IPFSLogic.TemporalRules
 import IPFSLogic.TemporalLTL
 import IPFSLogic.ModalRules
 import IPFSLogic.DeonticNorm
+import IPFSLogic.QualifiedAtom
 import IPFSLogic.Fairness
 import IPFSLogic.USCode.FairWorkflow
 import IPFSLogic.FrameProgram

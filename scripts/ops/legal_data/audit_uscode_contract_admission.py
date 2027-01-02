@@ -7,12 +7,15 @@ rejected with a fail-closed reason. Admitted contract ids are resolved
 against the live catalogs; the audit fails if a contract id vanishes.
 
 Admission is shape-based, not route-based: contracts admit fragments,
-producers emit routes. The only admitted class today is the unconditioned
+producers emit routes. Two classes admit today: the unconditioned
 single norm (modality O/P/F, explicit actor/action/object, empty
-conditions/exceptions/temporal/scope), which the deontic SDL contract
-covers. Everything else is rejected with the reason that names the
-missing lowering (conditions, exceptions with ambiguous scope, unparsed
-temporal strings, non-CanonicalRule record shapes, unpreserved rows).
+conditions/exceptions/temporal/scope) under the deontic SDL contract,
+and the qualified-only single norm (conditions restricted to
+actor_qualifier/object_qualifier attachments, identity only) under
+the deontic qualified-atom contract. Everything else is rejected with
+the reason that names the missing lowering (non-qualifier conditions,
+exceptions with ambiguous scope, unparsed temporal strings,
+non-CanonicalRule record shapes, unpreserved rows).
 
 Reads one title shard at a time (bounded memory); writes a deterministic
 JSON summary and optional per-row JSONL verdicts.
@@ -36,6 +39,9 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
 ADMITTED_DEONTIC_CONTRACT = "deontic_sdl_to_higher_order"
+ADMITTED_QUALIFIED_CONTRACT = "deontic_qualified_atom_to_higher_order"
+
+QUALIFIER_PREFIXES = frozenset({"actor_qualifier", "object_qualifier"})
 
 _CANONICAL_KEYS = frozenset(
     {
@@ -130,19 +136,6 @@ def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
                 "object": bool(rule.get("object")),
             },
         }
-    if rule.get("conditions"):
-        prefixes = Counter(
-            qualifier_prefix(token) for token in rule.get("conditions") or ()
-        )
-        return {
-            **base,
-            "verdict": "rejected",
-            "reason": "has_conditions",
-            "evidence": {
-                "condition_count": len(rule.get("conditions") or ()),
-                "qualifier_prefixes": dict(sorted(prefixes.items())),
-            },
-        }
     if rule.get("exceptions"):
         return {
             **base,
@@ -169,6 +162,34 @@ def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
             "verdict": "rejected",
             "reason": "has_scope",
             "evidence": {"scope_labels": scope},
+        }
+    if rule.get("conditions"):
+        prefixes = Counter(
+            qualifier_prefix(token) for token in rule.get("conditions") or ()
+        )
+        rest = {p for p in prefixes} - QUALIFIER_PREFIXES
+        if not rest:
+            return {
+                **base,
+                "verdict": "admitted",
+                "contract_id": ADMITTED_QUALIFIED_CONTRACT,
+                "evidence": {
+                    "norm": _NORM_OF_MODALITY[modality],
+                    "fragment": (
+                        "single-norm O/P/F with qualified atoms "
+                        "(identity only, content uninterpreted)"
+                    ),
+                    "qualifier_prefixes": dict(sorted(prefixes.items())),
+                },
+            }
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "has_conditions",
+            "evidence": {
+                "condition_count": len(rule.get("conditions") or ()),
+                "qualifier_prefixes": dict(sorted(prefixes.items())),
+            },
         }
     return {
         **base,
