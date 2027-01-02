@@ -3610,6 +3610,153 @@ def build_fol_definition_records_to_higher_order_edge() -> PolicyModalEdge:
     )
 
 
+def build_fol_constitutive_records_to_higher_order_edge() -> PolicyModalEdge:
+    """Statutory constitutive records → HOL statement embedding (Lean-bound).
+
+    Statutory scope: "X shall be treated as Y" / "requirements shall not
+    apply to Z" records as linkable constitutive statements (preamble,
+    verb, complement, scope) with opaque phrases
+    (``IPFSLogic.ConstitutiveStmt``). Verbs are opaque labels from the
+    admission checker's allowlist — their logical force is never
+    interpreted — and definition/deontic verbs fail closed as misroutes.
+    Applicability, fiction force, cross-reference resolution, and scope
+    semantics all fail closed. Axiom budget: zero beyond Lean core
+    (see Tests/Axioms.lean).
+    """
+
+    edge_id = "fol_constitutive_records_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "first_order",
+            profile_id="fol_constitutive_records",
+            fragment_id="fol_constitutive",
+            notation_id="constitutive_surface",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_constitutive_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node(
+                "n_constitutive_stmt",
+                "t_stmt_record",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_preamble",
+                "t_subject_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_constitutive_verb",
+                "t_verb_label",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_complement",
+                "t_complement_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_scope_bound",
+                "t_scope_index",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_applicability",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="applicability scope uninterpreted",
+            ),
+            _node(
+                "n_fiction_force",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="deeming/construing force uninterpreted",
+            ),
+            _node(
+                "n_cross_reference",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="references unresolved",
+            ),
+            _node(
+                "n_scope_semantics",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="scope labels uninterpreted beyond index",
+            ),
+        ),
+        symbol_map=(
+            _symbol(
+                "preamble",
+                "subject_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _symbol("verb", "verb_label", disposition=NodeDisposition.MAPPED),
+            _symbol(
+                "complement",
+                "complement_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _symbol("scope", "scope", disposition=NodeDisposition.MAPPED),
+        ),
+        required_source_node_ids=(
+            "n_constitutive_stmt",
+            "n_preamble",
+            "n_constitutive_verb",
+            "n_complement",
+            "n_scope_bound",
+            "n_applicability",
+            "n_fiction_force",
+            "n_cross_reference",
+            "n_scope_semantics",
+        ),
+        required_source_symbol_ids=("preamble", "verb", "complement", "scope"),
+        feature_preconditions=(
+            "feat_constitutive_records",
+            "feat_characterization_verbs",
+            "feat_scope_bound",
+        ),
+        unsupported_constructs=(
+            "feat_applicability",
+            "feat_fiction_force",
+            "feat_cross_reference_resolution",
+            "feat_scope_semantics",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:stmt_scope_phrase_index",),
+            other=(
+                "assumption:phrases_opaque",
+                "assumption:faithful_constitutive_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds statutory constitutive records as HOL statement "
+            "records with opaque phrases "
+            "(IPFSLogic.ConstitutiveStmt); verbs are opaque allowlist "
+            "labels, applicability and fiction force fail closed, and "
+            "the axiom budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=("frame:not_applicable_constitutive",),
+        norm_semantics=("norm:not_applicable_constitutive",),
+        event_closure=("event_closure:not_applicable_constitutive",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Catalog
 # ---------------------------------------------------------------------------
@@ -3640,6 +3787,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_propositional_exact_to_higher_order_edge,
     build_fol_many_sorted_to_higher_order_edge,
     build_fol_definition_records_to_higher_order_edge,
+    build_fol_constitutive_records_to_higher_order_edge,
 )
 
 
@@ -3904,6 +4052,7 @@ __all__ = [
     "build_event_calculus_to_atp_edge",
     "build_event_calculus_to_fol_edge",
     "build_event_calculus_to_higher_order_edge",
+    "build_fol_constitutive_records_to_higher_order_edge",
     "build_fol_definition_records_to_higher_order_edge",
     "build_fol_many_sorted_to_higher_order_edge",
     "build_frame_logic_positive_to_higher_order_edge",

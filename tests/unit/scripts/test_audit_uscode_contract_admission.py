@@ -144,6 +144,74 @@ def test_admits_definition_records_by_verb() -> None:
         assert verdict["evidence"]["terms"] == ["Secretary"]
 
 
+def _constitutive_rule(**overrides: object) -> str:
+    rule: dict[str, object] = {
+        "complement": "as comparable to a State program",
+        "cross_ref_targets": [],
+        "kind": "constitutive",
+        "preamble": "the program",
+        "scope_labels": ["(3)"],
+        "verb": "shall be treated",
+    }
+    rule.update(overrides)
+    return json.dumps(rule)
+
+
+def test_admits_constitutive_records_by_verb() -> None:
+    module = _load_module()
+    for verb in ("shall not apply", "shall be construed", "are", "will be final"):
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_constitutive_embedding",
+                rule_json=_constitutive_rule(verb=verb),
+            )
+        )
+        assert verdict["verdict"] == "admitted"
+        assert verdict["contract_id"] == module.ADMITTED_CONSTITUTIVE_CONTRACT
+        assert verdict["evidence"]["verb"] == verb
+
+
+def test_rejects_misrouted_constitutive_verbs() -> None:
+    module = _load_module()
+    for verb in (
+        "means",
+        "include",
+        "is hereinafter in this section referred to as",
+        "infringes",
+        "is permitted",
+        "is not precluded",
+        "shall be extended",
+        "shall be recorded",
+        "shall be nebulous",
+    ):
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_constitutive_embedding",
+                rule_json=_constitutive_rule(verb=verb),
+            )
+        )
+        assert verdict["reason"] == "constitutive_bad_verb", verb
+
+
+def test_rejects_malformed_constitutive_records() -> None:
+    module = _load_module()
+    cases = [
+        ({"kind": "norm"}, "constitutive_bad_kind"),
+        ({"preamble": ""}, "constitutive_missing_phrases"),
+        ({"complement": ""}, "constitutive_missing_phrases"),
+        ({"preamble": ["the program"]}, "constitutive_missing_phrases"),
+        ({"cross_ref_targets": ["1 USC 1"]}, "constitutive_has_crossrefs"),
+    ]
+    for override, reason in cases:
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_constitutive_embedding",
+                rule_json=_constitutive_rule(**override),
+            )
+        )
+        assert verdict["reason"] == reason, override
+
+
 def test_rejects_malformed_definitions() -> None:
     module = _load_module()
     cases = [

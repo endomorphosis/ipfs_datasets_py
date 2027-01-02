@@ -1365,6 +1365,14 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.DefinedTerm.distinct_of_verb_ne
 #print axioms IPFSLogic.DefinedTerm.means_includes_distinct
 #print axioms IPFSLogic.DefinedTerm.means_excludes_distinct
+#print axioms IPFSLogic.ConstitutiveStmt.preamble_inj
+#print axioms IPFSLogic.ConstitutiveStmt.verb_inj
+#print axioms IPFSLogic.ConstitutiveStmt.complement_inj
+#print axioms IPFSLogic.ConstitutiveStmt.scope_inj
+#print axioms IPFSLogic.ConstitutiveStmt.distinct_of_preamble_ne
+#print axioms IPFSLogic.ConstitutiveStmt.distinct_of_verb_ne
+#print axioms IPFSLogic.ConstitutiveStmt.distinct_of_complement_ne
+#print axioms IPFSLogic.ConstitutiveStmt.distinct_of_scope_ne
 #print axioms IPFSLogic.Fairness.common_future
 #print axioms IPFSLogic.Fairness.strong_is_weak
 #print axioms IPFSLogic.Fairness.weak_fair

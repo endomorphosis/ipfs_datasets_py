@@ -72,6 +72,7 @@ import IPFSLogic.DeonticNorm
 import IPFSLogic.QualifiedAtom
 import IPFSLogic.RefinedNorm
 import IPFSLogic.DefinedTerm
+import IPFSLogic.ConstitutiveStmt
 import IPFSLogic.Fairness
 import IPFSLogic.USCode.FairWorkflow
 import IPFSLogic.FrameProgram

@@ -7,17 +7,21 @@ rejected with a fail-closed reason. Admitted contract ids are resolved
 against the live catalogs; the audit fails if a contract id vanishes.
 
 Admission is shape-based, not route-based: contracts admit fragments,
-producers emit routes. Four classes admit today, disjoint by
+producers emit routes. Five classes admit today, disjoint by
 construction: the unconditioned single norm under the deontic SDL
 contract; the qualified-only single norm (no scope) under the
 deontic qualified-atom contract; the role/scoped single norm
 (conditions restricted to an allowlist of qualifier, role-family,
 and scope_* attachments, scope labels as provenance) under the
-deontic scoped-roles contract; and the definition record (known
+deontic scoped-roles contract; the definition record (known
 verb, non-empty string terms and body, no cross-references) as a
 linkable defined-term introduction with opaque body under the FOL
-definition-records contract. Everything else is rejected with the
-reason that names the missing lowering.
+definition-records contract; and the constitutive record
+(allowlisted verb, non-empty string preamble and complement, no
+cross-references) as a linkable characterization statement with
+opaque phrases under the FOL constitutive-records contract.
+Everything else is rejected with the reason that names the missing
+lowering.
 
 Reads one title shard at a time (bounded memory); writes a deterministic
 JSON summary and optional per-row JSONL verdicts.
@@ -44,6 +48,7 @@ ADMITTED_DEONTIC_CONTRACT = "deontic_sdl_to_higher_order"
 ADMITTED_QUALIFIED_CONTRACT = "deontic_qualified_atom_to_higher_order"
 ADMITTED_SCOPED_ROLES_CONTRACT = "deontic_scoped_roles_to_higher_order"
 ADMITTED_DEFINITION_CONTRACT = "fol_definition_records_to_higher_order"
+ADMITTED_CONSTITUTIVE_CONTRACT = "fol_constitutive_records_to_higher_order"
 
 QUALIFIER_PREFIXES = frozenset({"actor_qualifier", "object_qualifier"})
 ROLE_FIRST_SEGMENTS = frozenset(
@@ -94,6 +99,57 @@ _DEFINITION_KEYS = frozenset(
 )
 
 _DEFINITION_VERBS = frozenset({"means", "includes", "excludes"})
+
+_CONSTITUTIVE_KEYS = frozenset(
+    {
+        "complement",
+        "cross_ref_targets",
+        "kind",
+        "preamble",
+        "scope_labels",
+        "verb",
+    }
+)
+
+# Allowlisted constitutive verbs (29 of 37 observed): applicability and
+# characterization constructions. Deliberately excluded as misroutes:
+# definition verbs (means, include, is hereinafter ... referred to as),
+# deontic verbs (infringes, is permitted, is not precluded), and
+# procedural-action verbs (shall be extended, shall be recorded) — a
+# different route owns each. New verbs fail closed.
+_CONSTITUTIVE_VERBS = frozenset(
+    {
+        "are",
+        "are evidence of",
+        "are not to be included",
+        "does not apply",
+        "is a reference to",
+        "is evidence of",
+        "is not subject to",
+        "is subject to",
+        "is the sum of",
+        "may be considered",
+        "may be deemed",
+        "may be expressed",
+        "may be treated",
+        "shall apply",
+        "shall be considered",
+        "shall be construed",
+        "shall be deemed",
+        "shall be entitled",
+        "shall be final",
+        "shall be presumed",
+        "shall be regarded",
+        "shall be treated",
+        "shall include",
+        "shall not apply",
+        "shall not be",
+        "shall not be considered",
+        "shall not be deemed",
+        "shall not be entitled",
+        "will be final",
+    }
+)
 
 _NORM_OF_MODALITY = {"O": "obligation", "P": "permission", "F": "prohibition"}
 
@@ -146,6 +202,8 @@ def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
         }
     if isinstance(rule, dict) and set(rule) == _DEFINITION_KEYS:
         return classify_definition_row(base, rule)
+    if isinstance(rule, dict) and set(rule) == _CONSTITUTIVE_KEYS:
+        return classify_constitutive_row(base, rule)
     if not isinstance(rule, dict) or set(rule) != _CANONICAL_KEYS:
         return {
             **base,
@@ -319,6 +377,66 @@ def classify_definition_row(
             ),
             "has_qualifier_text": bool(rule.get("qualifier_text")),
             "has_scope_text": bool(rule.get("scope_text")),
+        },
+    }
+
+
+def classify_constitutive_row(
+    base: Mapping[str, Any], rule: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Classify one constitutive-shape row (phrases opaque, verb fenced)."""
+
+    if rule.get("kind") != "constitutive":
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "constitutive_bad_kind",
+            "evidence": {"kind": rule.get("kind")},
+        }
+    if rule.get("verb") not in _CONSTITUTIVE_VERBS:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "constitutive_bad_verb",
+            "evidence": {"verb": rule.get("verb")},
+        }
+    preamble = rule.get("preamble")
+    complement = rule.get("complement")
+    if (
+        not isinstance(preamble, str)
+        or not preamble
+        or not isinstance(complement, str)
+        or not complement
+    ):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "constitutive_missing_phrases",
+            "evidence": {
+                "has_preamble": bool(preamble),
+                "has_complement": bool(complement),
+            },
+        }
+    cross_refs = rule.get("cross_ref_targets") or ()
+    if cross_refs:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "constitutive_has_crossrefs",
+            "evidence": {"cross_ref_count": len(cross_refs)},
+        }
+    scope_labels = rule.get("scope_labels") or ()
+    return {
+        **base,
+        "verdict": "admitted",
+        "contract_id": ADMITTED_CONSTITUTIVE_CONTRACT,
+        "evidence": {
+            "verb": rule.get("verb"),
+            "scope_labels": (
+                list(scope_labels) if isinstance(scope_labels, list) else []
+            ),
+            "preamble_chars": len(preamble),
+            "complement_chars": len(complement),
         },
     }
 
