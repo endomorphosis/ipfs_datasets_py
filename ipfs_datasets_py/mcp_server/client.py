@@ -15,8 +15,10 @@ from typing import Dict, List, Any, Optional, Union
 try:
     from modelcontextprotocol.client import MCPClient
 except ImportError:
-    # Use our mock for testing when the real package isn't available
-    from .mock_modelcontextprotocol_for_testing import MockMCPClientForTesting as MCPClient
+    # modelcontextprotocol is not in requirements (the mcp package is);
+    # fail closed at instantiation instead of importing a mock module
+    # that does not exist in this tree.
+    MCPClient = None
 
 
 class IPFSDatasetsMCPClient:
@@ -59,6 +61,11 @@ class IPFSDatasetsMCPClient:
         Args:
             server_url: URL of the IPFS Datasets MCP server
         """
+        if MCPClient is None:
+            raise ImportError(
+                "IPFSDatasetsMCPClient requires the modelcontextprotocol "
+                "package, which is not installed"
+            )
         self.mcp_client = MCPClient(server_url)
 
     async def get_available_tools(self) -> List[Dict[str, Any]]:
