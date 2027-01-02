@@ -3757,6 +3757,152 @@ def build_fol_constitutive_records_to_higher_order_edge() -> PolicyModalEdge:
     )
 
 
+def build_fol_enumerated_records_to_higher_order_edge() -> PolicyModalEdge:
+    """Statutory enumerated records → HOL bundle embedding (Lean-bound).
+
+    Statutory scope: "X shall (1) A (2) B ..." records as linkable
+    enumerated bundles (preamble, verb, ordered items, scope) with
+    opaque phrases (``IPFSLogic.EnumBundle``). The bundle is recorded
+    as enumerated — genuine conjunction of the items is explicitly
+    unclaimed — and the verb is an opaque `shall`-led construction
+    label fenced by the admission checker. Item force,
+    cross-reference resolution, and scope semantics all fail closed.
+    Axiom budget: zero beyond Lean core (see Tests/Axioms.lean).
+    """
+
+    edge_id = "fol_enumerated_records_to_higher_order"
+    contract = _contract(
+        contract_id=edge_id,
+        source=_endpoint(
+            "first_order",
+            profile_id="fol_enumerated_records",
+            fragment_id="fol_enumerated",
+            notation_id="enumerated_surface",
+        ),
+        target=_endpoint(
+            "higher_order",
+            profile_id="hol_enumerated_embedding",
+            fragment_id="hol_quantifiers",
+            notation_id="lean4",
+        ),
+        preservation=PreservationRelation.THEOREM_PRESERVING,
+        authority_ceiling=EvidenceAuthority.INDEPENDENTLY_CHECKABLE,
+        proof_safe=True,
+        counterexample_safe=False,
+        node_map=(
+            _node(
+                "n_enum_bundle",
+                "t_bundle_record",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_preamble",
+                "t_subject_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_enum_verb",
+                "t_verb_label",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_items",
+                "t_items_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_scope_bound",
+                "t_scope_index",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _node(
+                "n_conjunction",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="genuine conjunction of items unclaimed",
+            ),
+            _node(
+                "n_item_force",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="individual item force uninterpreted",
+            ),
+            _node(
+                "n_cross_reference",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="references unresolved",
+            ),
+            _node(
+                "n_scope_semantics",
+                disposition=NodeDisposition.UNSUPPORTED,
+                reason="scope labels uninterpreted beyond index",
+            ),
+        ),
+        symbol_map=(
+            _symbol(
+                "preamble",
+                "subject_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _symbol("verb", "verb_label", disposition=NodeDisposition.MAPPED),
+            _symbol(
+                "items",
+                "items_opaque",
+                disposition=NodeDisposition.MAPPED,
+            ),
+            _symbol("scope", "scope", disposition=NodeDisposition.MAPPED),
+        ),
+        required_source_node_ids=(
+            "n_enum_bundle",
+            "n_preamble",
+            "n_enum_verb",
+            "n_items",
+            "n_scope_bound",
+            "n_conjunction",
+            "n_item_force",
+            "n_cross_reference",
+            "n_scope_semantics",
+        ),
+        required_source_symbol_ids=("preamble", "verb", "items", "scope"),
+        feature_preconditions=(
+            "feat_enumerated_records",
+            "feat_shall_construction",
+            "feat_scope_bound",
+        ),
+        unsupported_constructs=(
+            "feat_conjunctive_force",
+            "feat_item_force",
+            "feat_cross_reference_resolution",
+            "feat_scope_semantics",
+        ),
+        assumptions=TranslationAssumptionSet(
+            axioms=(),
+            domain_changes=("domain:bundle_scope_items_index",),
+            other=(
+                "assumption:items_opaque",
+                "assumption:faithful_enumerated_embedding_claim",
+            ),
+        ),
+        description=(
+            "Embeds statutory enumerated records as HOL bundle "
+            "records with opaque items "
+            "(IPFSLogic.EnumBundle); conjunction is unclaimed, the "
+            "verb is an opaque shall-led label, and the axiom "
+            "budget is zero beyond Lean core."
+        ),
+    )
+    return PolicyModalEdge(
+        edge_id=edge_id,
+        contract=contract,
+        encoding_kind=EncodingKind.HOL,
+        frame_conditions=("frame:not_applicable_enumerated",),
+        norm_semantics=("norm:not_applicable_enumerated",),
+        event_closure=("event_closure:not_applicable_enumerated",),
+        agent_indices=AgentIndexPolicy.NOT_APPLICABLE,
+        reification=ReificationKind.NONE,
+        approximation_direction=ApproximationDirection.NONE,
+        description=contract.description,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Catalog
 # ---------------------------------------------------------------------------
@@ -3788,6 +3934,7 @@ _EDGE_BUILDERS: Final[tuple[Any, ...]] = (
     build_fol_many_sorted_to_higher_order_edge,
     build_fol_definition_records_to_higher_order_edge,
     build_fol_constitutive_records_to_higher_order_edge,
+    build_fol_enumerated_records_to_higher_order_edge,
 )
 
 
@@ -4054,6 +4201,7 @@ __all__ = [
     "build_event_calculus_to_higher_order_edge",
     "build_fol_constitutive_records_to_higher_order_edge",
     "build_fol_definition_records_to_higher_order_edge",
+    "build_fol_enumerated_records_to_higher_order_edge",
     "build_fol_many_sorted_to_higher_order_edge",
     "build_frame_logic_positive_to_higher_order_edge",
     "build_frame_logic_to_fol_edge",

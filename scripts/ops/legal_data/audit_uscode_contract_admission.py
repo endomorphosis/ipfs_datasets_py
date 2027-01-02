@@ -7,7 +7,7 @@ rejected with a fail-closed reason. Admitted contract ids are resolved
 against the live catalogs; the audit fails if a contract id vanishes.
 
 Admission is shape-based, not route-based: contracts admit fragments,
-producers emit routes. Five classes admit today, disjoint by
+producers emit routes. Six classes admit today, disjoint by
 construction: the unconditioned single norm under the deontic SDL
 contract; the qualified-only single norm (no scope) under the
 deontic qualified-atom contract; the role/scoped single norm
@@ -16,10 +16,14 @@ and scope_* attachments, scope labels as provenance) under the
 deontic scoped-roles contract; the definition record (known
 verb, non-empty string terms and body, no cross-references) as a
 linkable defined-term introduction with opaque body under the FOL
-definition-records contract; and the constitutive record
+definition-records contract; the constitutive record
 (allowlisted verb, non-empty string preamble and complement, no
 cross-references) as a linkable characterization statement with
-opaque phrases under the FOL constitutive-records contract.
+opaque phrases under the FOL constitutive-records contract; and
+the enumerated record (shall-led verb, non-empty string preamble,
+non-empty list of non-empty string items, no cross-references) as
+a linkable ordered bundle with opaque items — conjunction
+explicitly unclaimed — under the FOL enumerated-records contract.
 Everything else is rejected with the reason that names the missing
 lowering.
 
@@ -49,6 +53,7 @@ ADMITTED_QUALIFIED_CONTRACT = "deontic_qualified_atom_to_higher_order"
 ADMITTED_SCOPED_ROLES_CONTRACT = "deontic_scoped_roles_to_higher_order"
 ADMITTED_DEFINITION_CONTRACT = "fol_definition_records_to_higher_order"
 ADMITTED_CONSTITUTIVE_CONTRACT = "fol_constitutive_records_to_higher_order"
+ADMITTED_ENUMERATED_CONTRACT = "fol_enumerated_records_to_higher_order"
 
 QUALIFIER_PREFIXES = frozenset({"actor_qualifier", "object_qualifier"})
 ROLE_FIRST_SEGMENTS = frozenset(
@@ -104,6 +109,17 @@ _CONSTITUTIVE_KEYS = frozenset(
     {
         "complement",
         "cross_ref_targets",
+        "kind",
+        "preamble",
+        "scope_labels",
+        "verb",
+    }
+)
+
+_ENUMERATED_KEYS = frozenset(
+    {
+        "cross_ref_targets",
+        "items",
         "kind",
         "preamble",
         "scope_labels",
@@ -204,6 +220,8 @@ def classify_row(row: Mapping[str, Any]) -> dict[str, Any]:
         return classify_definition_row(base, rule)
     if isinstance(rule, dict) and set(rule) == _CONSTITUTIVE_KEYS:
         return classify_constitutive_row(base, rule)
+    if isinstance(rule, dict) and set(rule) == _ENUMERATED_KEYS:
+        return classify_enumerated_row(base, rule)
     if not isinstance(rule, dict) or set(rule) != _CANONICAL_KEYS:
         return {
             **base,
@@ -437,6 +455,84 @@ def classify_constitutive_row(
             ),
             "preamble_chars": len(preamble),
             "complement_chars": len(complement),
+        },
+    }
+
+
+def _is_shall_led_verb(verb: object) -> bool:
+    """Construction fence: ``shall``, ``shall ...``, or ``shall, ...``.
+
+    Every enumerated verb in the corpus leads with lowercase ``shall``
+    (bare, space-led, or comma-led parentheticals such as
+    "shall, at a minimum"); the fence admits that construction
+    (including unseen shall-led phrases) and rejects anything else —
+    including case variants — as a misroute.
+    """
+
+    return isinstance(verb, str) and (
+        verb == "shall"
+        or verb.startswith("shall ")
+        or verb.startswith("shall,")
+    )
+
+
+def classify_enumerated_row(
+    base: Mapping[str, Any], rule: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Classify one enumerated-shape row (ordered items, opaque)."""
+
+    if rule.get("kind") != "enumerated_obligation":
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "enumerated_bad_kind",
+            "evidence": {"kind": rule.get("kind")},
+        }
+    if not _is_shall_led_verb(rule.get("verb")):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "enumerated_bad_verb",
+            "evidence": {"verb": rule.get("verb")},
+        }
+    preamble = rule.get("preamble")
+    items = rule.get("items")
+    if (
+        not isinstance(preamble, str)
+        or not preamble
+        or not isinstance(items, list)
+        or not items
+        or not all(isinstance(item, str) and item for item in items)
+    ):
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "enumerated_missing_preamble_items",
+            "evidence": {
+                "has_preamble": bool(preamble),
+                "has_items": bool(items),
+            },
+        }
+    cross_refs = rule.get("cross_ref_targets") or ()
+    if cross_refs:
+        return {
+            **base,
+            "verdict": "rejected",
+            "reason": "enumerated_has_crossrefs",
+            "evidence": {"cross_ref_count": len(cross_refs)},
+        }
+    scope_labels = rule.get("scope_labels") or ()
+    return {
+        **base,
+        "verdict": "admitted",
+        "contract_id": ADMITTED_ENUMERATED_CONTRACT,
+        "evidence": {
+            "verb": rule.get("verb"),
+            "scope_labels": (
+                list(scope_labels) if isinstance(scope_labels, list) else []
+            ),
+            "item_count": len(items),
+            "preamble_chars": len(preamble),
         },
     }
 

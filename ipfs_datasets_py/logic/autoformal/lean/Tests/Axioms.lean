@@ -1373,6 +1373,14 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.ConstitutiveStmt.distinct_of_verb_ne
 #print axioms IPFSLogic.ConstitutiveStmt.distinct_of_complement_ne
 #print axioms IPFSLogic.ConstitutiveStmt.distinct_of_scope_ne
+#print axioms IPFSLogic.EnumBundle.preamble_inj
+#print axioms IPFSLogic.EnumBundle.verb_inj
+#print axioms IPFSLogic.EnumBundle.items_inj
+#print axioms IPFSLogic.EnumBundle.scope_inj
+#print axioms IPFSLogic.EnumBundle.distinct_of_preamble_ne
+#print axioms IPFSLogic.EnumBundle.distinct_of_verb_ne
+#print axioms IPFSLogic.EnumBundle.distinct_of_items_ne
+#print axioms IPFSLogic.EnumBundle.distinct_of_scope_ne
 #print axioms IPFSLogic.Fairness.common_future
 #print axioms IPFSLogic.Fairness.strong_is_weak
 #print axioms IPFSLogic.Fairness.weak_fair

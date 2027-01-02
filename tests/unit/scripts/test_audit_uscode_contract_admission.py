@@ -212,6 +212,74 @@ def test_rejects_malformed_constitutive_records() -> None:
         assert verdict["reason"] == reason, override
 
 
+def _enumerated_rule(**overrides: object) -> str:
+    rule: dict[str, object] = {
+        "cross_ref_targets": [],
+        "items": ["(1) provide the text", "(2) provide a description"],
+        "kind": "enumerated_obligation",
+        "preamble": "Any department",
+        "scope_labels": ["(d)"],
+        "verb": "shall",
+    }
+    rule.update(overrides)
+    return json.dumps(rule)
+
+
+def test_admits_enumerated_records() -> None:
+    module = _load_module()
+    for verb in (
+        "shall",
+        "shall include, at a minimum",
+        "shall ensure that",
+        "shall, at a minimum",
+        "shall, to the maximum extent practicable, provide",
+    ):
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_enumerated_obligation_embedding",
+                rule_json=_enumerated_rule(verb=verb),
+            )
+        )
+        assert verdict["verdict"] == "admitted"
+        assert verdict["contract_id"] == module.ADMITTED_ENUMERATED_CONTRACT
+        assert verdict["evidence"]["item_count"] == 2
+
+
+def test_rejects_non_shall_enumerated_verbs() -> None:
+    module = _load_module()
+    for verb in ("means", "Shall", "must", "will provide", "", None):
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_enumerated_obligation_embedding",
+                rule_json=_enumerated_rule(verb=verb),
+            )
+        )
+        assert verdict["reason"] == "enumerated_bad_verb", verb
+
+
+def test_rejects_malformed_enumerated_records() -> None:
+    module = _load_module()
+    cases = [
+        ({"kind": "norm"}, "enumerated_bad_kind"),
+        ({"preamble": ""}, "enumerated_missing_preamble_items"),
+        ({"items": []}, "enumerated_missing_preamble_items"),
+        ({"items": "(1) provide"}, "enumerated_missing_preamble_items"),
+        (
+            {"items": ["(1) provide", ""]},
+            "enumerated_missing_preamble_items",
+        ),
+        ({"cross_ref_targets": ["1 USC 1"]}, "enumerated_has_crossrefs"),
+    ]
+    for override, reason in cases:
+        verdict = module.classify_row(
+            _row(
+                selected_route="statutory_enumerated_obligation_embedding",
+                rule_json=_enumerated_rule(**override),
+            )
+        )
+        assert verdict["reason"] == reason, override
+
+
 def test_rejects_malformed_definitions() -> None:
     module = _load_module()
     cases = [
